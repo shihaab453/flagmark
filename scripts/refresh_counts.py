@@ -91,7 +91,13 @@ checkout, or a host without ``git``, cannot run this guard; that is reported as
 a named note on standard error instead of failing in silence. The guard is
 whole-repo, not per ``--root``: it reads the status of the checkout that
 contains the root, so a record from a subdirectory is judged by every other
-change in that checkout. Because the guard sees an uncommitted tree, the order
+change in that checkout. The discovery skip list is applied below the recorded
+root only, because pytest starts its config and discovery at that root: a path
+inside the root is judged by its root-relative form, so ``--root build/pkg``
+still loads an ignored ``.pytest.ini`` named there and refuses it, while the
+root's own components are not treated as skipped. A path outside the root
+keeps the whole-checkout form, so an installed environment elsewhere in the
+checkout still records. Because the guard sees an uncommitted tree, the order
 is commit, run, record, amend: commit the guards and tests, run the suite on
 that clean tree, record the report, then amend the record into the same commit.
 The amend changes the commit and the page bytes, and the recorded counts still
@@ -656,6 +662,25 @@ def _skipped_directory(part: str) -> bool:
     )
 
 
+def _root_relative(path: str, root_prefix: str) -> str:
+    """The path the skip rule judges, relative to the recorded root when inside.
+
+    Discovery starts at the recorded root, so the root's own components are
+    never skipped: ``--root build/pkg`` still loads ``build/pkg/.pytest.ini``
+    even though pytest's default ``norecursedirs`` skips ``build``. A path
+    inside the root is therefore judged by its root-relative form, and a path
+    outside the root keeps the whole-checkout form, which is the judgement the
+    guard made before this rule. An empty ``root_prefix`` means the root is the
+    checkout top, so every path is already root-relative.
+    """
+    if not root_prefix:
+        return path
+    prefix = root_prefix + "/"
+    if path.startswith(prefix):
+        return path[len(prefix) :]
+    return path
+
+
 def _discovery_enters(relative: str) -> bool:
     """True when pytest discovery could enter the directory path of ``relative``.
 
@@ -756,7 +781,7 @@ def _repository_top(root: Path) -> Path | None:
 
 
 def _status_paths(
-    stdout: bytes, excluded: set[str], top: Path
+    stdout: bytes, excluded: set[str], top: Path, root_prefix: str
 ) -> tuple[list[str], list[str], list[str]]:
     """Split one ``git status --porcelain=v1 -z`` stream into three lists.
 
@@ -774,7 +799,9 @@ def _status_paths(
     a link whose name is a config file is loaded by name even though the entry
     is a link. A link inside a directory discovery never enters is allowed with
     that directory, and an excluded path is skipped before either judgement,
-    which is what keeps a report symlink allowed.
+    which is what keeps a report symlink allowed. Each path is judged by
+    ``_root_relative``, so a path inside the recorded root is not skipped for a
+    component that belongs to the root itself.
     """
     fields = stdout.split(b"\0")
     dirty: list[str] = []
@@ -800,9 +827,10 @@ def _status_paths(
             if path in excluded:
                 continue
             if is_untracked:
-                if _symlink_entry(top, path) and _link_refuses(path):
+                judged = _root_relative(path, root_prefix)
+                if _symlink_entry(top, path) and _link_refuses(judged):
                     links.append(path)
-                elif _collectable(path):
+                elif _collectable(judged):
                     untracked.append(path)
             else:
                 dirty.append(path)
@@ -916,7 +944,9 @@ def _status_problems(
     by either rule. The exception is a report path the checkout tracks and git
     reports as changed: that path is named in ``modified_reports``, because a
     tracked change must not exempt itself from the dirty rule by being supplied
-    as the report.
+    as the report. Every status path is in checkout-relative form, so the
+    recorded root's own prefix is stripped before the skip rule reads a path
+    inside it; see ``_root_relative``.
 
     A root outside Git, or a host without ``git``, cannot run the guard; that
     is a named note on standard error, not a silent pass.
@@ -948,6 +978,12 @@ def _status_problems(
             f"cannot read git status in {root}: "
             f"{completed.stderr.decode('utf-8', 'replace').strip()}"
         )
+    try:
+        root_prefix = root.relative_to(top).as_posix()
+    except ValueError:
+        root_prefix = ""
+    if root_prefix == ".":
+        root_prefix = ""
     excluded = set()
     for relative in COUNT_PAGES:
         try:
@@ -969,9 +1005,9 @@ def _status_problems(
             report_relatives.append(relative)
     excluded.update(report_relatives)
     dirty, untracked, untracked_links = _status_paths(
-        completed.stdout, excluded, top
+        completed.stdout, excluded, top, root_prefix
     )
-    ignored, ignored_links = _ignored_paths(top, root, excluded)
+    ignored, ignored_links = _ignored_paths(top, root, excluded, root_prefix)
     modified_reports = [
         relative
         for relative in report_relatives
@@ -988,7 +1024,7 @@ def _status_problems(
 
 
 def _ignored_paths(
-    top: Path, root: Path, excluded: set[str]
+    top: Path, root: Path, excluded: set[str], root_prefix: str
 ) -> tuple[list[str], list[str]]:
     """Ignored files that would change what the suite collects, by name.
 
@@ -1028,10 +1064,11 @@ def _ignored_paths(
     for path in completed.stdout.decode("utf-8", "surrogateescape").split("\0"):
         if not path or path in excluded:
             continue
+        judged = _root_relative(path, root_prefix)
         if _symlink_entry(top, path):
-            if _link_refuses(path):
+            if _link_refuses(judged):
                 links.append(path)
-        elif _collectable(path):
+        elif _collectable(judged):
             ignored.append(path)
     return ignored, links
 
