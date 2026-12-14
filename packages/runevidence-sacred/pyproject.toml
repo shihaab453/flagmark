@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "flagmark-sacred"
 version = "0.2.0a1"
-description = "RunEvidence adapter for Sacred FileStorageObserver run folders (run.json, config.json and metrics.json)."
+description = "FlagMark adapter for Sacred FileStorageObserver run folders (run.json, config.json and metrics.json)."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Shihaab Alam" }]
-keywords = ["machine-learning", "reproducibility", "provenance", "sacred", "runevidence"]
+keywords = ["machine-learning", "reproducibility", "provenance", "sacred", "flagmark"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

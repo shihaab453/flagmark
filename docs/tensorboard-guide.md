@@ -1,7 +1,7 @@
-# TensorBoard in RunEvidence: the complete surface
+# TensorBoard in FlagMark: the complete surface
 
 This page is the one-stop guide to reading TensorBoard event files with
-RunEvidence. It covers every delivered schema from 0.5 to 0.11, the flags that
+FlagMark. It covers every delivered schema from 0.5 to 0.11, the flags that
 select them, what is recorded, how verification works, and the limits that are
 deliberate.
 
@@ -25,14 +25,18 @@ Precedence: TF2 histograms → 0.11, TF2 media → 0.10, tensors → 0.9, media 
 strings → 0.6, else 0.5. Flags combine; the manifest carries only the kinds actually requested.
 
 ```bash
-runevidence init logs/ --adapter tensorboard \
+flagmark experiment init logs/ --adapter tensorboard \
   --include-strings --include-histograms \
   --include-images --include-audio --include-tensors --include-tf2-media
-runevidence validate logs/
-runevidence inspect logs/
-runevidence adapter-tags logs/ --adapter tensorboard
-runevidence adapter-tags logs/ --adapter tensorboard --json
+flagmark experiment validate logs/
+flagmark experiment inspect logs/
+flagmark experiment adapter-tags logs/ --adapter tensorboard
+flagmark experiment adapter-tags logs/ --adapter tensorboard --json
 ```
+
+The legacy `runevidence` forms of these commands (`runevidence init`,
+`runevidence validate`, `runevidence inspect`, `runevidence adapter-tags` and
+`runevidence rescan`) remain supported with the same arguments and exit codes.
 
 `adapter-tags` is the read-only companion to `init --tags`: it lists the
 distinct supported scalar tags in one folder with their entry counts and a
@@ -106,7 +110,7 @@ That is enough to form `--tags` patterns without reading binary event files. It
 is a bounded diagnostic, not a complete inventory of every tag or kind.
 
 For a complete inventory of the supported scalar tags in a folder, run
-`runevidence adapter-tags logs/ --adapter tensorboard` (add `--json` for one
+`flagmark experiment adapter-tags logs/ --adapter tensorboard` (add `--json` for one
 machine-readable document); it lists every retained scalar tag with its entry
 count and a literal `init --tags` pattern.
 
@@ -135,9 +139,9 @@ replace the manifest and drop everything you authored in it: claims, extra
 results, run conditions, relationships. `rescan` is the merge instead:
 
 ```bash
-runevidence rescan logs/ --adapter tensorboard --dry-run
-runevidence rescan logs/ --adapter tensorboard
-runevidence validate logs/
+flagmark experiment rescan logs/ --adapter tensorboard --dry-run
+flagmark experiment rescan logs/ --adapter tensorboard
+flagmark experiment validate logs/
 ```
 
 It appends new event files, new `(tag, step)` observations and the runs that

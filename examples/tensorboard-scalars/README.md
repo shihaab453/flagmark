@@ -5,10 +5,13 @@ committed fixtures produced by the repository's test-only writer; no TensorFlow 
 
 ```bash
 pip install -e . -e ./packages/runevidence-tensorboard
-runevidence validate examples/tensorboard-scalars --strict
-runevidence inspect examples/tensorboard-scalars
-runevidence matrix examples/tensorboard-scalars
+flagmark experiment validate examples/tensorboard-scalars --strict
+flagmark experiment inspect examples/tensorboard-scalars
+flagmark experiment matrix examples/tensorboard-scalars
 ```
+
+The legacy `runevidence validate`, `runevidence inspect` and `runevidence matrix`
+commands remain supported.
 
 The committed `runevidence.json` is schema 0.5: one `tensorboard` locator per scalar with
 `tag`, `step` and `occurrence`. `validate` re-reads the event files and checks each recorded

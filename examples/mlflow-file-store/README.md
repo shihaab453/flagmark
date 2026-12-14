@@ -1,7 +1,7 @@
 # MLflow file-store example
 
-A small synthetic MLflow file store used to exercise the `runevidence-mlflow`
-adapter. It contains one experiment (`Default`, id `0`) with two finished runs:
+A small synthetic MLflow file store used to exercise the `flagmark-mlflow`
+adapter (`packages/runevidence-mlflow`). It contains one experiment (`Default`, id `0`) with two finished runs:
 
 ```
 mlruns/
@@ -53,10 +53,13 @@ pip install -e . -e ./packages/runevidence-mlflow
 Then scan the project folder or the store folder:
 
 ```
-runevidence init --adapter mlflow examples/mlflow-file-store
-runevidence validate --strict examples/mlflow-file-store
-runevidence inspect examples/mlflow-file-store
+flagmark experiment init --adapter mlflow examples/mlflow-file-store
+flagmark experiment validate --strict examples/mlflow-file-store
+flagmark experiment inspect examples/mlflow-file-store
 ```
+
+The legacy `runevidence init`, `runevidence validate` and `runevidence inspect`
+commands remain supported.
 
 Scanning the project folder also hashes this README. Scanning `mlruns/`
 directly tracks only the store. No manifest is committed here; `init` writes

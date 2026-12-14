@@ -21,8 +21,10 @@ replaced with `C:\work\hydra-sweep`. Nothing else was changed.
 
 ```
 pip install ./packages/runevidence-hydra
-runevidence init --adapter hydra --name "Hydra sweep example" examples/hydra-sweep
+flagmark experiment init --adapter hydra --name "Hydra sweep example" examples/hydra-sweep
 ```
+
+The legacy `runevidence init --adapter hydra ...` command remains supported.
 
 It has no results or claims on purpose, so a test can check that the adapter
 still produces this file byte for byte.

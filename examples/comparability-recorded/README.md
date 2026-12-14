@@ -21,7 +21,7 @@ revision `rev-1`, environment `{python: 3.12}` and metric definition
 written with the project's `dump_manifest` helper; the artifact digest and
 size come from the real CSV bytes.
 
-`data/toy.csv` is a small eight-row CSV. Run `runevidence validate` on any
+`data/toy.csv` is a small eight-row CSV. Run `flagmark experiment validate` on any
 manifest to check that the recorded artifact still matches its bytes.
 
 ## Commands
@@ -29,15 +29,17 @@ manifest to check that the recorded artifact still matches its bytes.
 From the repository root:
 
 ```bash
-runevidence comparability examples/comparability-recorded/baseline.json examples/comparability-recorded/target-comparable.json --baseline-result baseline-result --target-result target-comparable-result
+flagmark experiment comparability examples/comparability-recorded/baseline.json examples/comparability-recorded/target-comparable.json --baseline-result baseline-result --target-result target-comparable-result
 # exit 0: COMPARABLE_RECORDED_CONDITIONS
 
-runevidence comparability examples/comparability-recorded/baseline.json examples/comparability-recorded/target-drifted.json --baseline-result baseline-result --target-result target-drifted-result
+flagmark experiment comparability examples/comparability-recorded/baseline.json examples/comparability-recorded/target-drifted.json --baseline-result baseline-result --target-result target-drifted-result
 # exit 1: NOT_COMPARABLE_RECORDED_CONDITIONS (evaluation_split differs)
 
-runevidence comparability examples/comparability-recorded/baseline.json examples/comparability-recorded/target-insufficient.json --baseline-result baseline-result --target-result target-insufficient-result
+flagmark experiment comparability examples/comparability-recorded/baseline.json examples/comparability-recorded/target-insufficient.json --baseline-result baseline-result --target-result target-insufficient-result
 # exit 2: INSUFFICIENT_EVIDENCE (target evaluation_split is missing)
 ```
+
+The legacy `runevidence` command accepts the same routes and arguments.
 
 Add `--json` to any command for the versioned envelope described in the
 [Stage 2 privacy and CLI contract](../../docs/comparability-stage2-privacy-cli-rfc.md).

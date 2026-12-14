@@ -10,11 +10,13 @@ workspace-study/
 ```
 
 ```bash
-rungraph validate examples/workspace-study --strict
-rungraph report examples/workspace-study
-rungraph impact examples/workspace-study --from result:tuned#tuned-accuracy
-rungraph compare examples/workspace-study --metric test_accuracy
+flagmark workspace validate examples/workspace-study --strict
+flagmark workspace report examples/workspace-study
+flagmark workspace impact examples/workspace-study --from result:tuned#tuned-accuracy
+flagmark workspace compare examples/workspace-study --metric test_accuracy
 ```
+
+The legacy `rungraph` command accepts the same routes and arguments.
 
 The workspace claim `tuned-higher` cites a result in the `tuned` member. All commands are
 read-only and work offline; none rewrites a member manifest.

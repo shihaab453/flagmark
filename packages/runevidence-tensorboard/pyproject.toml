@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "flagmark-tensorboard"
 version = "0.2.0a1"
-description = "RunEvidence adapter for TensorBoard event files: one run per .tfevents file, every supported scalar as a locator result."
+description = "FlagMark adapter for TensorBoard event files: one run per .tfevents file, every supported scalar as a locator result."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Shihaab Alam" }]
-keywords = ["machine-learning", "reproducibility", "provenance", "tensorboard", "runevidence"]
+keywords = ["machine-learning", "reproducibility", "provenance", "tensorboard", "flagmark"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

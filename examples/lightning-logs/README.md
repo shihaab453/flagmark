@@ -3,10 +3,12 @@
 A `CSVLogger` run with one version:
 
 ```bash
-runevidence init examples/lightning-logs --adapter lightning \
+flagmark experiment init examples/lightning-logs --adapter lightning \
   --name "Lightning metrics" --id lightning-metrics
-runevidence validate examples/lightning-logs --strict
+flagmark experiment validate examples/lightning-logs --strict
 ```
+
+The legacy `runevidence init` and `runevidence validate` commands remain supported.
 
 Each numeric cell becomes a schema 0.4 `csv-cell` result named `<metric> @ <step>`;
 sparse cells are skipped.

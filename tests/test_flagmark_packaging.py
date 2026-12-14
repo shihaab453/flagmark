@@ -96,10 +96,15 @@ def test_eight_pyproject_names_and_versions():
     core = _core_project()
     assert core["name"] == "flagmark"
     assert core["version"] == VERSION
+    assert str(core["description"]).startswith("FlagMark")
+    assert "flagmark" in core["keywords"]
     for tool in ADAPTERS:
         project = _adapter_project(tool)
         assert project["name"] == f"flagmark-{tool}"
         assert project["version"] == VERSION
+        assert str(project["description"]).startswith("FlagMark adapter for ")
+        assert "flagmark" in project["keywords"]
+        assert "runevidence" not in project["keywords"]
 
 
 def test_every_adapter_requires_the_flagmark_range_and_keeps_its_other_deps():

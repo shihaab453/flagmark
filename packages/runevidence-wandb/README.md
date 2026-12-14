@@ -1,6 +1,6 @@
-# runevidence-wandb
+# flagmark-wandb
 
-A [RunEvidence](../../README.md) adapter for local Weights & Biases run folders.
+A [FlagMark](../../README.md) adapter for local Weights & Biases run folders.
 
 A W&B offline/synced run directory contains:
 
@@ -19,8 +19,19 @@ Keys beginning with `_` (W&B bookkeeping such as `_runtime`) are skipped. Non-nu
 non-finite values are skipped. The adapter uses protected descriptor reads and refuses hosts
 without POSIX directory-descriptor support.
 
+Neither the core nor the adapter distribution is on PyPI yet. From the root
+of a clone of this repository, install core and the adapter together in
+editable mode:
+
 ```bash
 pip install -e . -e ./packages/runevidence-wandb
-runevidence init wandb/ --adapter wandb
-runevidence validate wandb/
+flagmark experiment init wandb/ --adapter wandb
+flagmark experiment validate wandb/
 ```
+
+The adapter distribution is `flagmark-wandb` and requires
+`flagmark>=0.2.0a1,<0.3.0`. For a regular local install, install the local
+core first, then the adapter: `pip install .` and
+`pip install ./packages/runevidence-wandb`. The legacy `runevidence init` and
+`runevidence validate` commands remain supported with the same arguments and
+exit codes.

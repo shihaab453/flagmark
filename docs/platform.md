@@ -1,6 +1,6 @@
 # Platform support and adapter boundaries
 
-RunEvidence and RunGraph are offline, file-only tools. This page records what is
+FlagMark is an offline, file-only tool. This page records what is
 verified on each platform and why some adapters fail closed elsewhere.
 
 ## Verified environment
@@ -11,7 +11,7 @@ dependency versions, and macOS on Python 3.12 with the newest dependencies.
 - macOS is verified on Python 3.12 only. Python 3.11 and 3.13 are not directly verified; they
   are not declared unsupported.
 - The wheel smoke job builds all eight wheels, installs them into a clean venv
-  and runs both console scripts.
+  and runs the installed console scripts.
 
 ## Adapter matrix
 
@@ -40,9 +40,10 @@ Alternatives on Windows:
 - author results/conditions/claims with the CLI on any platform after a generic
   ingest.
 
-`rungraph` itself works on Windows for workspace composition, validation,
-reports and comparison. The CLI only rewrites the workspace document it is
-given; it never rewrites a member manifest.
+The `flagmark workspace` command (legacy `rungraph`) itself works on Windows
+for workspace composition, validation, reports and comparison. The CLI only
+rewrites the workspace document it is given; it never rewrites a member
+manifest.
 
 ## Other declared bounds
 

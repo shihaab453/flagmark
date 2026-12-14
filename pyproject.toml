@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "flagmark"
 version = "0.2.0a1"
-description = "Offline evidence checker for ML experiment folders: missing files, changed artifacts, and broken claim-to-result links."
+description = "FlagMark: offline evidence checker for ML experiment folders: missing files, changed artifacts, and broken claim-to-result links."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Shihaab Alam" }]
-keywords = ["machine-learning", "reproducibility", "provenance", "experiments", "evidence"]
+keywords = ["machine-learning", "reproducibility", "provenance", "experiments", "evidence", "flagmark"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
