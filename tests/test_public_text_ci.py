@@ -8,16 +8,16 @@ properties that make the call trustworthy: the trigger stays the bare
 `pull_request` event by one job-level key on its own exact line, the payload
 reaches the script through the two environment values and through no other
 expression anywhere in the job, the two action steps are pinned as whole
-mappings with no extra key, the job carries exactly the reviewed keys, both the
-workflow root and the job grant exactly `contents: read`, the job's `runs-on`
-and `timeout-minutes` are the exact reviewed values, and neither the workflow
-nor the job declares a `defaults` block that could replace the shell of a step
-which does not name one, no environment can reach the shell, because a
-workflow-level `env` is refused outright and no environment mapping carries one
-of the named shell or interpreter variables, the check step names `shell: bash`
-and nothing in the job may set `continue-on-error`, both `run` bodies are pinned
-as whole programs, and the job stays advisory with its prose naming the
-owner-only ruleset step.
+mappings with no extra key, the job carries exactly the reviewed keys, the
+workflow root and every job grant exactly `contents: read`, the job's `runs-on`
+is the exact reviewed string and its `timeout-minutes` the exact reviewed
+integer, and neither the workflow nor the job declares a `defaults` block that
+could replace the shell of a step which does not name one, no environment can
+reach the shell, because a workflow-level `env` is refused outright and no
+environment mapping carries one of the named shell or interpreter variables, the
+check step names `shell: bash` and nothing in the job may set
+`continue-on-error`, both `run` bodies are pinned as whole programs, and the job
+stays advisory with its prose naming the owner-only ruleset step.
 
 The environment is the shape the piecewise pins cannot see. A workflow-level
 `env` block sits outside the job, so every key, step and expression assertion
@@ -156,7 +156,7 @@ SHELL_ALTERING_PREFIXES = ("BASH_FUNC_",)
 
 # One message per pin, used by the mutation nodes to name the pin they expect.
 PIN_GUARD = "the job is guarded to pull_request"
-PIN_DEFAULTS = "the job shape and its shell defaults are as reviewed"
+PIN_SHAPE = "the job shape, permissions and shell defaults are as reviewed"
 PIN_PAYLOAD = "the payload, steps and bodies match the reviewed job"
 PIN_ADVISORY = "the job is advisory and outside the required checks"
 PIN_ENVIRONMENT = "no environment block or entry changes the shell"
@@ -367,8 +367,8 @@ def pin_guarded_job(workflow: Path = WORKFLOW) -> None:
     )
 
 
-def pin_no_defaults(workflow: Path = WORKFLOW) -> None:
-    """The job carries the reviewed keys and values, and no shell is replaced."""
+def pin_job_shape(workflow: Path = WORKFLOW) -> None:
+    """Every job is read-only, and the advisory job's shape is the reviewed one."""
     relative = _label(workflow)
     document = parsed_document(workflow)
 
@@ -412,6 +412,38 @@ def pin_no_defaults(workflow: Path = WORKFLOW) -> None:
         f"wider root contradicts the header, which says the workflow gets no "
         f"write access"
     )
+    # A job that sets its own `permissions` no longer inherits the root, so each
+    # one has to be read as well. Every job may omit the key or grant exactly
+    # `contents: read`; a new job has to meet the same rule.
+    jobs = document.get("jobs")
+    assert isinstance(jobs, dict), f"{relative} must have a jobs mapping"
+    for name, definition in jobs.items():
+        assert isinstance(definition, dict), (
+            f"job {name!r} in {relative} must be a mapping"
+        )
+        permissions = definition.get("permissions")
+        assert permissions is None or permissions == {"contents": "read"}, (
+            f"job {name!r} in {relative} must omit `permissions` or grant "
+            f"exactly {{'contents': 'read'}}, found {permissions!r}; a job with "
+            f"its own block stops inheriting the read-only root, so a wider "
+            f"value here contradicts the header"
+        )
+
+    # Presence is not a value: `0`, a large number, a quoted string, an empty key
+    # and a float all parse without complaint and all change when the job is
+    # killed or where it runs. `5.0 == 5` in Python, so the type is checked too.
+    assert job.get("runs-on") == "ubuntu-latest", (
+        f"the {JOB!r} job must run on exactly `ubuntu-latest`, found "
+        f"{job.get('runs-on')!r}; a folded or multi-line scalar reads as that "
+        f"text on the first line but schedules somewhere else"
+    )
+    timeout = job.get("timeout-minutes")
+    assert type(timeout) is int and timeout == 5, (
+        f"the {JOB!r} job must set exactly the integer `timeout-minutes: 5`, "
+        f"found {timeout!r} of type {type(timeout).__name__}; the integer is "
+        f"what bounds the job, and a zero, a float, a string or an empty value "
+        f"does not"
+    )
 
 
 def pin_payload_through_the_environment(workflow: Path = WORKFLOW) -> None:
@@ -441,25 +473,12 @@ def pin_payload_through_the_environment(workflow: Path = WORKFLOW) -> None:
     )
 
     # Ubuntu only: the checker needs nothing else and a matrix would add no
-    # coverage.
+    # coverage. The parsed runner value and the timeout integer are pinned with
+    # the rest of the job shape, because a multi-line scalar or a float timeout
+    # leaves this prefix view unchanged.
     runs_on = [line for line in lines if line.startswith("runs-on:")]
     assert runs_on == ["runs-on: ubuntu-latest"], runs_on
     assert not any("matrix." in line for line in lines)
-    # The line above reads a prefix, so a YAML multi-line scalar keeps the
-    # first line intact while the parsed value becomes `ubuntu-latest
-    # self-hosted`. Pin the parsed value, which is what GitHub schedules on.
-    assert job.get("runs-on") == "ubuntu-latest", (
-        f"the {JOB!r} job must run on exactly `ubuntu-latest`, found "
-        f"{job.get('runs-on')!r}; a folded or multi-line scalar reads as that "
-        f"text on the first line but schedules somewhere else"
-    )
-    # Presence is not a value: `0`, a large number, a quoted string and an empty
-    # key all parse without complaint and all change when the job is killed.
-    assert job.get("timeout-minutes") == 5, (
-        f"the {JOB!r} job must set exactly `timeout-minutes: 5`, found "
-        f"{job.get('timeout-minutes')!r}; the integer is what bounds the job, "
-        f"and a zero, a string or an empty value does not"
-    )
 
     # The title and body enter through the environment. Every line of the job
     # that carries an expression must be one of the two env entries, so an
@@ -596,7 +615,7 @@ def pin_no_environment_changes_the_shell(workflow: Path = WORKFLOW) -> None:
 
 PINS: tuple[tuple[str, Callable[[Path], None]], ...] = (
     (PIN_GUARD, pin_guarded_job),
-    (PIN_DEFAULTS, pin_no_defaults),
+    (PIN_SHAPE, pin_job_shape),
     (PIN_PAYLOAD, pin_payload_through_the_environment),
     (PIN_ADVISORY, pin_advisory_and_outside_required),
     (PIN_ENVIRONMENT, pin_no_environment_changes_the_shell),
@@ -663,8 +682,8 @@ def test_workflow_parses_as_yaml_and_keeps_the_public_text_job_guarded() -> None
     pin_guarded_job()
 
 
-def test_public_text_job_has_no_defaults_and_only_the_reviewed_keys() -> None:
-    pin_no_defaults()
+def test_public_text_job_shape_is_the_reviewed_one() -> None:
+    pin_job_shape()
 
 
 def test_public_text_job_reads_the_event_payload_through_the_environment() -> None:
@@ -725,7 +744,7 @@ def test_a_workflow_level_defaults_shell_fails_only_the_defaults_pin(
         "defaults.yml",
         'defaults:\n  run:\n    shell: bash -c "{0} || true"',
     )
-    assert failed_pins(path) == [PIN_DEFAULTS], (
+    assert failed_pins(path) == [PIN_SHAPE], (
         "a workflow-level defaults.run.shell must fail the defaults pin and no "
         "other pin, because every text pin still reads the two run bodies as "
         "written"
@@ -799,7 +818,7 @@ def test_job_permissions_wider_than_read_fail_only_the_defaults_pin(
     # grants. `write-all` and `contents: write` both leave every key, step and
     # text pin green, so the value is its own assertion.
     path = scratch_workflow_with_permissions(tmp_path, name, old, new)
-    assert failed_pins(path) == [PIN_DEFAULTS], (
+    assert failed_pins(path) == [PIN_SHAPE], (
         f"the permissions mutation {name!r} must fail the defaults and key-set "
         f"pin and no other pin, because the job must grant only contents: read"
     )
@@ -837,14 +856,14 @@ def test_workflow_root_permissions_wider_than_read_fail_only_the_defaults_pin(
     # A wider root token reaches every job that does not name its own, so the
     # header's no-write claim rests on this value.
     path = scratch_workflow_with_root_text(tmp_path, name, old, new)
-    assert failed_pins(path) == [PIN_DEFAULTS], (
+    assert failed_pins(path) == [PIN_SHAPE], (
         f"the root permissions mutation {name!r} must fail the defaults and "
         f"key-set pin and no other pin, because the root must grant only "
         f"contents: read"
     )
 
 
-def test_a_multiline_runs_on_fails_only_the_payload_pin(tmp_path: Path) -> None:
+def test_a_multiline_runs_on_fails_only_the_job_shape_pin(tmp_path: Path) -> None:
     # A plain scalar continuation keeps `runs-on: ubuntu-latest` as the first
     # line, so the prefix check reads it as reviewed while the parsed value is
     # `ubuntu-latest self-hosted`.
@@ -854,18 +873,20 @@ def test_a_multiline_runs_on_fails_only_the_payload_pin(tmp_path: Path) -> None:
         "    runs-on: ubuntu-latest\n",
         "    runs-on: ubuntu-latest\n      self-hosted\n",
     )
-    assert failed_pins(path) == [PIN_PAYLOAD], (
-        "a multi-line runs-on must fail the payload pin and no other pin, "
+    assert failed_pins(path) == [PIN_SHAPE], (
+        "a multi-line runs-on must fail the job-shape pin and no other pin, "
         "because the parsed value is what GitHub schedules on"
     )
 
 
-# One row per timeout value that is not the reviewed integer.
+# One row per timeout value that is not the reviewed integer. `5.0` is last
+# because `5.0 == 5` in Python, so only a type check refuses it.
 TIMEOUT_MUTATIONS = (
     ("timeout-zero", "    timeout-minutes: 5\n", "    timeout-minutes: 0\n"),
     ("timeout-too-large", "    timeout-minutes: 5\n", "    timeout-minutes: 360\n"),
     ("timeout-string", "    timeout-minutes: 5\n", '    timeout-minutes: "5"\n'),
     ("timeout-null", "    timeout-minutes: 5\n", "    timeout-minutes:\n"),
+    ("timeout-float", "    timeout-minutes: 5\n", "    timeout-minutes: 5.0\n"),
 )
 
 
@@ -874,15 +895,60 @@ TIMEOUT_MUTATIONS = (
     TIMEOUT_MUTATIONS,
     ids=[row[0] for row in TIMEOUT_MUTATIONS],
 )
-def test_a_timeout_that_is_not_the_reviewed_integer_fails_only_the_payload_pin(
+def test_a_timeout_that_is_not_the_reviewed_integer_fails_only_the_job_shape_pin(
     tmp_path: Path, name: str, old: str, new: str
 ) -> None:
-    # Presence alone let a zero, an hour-changed value, a quoted string and an
-    # empty key through; the integer is the claim.
+    # Presence alone let a zero, an hour-changed value, a quoted string, an
+    # empty key and a float through; the typed integer is the claim.
     path = scratch_workflow_with_permissions(tmp_path, name, old, new)
-    assert failed_pins(path) == [PIN_PAYLOAD], (
-        f"the timeout mutation {name!r} must fail the payload pin and no other "
-        f"pin, because the job must set the reviewed integer"
+    assert failed_pins(path) == [PIN_SHAPE], (
+        f"the timeout mutation {name!r} must fail the job-shape pin and no "
+        f"other pin, because the job must set the reviewed integer"
+    )
+
+
+# One row per sibling job that stops inheriting the read-only root, plus a job
+# that does not exist in the reviewed workflow at all.
+SIBLING_PERMISSION_MUTATIONS = (
+    (
+        "sibling-job-permissions-write-all",
+        "    runs-on: ${{ matrix.os }}\n",
+        "    runs-on: ${{ matrix.os }}\n    permissions: write-all\n",
+    ),
+    (
+        "sibling-job-permissions-contents-write",
+        "    timeout-minutes: 80\n    permissions:\n      contents: read\n",
+        "    timeout-minutes: 80\n    permissions:\n      contents: write\n",
+    ),
+    (
+        "new-job-permissions-write-all",
+        "\njobs:\n",
+        "\njobs:\n"
+        "  extra:\n"
+        "    name: extra\n"
+        "    runs-on: ubuntu-latest\n"
+        "    permissions: write-all\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@v7\n",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "name, old, new",
+    SIBLING_PERMISSION_MUTATIONS,
+    ids=[row[0] for row in SIBLING_PERMISSION_MUTATIONS],
+)
+def test_a_sibling_job_wider_than_read_fails_only_the_job_shape_pin(
+    tmp_path: Path, name: str, old: str, new: str
+) -> None:
+    # A job with its own block stops inheriting the root, so each job's value is
+    # read, and a new job has to meet the same rule.
+    path = scratch_workflow_with_root_text(tmp_path, name, old, new)
+    assert failed_pins(path) == [PIN_SHAPE], (
+        f"the sibling job mutation {name!r} must fail the job-shape pin and no "
+        f"other pin, because every job may omit permissions or grant exactly "
+        f"contents: read"
     )
 
 
