@@ -228,6 +228,31 @@ def test_qualification_and_completion_documents_stay_distinct():
     assert qualification != completion
 
 
+def test_rerun_byte_identity_claims_name_their_recorded_environment():
+    """A byte-identical rerun holds on the recorded environment, not everywhere.
+
+    Model pickle bytes are not stable across library releases, so a page that
+    promises a rerun changes only ``train.log`` must scope that sentence to the
+    versions its Environment line records. The check reads the claim sentence
+    and the environment line rather than matching a vocabulary.
+    """
+    for page in ("dogfood-sklearn-20261025.md", "dogfood-mlp-sweep-20261025.md"):
+        text = (REPO / "docs" / page).read_text(encoding="utf-8")
+        environment = next(
+            line for line in text.splitlines() if line.startswith("- **Environment:**")
+        )
+        flat = " ".join(text.split())
+        claims = [
+            sentence
+            for sentence in re.split(r"(?<=[.!?]) ", flat)
+            if "byte-identical" in sentence and "train.log" in sentence
+        ]
+        assert len(claims) == 1, page
+        for version in ("Python 3.14.6", "scikit-learn 1.9.1"):
+            assert version in environment, page
+            assert version in claims[0], page
+
+
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
     # GIT_NO_LAZY_FETCH keeps a partial clone from fetching a missing blob.
     return subprocess.run(

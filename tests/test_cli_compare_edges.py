@@ -68,3 +68,21 @@ def test_large_integer_integer_delta_remains_exact():
     ])
     data = compare_runs(manifest, "baseline", "target", manifest_path="synthetic")
     assert data["results"][0]["delta"] == 2
+
+
+def test_identical_nonfinite_tokens_are_same_and_json_safe():
+    manifest = _manifest(results=[
+        Result(id="b", run_id="baseline", name="loss", value=float("nan")),
+        Result(id="t", run_id="target", name="loss", value=float("nan")),
+        Result(id="ib", run_id="baseline", name="limit", value=float("inf")),
+        Result(id="it", run_id="target", name="limit", value=float("-inf")),
+    ])
+    data = compare_runs(manifest, "baseline", "target", manifest_path="synthetic")
+    json.dumps(data, allow_nan=False)
+    rows = {row["name"]: row for row in data["results"]}
+    assert rows["loss"]["status"] == "same"
+    assert rows["loss"]["baseline"] is None and rows["loss"]["target"] is None
+    assert rows["loss"]["baseline_nonfinite"] == rows["loss"]["target_nonfinite"] == "NaN"
+    assert rows["limit"]["status"] == "changed"
+    assert rows["limit"]["baseline_nonfinite"] == "Infinity"
+    assert rows["limit"]["target_nonfinite"] == "-Infinity"

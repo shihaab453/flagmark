@@ -1,11 +1,18 @@
 """Real CLI comparison tests with only disposable synthetic manifest files."""
 
 import json
+import shutil
 from pathlib import Path
 
 from runevidence.cli import main
 from runevidence.manifest import dump_manifest
 from runevidence.models import Artifact, Manifest, Project, Result, Run
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _refuse_constant(token):
+    raise AssertionError(f"non-strict JSON constant {token}")
 
 
 def root(tmp_path, *, runs=None, results=None, artifacts=None):
@@ -147,3 +154,40 @@ def test_validate_inspect_original_json_contract_unchanged(tmp_path, capsys):
         assert code == 0
         assert "findings" in doc and "counts" in doc
         assert "baseline" not in doc and "target" not in doc
+
+
+def test_diverged_run_nonfinite_value_is_rendered_not_refused(tmp_path, capsys):
+    """A recorded NaN must not make the whole comparison unreadable.
+
+    The committed mlp example exists to demonstrate a diverged run, so its
+    ``NaN`` cell has to survive both renderers: the manifest token in text and
+    a strict JSON null flagged with that token in ``--json``.
+    """
+    directory = tmp_path / "mlp"
+    shutil.copytree(REPO / "examples" / "dogfood-mlp-sweep", directory)
+
+    code = main(["compare", str(directory), "--base", "job1", "--target", "job2"])
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert code == 0
+    assert [
+        line for line in captured.out.splitlines() if "final_train_loss" in line
+    ] == ['  "final_train_loss": target only NaN']
+
+    code = main(
+        ["compare", str(directory), "--base", "job1", "--target", "job2", "--json"]
+    )
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert code == 0
+    document = json.loads(captured.out, parse_constant=_refuse_constant)
+    row = next(
+        item for item in document["results"] if item["name"] == "final_train_loss"
+    )
+    assert row["target"] is None
+    assert row["target_nonfinite"] == "NaN"
+
+    assert main(["matrix", str(directory), "--metric", "final_train_loss"]) == 0
+    assert capsys.readouterr().err == ""
+    assert main(["stats", str(directory)]) == 0
+    assert capsys.readouterr().err == ""

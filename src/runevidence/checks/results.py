@@ -240,6 +240,24 @@ def _value_error(result, artifact_path: str, locator: Any, code: Code, reason: s
     )
 
 
+def tensorboard_mismatch_clause(
+    locator: Any, artifact_path: str, recorded: Any, actual: Any
+) -> str:
+    """Recorded-versus-actual clause shared by validate and refresh.
+
+    This follows the JSON-located finding's wording, which states both values.
+    The locator display form never carries the tag and the delivered privacy
+    rule keeps that tag out of findings, so the tag reaches a reader through
+    the recorded result name the caller prefixes: an adapter-authored manifest
+    names the result ``<tag> @ <step>``. The values are rendered through
+    ``repr``, which escapes control characters.
+    """
+    return (
+        f"locator {display_locator(locator)} records {recorded!r} but "
+        f"{artifact_path!r} contains {actual!r}"
+    )
+
+
 class _LocatorValues:
     """Decode and parse one artifact once, cache per selected line/document.
 
@@ -566,10 +584,15 @@ def _check_one_tensorboard(
         )
         return findings, True
     if not matched:
+        clause = tensorboard_mismatch_clause(
+            locator, artifact_path, result.value, selection.value
+        )
         findings.append(
-            _value_error(
-                result, artifact_path, locator,
-                Code.result_value_mismatch, "does not match the recorded value",
+            _locator_finding(
+                Code.result_value_mismatch,
+                subject=result.id,
+                path=artifact_path,
+                message=f"result {result.id!r} ({result.name}) {clause}",
             )
         )
         return findings, True
