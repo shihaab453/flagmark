@@ -133,8 +133,9 @@ def test_entry_point_package_version_and_dependencies():
         if Requirement(raw).name == "flagmark"
     )
     assert core_version in core_dependency.specifier
-    assert not core_dependency.specifier.contains("0.1.1")
-    assert core_dependency.specifier.contains("0.2.0")
+    assert core_dependency.specifier.contains("0.2.0a1")
+    assert not core_dependency.specifier.contains("0.3.0")
+    assert not core_dependency.specifier.contains("0.3.0a1")
 
     base = [
         req.split(";")[0].replace(" ", "").lower()

@@ -25,7 +25,7 @@ dependencies = ["flagmark>=0.2.0a1,<0.3.0"]
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
-# This line is what makes `runevidence init --adapter hydra` work: FlagMark
+# This line is what makes `runevidence init --adapter lightning` work: FlagMark
 # looks up adapters in the "runevidence.adapters" entry point group.
 [project.entry-points."runevidence.adapters"]
 lightning = "runevidence_lightning:LightningAdapter"

@@ -77,7 +77,7 @@ jobs:
           python -m pip install ".[dev]" ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
 
       # Adapter packages live in packages/. Installed after core, so pip
-      # uses this checkout's runevidence instead of looking for one online.
+      # uses this checkout's flagmark distribution instead of looking for one online.
       - name: Install adapter packages
         run: python -m pip install ./packages/runevidence-hydra ./packages/runevidence-mlflow ./packages/runevidence-tensorboard ./packages/runevidence-sacred ./packages/runevidence-keras ./packages/runevidence-lightning ./packages/runevidence-wandb ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
 
@@ -425,9 +425,12 @@ jobs:
                   project = tomli.load(fp)["project"]
               pmeta = BytesParser(policy=policy.default).parsebytes(sdist["PKG-INFO"])
               wmeta = BytesParser(policy=policy.default).parsebytes(wheel[distinfo + "/METADATA"])
+              expected_distribution = SPECS[key][1]
               for label, msg in (("sdist", pmeta), ("wheel", wmeta)):
                   ensure(canonicalize_name(msg["Name"]) == canonicalize_name(project["name"]), f"{key} {label} metadata name")
+                  ensure(canonicalize_name(msg["Name"]) == canonicalize_name(expected_distribution), f"{key} {label} metadata name does not match SPECS distribution")
                   ensure(msg["Version"] == project["version"], f"{key} {label} metadata version")
+                  ensure(msg["Version"] == "0.2.0a1", f"{key} {label} metadata version pin")
                   ensure(msg["Requires-Python"] == project["requires-python"], f"{key} {label} Requires-Python")
                   ensure(msg["License-Expression"] == project["license"], f"{key} {label} license")
                   ensure("LICENSE" in msg.get_all("License-File", []), f"{key} {label} license file")
@@ -509,7 +512,7 @@ jobs:
               paths = [one(OUT / kind / key, suffix) for kind, suffix in (("sdist", "*.tar.gz"), ("wheel-tree", "*.whl"), ("wheel-sdist", "*.whl")) for key in SPECS]
               ensure(len(paths) == 24, "expected twenty-four total archives")
               run(sys.executable, "-m", "twine", "check", "--strict", *paths)
-              print("PACKAGING ADVISORY: ALL TWENTY-ONE ARCHIVES PASS")
+              print(f"PACKAGING ADVISORY: ALL {len(paths)} ARCHIVES PASS")
               summary = Path(os.environ.get("GITHUB_STEP_SUMMARY", str(OUT / "summary.md")))
               with summary.open("a", encoding="utf-8") as f:
                   f.write("### Packaging advisory: PASS\nTwenty-four archives built and checked, including eight sdist-derived wheels. See job log for SHA-256, members, metadata, and validators. No artifacts uploaded.\n")
