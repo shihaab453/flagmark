@@ -6,9 +6,12 @@ pinned in every position each names, the optional private name list is pinned
 with and without a file, and every input failure is pinned as a clean usage
 error rather than a traceback. A byte order mark before a heading is pinned
 against joining the heading to its paragraph, and an underscore before a trailer
-is pinned against hiding it. A name wrapped inside one list item is pinned
-against being read as two paragraphs, whether the continuation is indented with
-spaces or a tab, and a lazy line is pinned as part of its item. Consecutive quote
+is pinned against hiding it. A form feed, a next-line control and a line
+separator are pinned as text inside a line, so each one adds no line, keeps an
+em dash below it on its written number, and does not cut a name that spans it.
+A name wrapped inside one list item is pinned against being read as two
+paragraphs, whether the continuation is indented with spaces or a tab, and a
+lazy line is pinned as part of its item. Consecutive quote
 lines are pinned as one paragraph, including spaced nested markers, while a
 quoted inner block ends it. A heading or a code block inside an item, a thematic
 break in its plain or spaced form, and a nested item are pinned as boundaries. An
@@ -168,6 +171,49 @@ def test_the_entity_form_of_an_em_dash_is_flagged(
     assert result.returncode == 2
     assert f"{body}:3:" in result.stdout
     assert "em dash" in result.stdout
+
+
+# A general line split also breaks on a form feed, a next-line control and a
+# line separator. Each of them is pinned as ordinary text inside its line here,
+# so a reported number is the line number of the file.
+_LINE_SPLITTING_CONTROLS = ("\x0c", "\x85", "\u2028")
+
+
+@pytest.mark.parametrize(
+    "control",
+    _LINE_SPLITTING_CONTROLS,
+    ids=("form-feed", "next-line-control", "line-separator"),
+)
+def test_a_line_splitting_control_inside_a_line_adds_no_line(
+    tmp_path: Path, control: str
+) -> None:
+    body = _body(
+        tmp_path,
+        "Update the page\n\n"
+        f"the first part {control} and the rest\n"
+        "last line \u2014 stop.\n",
+    )
+    result = _run(body)
+    assert result.returncode == 2
+    assert result.stdout == f"{body}:4: em dash\n"
+
+
+@pytest.mark.parametrize(
+    "control",
+    _LINE_SPLITTING_CONTROLS,
+    ids=("form-feed", "next-line-control", "line-separator"),
+)
+def test_an_em_dash_after_a_line_splitting_control_reports_its_line(
+    tmp_path: Path, control: str
+) -> None:
+    body = _body(
+        tmp_path,
+        "Update the page\n\n"
+        f"the first part {control} and the rest \u2014 stop.\n",
+    )
+    result = _run(body)
+    assert result.returncode == 2
+    assert result.stdout == f"{body}:3: em dash\n"
 
 
 @pytest.mark.parametrize(
@@ -400,6 +446,22 @@ def test_a_private_name_matches_a_hyphen_segment(tmp_path: Path) -> None:
 def test_a_name_split_across_a_hard_wrap_is_flagged(tmp_path: Path) -> None:
     tokens = _tokens(tmp_path, "Acme Widget\n")
     body = _body(tmp_path, "The Acme\nWidget release ships today.\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert f"{body}:1:" in result.stdout
+    assert "blocked name: Acme Widget" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "control",
+    _LINE_SPLITTING_CONTROLS,
+    ids=("form-feed", "next-line-control", "line-separator"),
+)
+def test_a_name_spanning_a_line_splitting_control_is_flagged(
+    tmp_path: Path, control: str
+) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, f"> Acme{control}Widget ships today.\n")
     result = _run("--tokens", tokens, body)
     assert result.returncode == 2
     assert f"{body}:1:" in result.stdout
