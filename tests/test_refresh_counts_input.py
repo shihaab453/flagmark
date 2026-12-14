@@ -17,15 +17,16 @@ every collection config file including ``pytest.toml`` and an untracked
 the allowed caches and coverage output including a vendored repository and a
 link inside ``.venv``, a root pytest.ini, an ignored root config file and an
 ignored root config link under a skipped directory, the allowed link and
-ignored build file below and outside that root, an ignored config file, config
-link and conftest above the root and an ignored non-config file above it
-allowed, a change outside the ``--root`` directory, a second record at a
-subdirectory root over already-edited count pages, the allowed paths, a report
-the checkout tracks and has not changed, the refused report the checkout tracks
-and has changed, a refused tracked report whose own name is git pathspec magic,
-both of those refusals when the caller already forces literal pathspecs, a named
-refusal when a caller's global glob pathspec setting is incompatible with the
-forced literal one, and a green record on a clean tree. The tree
+ignored build file below and outside that root, an untracked config file
+above the root, an ignored config file, config link and conftest above it
+and an ignored non-config file above it allowed, a change outside the
+``--root`` directory, a second record at a subdirectory root over
+already-edited count pages, the allowed paths, a report the checkout tracks
+and has not changed, the refused report the checkout tracks and has changed,
+a refused tracked report whose own name is git pathspec magic, both of those
+refusals when the caller already forces literal pathspecs, a named refusal
+when a caller's global glob pathspec setting is incompatible with the forced
+literal one, and a green record on a clean tree. The tree
 rule runs in the CLI entry point, so every node drives the tool as a child
 process and checks that no page byte changed on a refusal.
 """
@@ -1041,6 +1042,55 @@ def test_an_ignored_pytest_ini_above_the_root_is_refused(tmp_path):
     assert result.returncode == 2
     assert "ignored file(s) that would change what the suite collects" in result.stdout
     assert "build/.pytest.ini" in result.stdout
+    assert "Traceback" not in result.stdout + result.stderr
+    assert _pages(root) == before
+
+
+def test_an_untracked_pytest_ini_above_the_root_is_refused(tmp_path):
+    """An untracked config above the root refuses by name, not by its ids.
+
+    The ignored arm and the untracked arm of the ancestor rule are separate
+    calls: an entry the checkout does not track arrives from ``git status``
+    and an ignored one from ``git ls-files``. This node covers the untracked
+    arm, where the file is neither committed nor ignored and pytest still
+    loads it because the root carries no config of its own.
+    """
+    checkout = tmp_path / "checkout"
+    root = checkout / "build" / "pkg"
+    root.mkdir(parents=True)
+    _write_fixture_tree(root)
+    # The root must carry no config of its own, or discovery would stop there.
+    (root / "pyproject.toml").unlink()
+    _git(checkout, "init", "-q")
+    _commit(checkout)
+    (checkout / "build" / ".pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    report = _report(tmp_path, GREEN_REPORT)
+    before = _pages(root)
+
+    status = _git(checkout, "status", "--porcelain=v1")
+    assert status.stdout.strip() == "?? build/.pytest.ini", status.stdout
+
+    loaded = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-o", "addopts="],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        env=_env(),
+    )
+    assert loaded.returncode == 0, loaded.stdout + loaded.stderr
+    assert "configfile: .pytest.ini" in loaded.stdout, loaded.stdout
+
+    result = _run(root, "--record", str(report))
+
+    # Without the untracked arm the path rule misses this entry, and the record
+    # then refuses only because the report's scale ids stop parsing. Both are
+    # exit 2, so the named message is what pins this arm.
+    assert result.returncode == 2
+    assert "untracked file(s) that would change what the suite collects" in result.stdout
+    assert "build/.pytest.ini" in result.stdout
+    assert "scale node ids" not in result.stdout
     assert "Traceback" not in result.stdout + result.stderr
     assert _pages(root) == before
 
