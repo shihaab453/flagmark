@@ -58,8 +58,8 @@ purge. Changes after the measured commits touch only the start-failure
 path, the worker-thread call path, the raw-start wrap and the chained
 previous-tracer local; the sixty pins are single-threaded, install no
 previous tracer and start no thread, so the module row stands (design
-section 11). The qualification counts were refreshed to 8,428 collected and
-8,192 selected, and this record, its meta-test and that refresh were added
+section 11). The qualification counts were refreshed to 8,431 collected and
+8,195 selected, and this record, its meta-test and that refresh were added
 after the runs.
 
 Commands, run from the arm root with the Python 3.14 venv interpreter:
@@ -1609,11 +1609,11 @@ def test_main_thread_failed_start_does_not_erase_a_swallow(tmp_path):
     assert "unproven: 0" in proc.stdout
 
 
-# --- a detached previous local is cleared ---------------------------------
+# --- a previous local that returns None keeps the frame -------------------
 
 
 DETACHED_COUNTER = '''
-STATE = {"armed": False, "seen": [], "repeat": []}
+STATE = {"armed": False, "events": {}}
 
 
 def tracer(frame, event, arg):
@@ -1625,34 +1625,38 @@ def local(frame, event, arg):
         return local
     if not frame.f_code.co_filename.endswith("test_plant.py"):
         return local
-    if frame in STATE["seen"]:
-        STATE["repeat"].append([frame.f_code.co_name, event])
-        return None
-    STATE["seen"].append(frame)
+    STATE["events"].setdefault(frame.f_code.co_name, []).append(event)
     return None
 '''
 
 DETACHED_SOURCE = '''
+import json
+import pathlib
+
 import counter
 
 
 def _reset():
     counter.STATE["armed"] = False
-    counter.STATE["seen"].clear()
-    counter.STATE["repeat"].clear()
+    counter.STATE["events"].clear()
 
 
 def _nested_call():
-    return 1
+    first = 1
+    second = 2
+    return first + second
 
 
-def test_previous_local_detaches():
+def test_previous_local_keeps_the_frame():
     _reset()
     counter.STATE["armed"] = True
     _nested_call()
     counter.STATE["armed"] = False
-    assert counter.STATE["seen"], "the previous tracer never saw a frame"
-    assert counter.STATE["repeat"] == [], "the previous tracer was called again"
+    events = counter.STATE["events"].get("_nested_call", [])
+    pathlib.Path(__file__).with_name("sequence.json").write_text(
+        json.dumps(events), encoding="utf-8"
+    )
+    assert events == ["line", "line", "line", "return"], events
 '''
 
 DETACHED_WORKER_SOURCE = '''
@@ -1661,12 +1665,13 @@ import counter
 
 def _reset():
     counter.STATE["armed"] = False
-    counter.STATE["seen"].clear()
-    counter.STATE["repeat"].clear()
+    counter.STATE["events"].clear()
 
 
 def _worker_nested():
-    return 1
+    first = 1
+    second = 2
+    return first + second
 
 
 def _worker():
@@ -1675,13 +1680,13 @@ def _worker():
     counter.STATE["armed"] = False
 
 
-def test_worker_previous_local_detaches():
+def test_worker_previous_local_keeps_the_frame():
     _reset()
     thread = threading.Thread(target=_worker)
     thread.start()
     thread.join(5)
-    assert counter.STATE["seen"], "the previous tracer never saw a frame"
-    assert counter.STATE["repeat"] == [], "the previous tracer was called again"
+    events = counter.STATE["events"].get("_worker_nested", [])
+    assert events == ["line", "line", "line", "return"], events
 '''
 
 DETACHED_CONFTEST = (
@@ -1690,28 +1695,117 @@ DETACHED_CONFTEST = (
     "    threading.settrace(counter.tracer)\n"
 )
 
+NATIVE_TRACER_CONFTEST = (
+    "import counter\n"
+    "import sys\n"
+    "import threading\n"
+    "\n"
+    "\n"
+    "def pytest_configure(config):\n"
+    "    sys.settrace(counter.tracer)\n"
+    "    threading.settrace(counter.tracer)\n"
+)
 
-def test_previous_local_is_cleared_when_it_returns_none(tmp_path):
+
+def _previous_local_events(folder: Path) -> list[str]:
+    sequence = folder / "sequence.json"
+    assert sequence.exists(), f"the planted node wrote no sequence in {folder}"
+    return json.loads(sequence.read_text(encoding="utf-8"))
+
+
+def test_previous_local_keeps_the_frame_when_it_returns_none(tmp_path):
     (tmp_path / "counter.py").write_text(DETACHED_COUNTER, encoding="utf-8")
-    pin = ["test_plant.py::test_previous_local_detaches"]
+    pin = ["test_plant.py::test_previous_local_keeps_the_frame"]
     proc = _run_tree(
         tmp_path, pin, DETACHED_SOURCE, extra_conftest=DETACHED_CONFTEST
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _previous_local_events(tmp_path) == [
+        "line",
+        "line",
+        "line",
+        "return",
+    ]
     assert "unproven: 0" in proc.stdout
 
 
-def test_worker_previous_local_is_cleared_when_it_returns_none(tmp_path):
+def test_worker_previous_local_keeps_the_frame_when_it_returns_none(tmp_path):
     (tmp_path / "counter.py").write_text(DETACHED_COUNTER, encoding="utf-8")
-    pin = ["test_plant.py::test_worker_previous_local_detaches"]
+    pin = ["test_plant.py::test_worker_previous_local_keeps_the_frame"]
     proc = _run_tree(
         tmp_path, pin, DETACHED_WORKER_SOURCE, extra_conftest=DETACHED_CONFTEST
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "unproven: 0" in proc.stdout
 
 
-# --- removal proofs for the two bypasses and the clearing -----------------
+def test_previous_local_events_match_native_tracing(tmp_path):
+    """The guarded sequence is the sequence native tracing delivers.
+
+    The same tree runs twice, once under the guard and once with only the
+    previous tracer installed, and the two recorded sequences must be equal.
+    """
+    pin = ["test_plant.py::test_previous_local_keeps_the_frame"]
+    guarded = tmp_path / "guarded"
+    native = tmp_path / "native"
+    for folder in (guarded, native):
+        folder.mkdir()
+        (folder / "counter.py").write_text(DETACHED_COUNTER, encoding="utf-8")
+    guarded_proc = _run_tree(
+        guarded, pin, DETACHED_SOURCE, extra_conftest=DETACHED_CONFTEST
+    )
+    _write_tree(native, DETACHED_SOURCE, pin, guard_loaded=False)
+    (native / "conftest.py").write_text(NATIVE_TRACER_CONFTEST, encoding="utf-8")
+    native_proc = _run(
+        ["-q", "-p", "no:cacheprovider", "-o", "addopts="], cwd=native
+    )
+    assert guarded_proc.returncode == 0, guarded_proc.stdout + guarded_proc.stderr
+    assert native_proc.returncode == 0, native_proc.stdout + native_proc.stderr
+    native_events = _previous_local_events(native)
+    assert native_events == ["line", "line", "line", "return"]
+    assert _previous_local_events(guarded) == native_events
+
+
+# --- a stored exception is counted in every node --------------------------
+
+
+REUSED_EXCEPTION_SOURCE = '''
+SHARED = AssertionError("reused")
+
+
+@pytest.mark.xfail(raises=AssertionError)
+def test_expected_raise_marks_the_object():
+    raise SHARED
+
+
+def test_later_swallow_counts():
+    try:
+        raise SHARED
+    except AssertionError:
+        pass
+'''
+
+
+def test_an_xfail_raise_does_not_shield_a_later_swallow(tmp_path):
+    """The pinned node fails when it swallows the object an xfail raised.
+
+    The expected xfail legitimately raises ``SHARED`` and stays xfailed. The
+    later pinned node catches the same object, which a session-wide claim on the
+    object would hide, leaving it green with a swallowed count of zero.
+    """
+    pin = [
+        "test_plant.py::test_expected_raise_marks_the_object",
+        "test_plant.py::test_later_swallow_counts",
+    ]
+    proc = _run_tree(tmp_path, pin, REUSED_EXCEPTION_SOURCE)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "1 failed, 1 xfailed" in proc.stdout
+    assert "swallowed AssertionError: 1" in proc.stdout
+    assert "node: test_plant.py::test_later_swallow_counts" in proc.stdout
+    assert "phase: call" in proc.stdout
+    assert "exception: AssertionError('reused')" in proc.stdout
+
+
+# --- removal proofs for the two bypasses, the chaining and the claim ------
 
 RAW_RECORD_OLD = '''        if sys._getframe(1).f_code is not _ORIGINAL_THREAD_START_CODE:
             _record_tamper(
@@ -1734,21 +1828,32 @@ SEEN_PURGE_OLD = '''                started = thread in _THREAD_SEEN
 '''
 SEEN_PURGE_NEW = '''                started = False
 '''
-CHAINED_CLEAR_OLD = '''                # A None local means the previous tracer has stopped tracing
-                # this frame. Keep calling it and every later event in the
-                # frame reaches a tracer that already detached, which is not
-                # the contract the previous tracer signed up for.
-                state["previous"] = None
-'''
-CHAINED_CLEAR_NEW = '''                pass
-'''
-WORKER_CLEAR_OLD = '''            if result is None:
-                # Same contract as ``_chained``: a None local has detached from
-                # this frame, so it is cleared rather than called again.
-                state["previous"] = None
-'''
-WORKER_CLEAR_NEW = '''            if result is None:
+CHAINED_KEEP_OLD = '''            if result is None:
+                # CPython calls a frame's local tracer for every later event of
+                # that frame and ignores its return value: only the global
+                # tracer's return on a ``call`` event installs or declines a
+                # local. Clearing the previous local here starved the previous
+                # chain of every later event in the frame, forwarding one event
+                # where native tracing delivers the line, return and exception
+                # events too. Keep calling it.
                 pass
+'''
+CHAINED_KEEP_NEW = '''            if result is None:
+                state["previous"] = None
+                return local
+'''
+WORKER_KEEP_OLD = '''            if result is None:
+                # Same contract as ``_chained``: a frame's local tracer keeps
+                # receiving the frame's events and its return value is ignored,
+                # so a None does not detach the previous local.
+                pass
+'''
+WORKER_KEEP_NEW = '''            if result is None:
+                state["previous"] = None
+'''
+EXCEPTION_SCOPE_OLD = '''    scope = ("bound", str(nodeid), str(phase), *site)
+'''
+EXCEPTION_SCOPE_NEW = '''    scope = ("bound",)
 '''
 
 
@@ -1799,24 +1904,38 @@ REMOVALS = [
     pytest.param(
         _Removal(
             DETACHED_SOURCE,
-            ("test_plant.py::test_previous_local_detaches",),
-            CHAINED_CLEAR_OLD,
-            CHAINED_CLEAR_NEW,
+            ("test_plant.py::test_previous_local_keeps_the_frame",),
+            CHAINED_KEEP_OLD,
+            CHAINED_KEEP_NEW,
             1,
-            ("the previous tracer was called again",),
+            ("AssertionError: ['line']",),
         ),
-        id="chained-local-clear",
+        id="chained-local-keep",
     ),
     pytest.param(
         _Removal(
             DETACHED_WORKER_SOURCE,
-            ("test_plant.py::test_worker_previous_local_detaches",),
-            WORKER_CLEAR_OLD,
-            WORKER_CLEAR_NEW,
+            ("test_plant.py::test_worker_previous_local_keeps_the_frame",),
+            WORKER_KEEP_OLD,
+            WORKER_KEEP_NEW,
             1,
-            ("the previous tracer was called again",),
+            ("AssertionError: ['line']",),
         ),
-        id="worker-local-clear",
+        id="worker-local-keep",
+    ),
+    pytest.param(
+        _Removal(
+            REUSED_EXCEPTION_SOURCE,
+            (
+                "test_plant.py::test_expected_raise_marks_the_object",
+                "test_plant.py::test_later_swallow_counts",
+            ),
+            EXCEPTION_SCOPE_OLD,
+            EXCEPTION_SCOPE_NEW,
+            0,
+            ("swallowed AssertionError: 0",),
+        ),
+        id="session-object-dedup",
     ),
 ]
 
@@ -1827,8 +1946,9 @@ def test_removing_the_handling_reproduces_the_earlier_result(tmp_path, removal):
 
     The child imports a copy of the guard with the one block deleted, so the
     earlier behaviour is what runs. A raw start, a main-thread failed start and
-    a seen-thread failed start each go back to a false pass, and a detached
-    previous local is called again.
+    a seen-thread failed start each go back to a false pass, a previous local
+    that returns None is cleared again so the frame loses its later events, and
+    a session-wide object claim hides a swallow in a later node.
     """
     (tmp_path / "counter.py").write_text(DETACHED_COUNTER, encoding="utf-8")
     source = Path(guard.__file__).read_text(encoding="utf-8")
@@ -2127,6 +2247,8 @@ def test_named_limits_are_recorded():
         "``_thread.start_new_thread`` receives no tracer of its",
         "This window is not exotic",
         "A failed start never removes evidence",
+        "a claim is per exception object and recording site",
+        "chained exactly as CPython calls it",
     ):
         assert phrase in text
 

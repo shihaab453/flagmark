@@ -18,6 +18,24 @@ So the promise is scoped and stated exactly: an ``AssertionError`` the guard can
 trace and bind to a node cannot leave that node passing, and an assertion the
 guard cannot bind is recorded as unproven instead of being reported proven.
 
+Two scoping rules make that promise hold for an object that outlives one node.
+An event is claimed once per node, phase and recorded site, so a stored
+exception object that an earlier node raised, including the exception an
+expected ``xfail`` raised, is a new claim and is counted again when a later
+guarded node swallows it. Within one phase the same object at the same recorded
+site is claimed once, so a retry that re-raises the stored object at the same
+line is not counted twice. A phase's claims are released with its events, so the
+claim set is bounded by the evidence of one phase rather than by the whole run.
+Unproven evidence is claimed the same way, once per object, attribution node and
+site.
+
+The previous tracer is chained exactly as CPython calls it. A frame's local
+tracer receives every later event of its frame and its return value is ignored;
+only the global tracer's return on a ``call`` event installs or declines a local
+for the frame. A local that returns ``None`` therefore keeps receiving the
+frame's ``line``, ``return`` and ``exception`` events, and the guard forwards
+every one of them to the previous local while keeping its own record.
+
 The static reader in ``tests/test_repo_hygiene.py`` owns what can be decided
 from source: reachability, never-raises pins, catcher shapes and pins that no
 fixture executes. This hook owns whether an executed guarded fixture actually
@@ -34,6 +52,10 @@ Limits are recorded with the design and are not closed here:
 * a session-scoped fixture initialized by an unguarded item first leaves its
   setup pin unproven;
 * the guard cannot prove a pin that never raises;
+* a claim is per exception object and recording site, so one stored object
+  raised repeatedly at the same line inside one node and phase is counted once.
+  The node fails on the first claim and a later node is a new claim, so the
+  count is the only thing this costs;
 * ``frame.f_trace = None`` and a C-level ``PyEval_SetTrace`` call are not
   caught;
 * ``--noconftest`` and ``PYTEST_ADDOPTS=--noconftest`` skip the conftest, so
@@ -219,8 +241,15 @@ _LOCK = threading.RLock()
 _EVENTS: dict[tuple[str, str], list[_Event]] = {}
 _TAMPER: dict[tuple[str, str], list[tuple[object, str]]] = {}
 _OUTLIVED: dict[tuple[str, str], list[str]] = {}
-_KEEP: list[BaseException] = []
-_SEEN: set[int] = set()
+# Evidence is claimed once per node, phase and recorded site, and each claim
+# holds the exception object itself. Holding the object, never only its address,
+# means a freed object's address reused by a later one cannot be mistaken for
+# the object already claimed. The site is part of the claim because one raise
+# delivers one event per frame it passes through: the same object at the same
+# site in one phase is that one event, while a stored object an earlier node
+# raised is a new claim in every later node. A phase's claims are released with
+# its events.
+_CLAIMS: dict[tuple[object, ...], list[BaseException]] = {}
 _CURRENT: dict[str, object] = {
     "nodeid": None,
     "phase": None,
@@ -395,6 +424,51 @@ def _prune_threads() -> None:
                 _THREAD_PHASE.pop(thread, None)
 
 
+def _claim_exception(scope: tuple, exc: BaseException) -> bool:
+    """Claim one exception event for a scope, once per object and site.
+
+    ``scope`` names the evidence bucket and the recorded site, and the claim
+    keeps the exception object itself. A stored object raised by an earlier node
+    or in an earlier phase is therefore claimed again, while the same object at
+    the same site inside one phase is the one event native tracing delivers
+    there.
+    """
+    with _LOCK:
+        claimed = _CLAIMS.setdefault(scope, [])
+        for instance in claimed:
+            if instance is exc:
+                return False
+        claimed.append(exc)
+        return True
+
+
+def _release_exception(scope: tuple, exc: BaseException) -> None:
+    """Drop a claim whose event is no longer the node's recorded evidence."""
+    with _LOCK:
+        claimed = _CLAIMS.get(scope)
+        if not claimed:
+            return
+        kept = [instance for instance in claimed if instance is not exc]
+        if kept:
+            _CLAIMS[scope] = kept
+        else:
+            _CLAIMS.pop(scope, None)
+
+
+def _release_phase_claims(nodeid: str, phase: str) -> None:
+    """Release every bound claim of one node and phase."""
+    with _LOCK:
+        for scope in [
+            key
+            for key in _CLAIMS
+            if len(key) > 2
+            and key[0] == "bound"
+            and key[1] == nodeid
+            and key[2] == phase
+        ]:
+            _CLAIMS.pop(scope, None)
+
+
 def _record_exception(frame, exc: BaseException) -> None:
     current = _CURRENT
     nodeid = current["nodeid"]
@@ -404,35 +478,35 @@ def _record_exception(frame, exc: BaseException) -> None:
     unowned = thread in _UNOWNED_THREADS
     is_main = thread is threading.main_thread()
     bound = is_main or origin == (str(nodeid), str(phase))
+    site = (frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name)
     if not bound:
-        instance_id = id(exc)
-        with _LOCK:
-            if instance_id in _SEEN:
+        if origin is not None:
+            scope = ("outlived", origin[0], *site)
+            reason = "late AssertionError from a thread that outlived its phase"
+            owner = origin[0]
+        elif unowned:
+            if nodeid is None:
                 return
-            _SEEN.add(instance_id)
-            _KEEP.append(exc)
-            if origin is not None:
-                _UNPROVEN.setdefault(origin[0], []).append(
-                    "late AssertionError from a thread that outlived its phase"
-                )
-            elif unowned:
-                if nodeid is not None:
-                    _UNPROVEN.setdefault(str(nodeid), []).append(
-                        "AssertionError from an unowned thread"
-                    )
-            elif nodeid is not None:
-                _UNPROVEN.setdefault(str(nodeid), []).append(
-                    "AssertionError from an untracked thread"
-                )
+            scope = ("unowned", str(nodeid), *site)
+            reason = "AssertionError from an unowned thread"
+            owner = str(nodeid)
+        elif nodeid is not None:
+            scope = ("untracked", str(nodeid), *site)
+            reason = "AssertionError from an untracked thread"
+            owner = str(nodeid)
+        else:
+            return
+        if not _claim_exception(scope, exc):
+            return
+        with _LOCK:
+            _UNPROVEN.setdefault(owner, []).append(reason)
         return
     if nodeid is None:
         return
-    instance_id = id(exc)
+    scope = ("bound", str(nodeid), str(phase), *site)
+    if not _claim_exception(scope, exc):
+        return
     with _LOCK:
-        if instance_id in _SEEN:
-            return
-        _SEEN.add(instance_id)
-        _KEEP.append(exc)
         event = _Event(
             exc,
             frame.f_code.co_filename,
@@ -493,16 +567,19 @@ def _chained(previous_local):
                 )
                 return local
             if result is None:
-                # A None local means the previous tracer has stopped tracing
-                # this frame. Keep calling it and every later event in the
-                # frame reaches a tracer that already detached, which is not
-                # the contract the previous tracer signed up for.
-                state["previous"] = None
-                return local
-            if not callable(result):
+                # CPython calls a frame's local tracer for every later event of
+                # that frame and ignores its return value: only the global
+                # tracer's return on a ``call`` event installs or declines a
+                # local. Clearing the previous local here starved the previous
+                # chain of every later event in the frame, forwarding one event
+                # where native tracing delivers the line, return and exception
+                # events too. Keep calling it.
+                pass
+            elif not callable(result):
                 _record_tamper("previous tracer returned a non-callable local tracer")
                 return local
-            state["previous"] = result
+            else:
+                state["previous"] = result
         return local
 
     return local
@@ -552,9 +629,10 @@ def _worker_frame_local(thread, previous_local):
                 )
                 return local
             if result is None:
-                # Same contract as ``_chained``: a None local has detached from
-                # this frame, so it is cleared rather than called again.
-                state["previous"] = None
+                # Same contract as ``_chained``: a frame's local tracer keeps
+                # receiving the frame's events and its return value is ignored,
+                # so a None does not detach the previous local.
+                pass
             elif not callable(result):
                 _record_tamper(
                     "previous tracer returned a non-callable local tracer", thread
@@ -736,6 +814,19 @@ def _thread_start_wrapper(state: _PhaseState):
                     ]
                     dropped += len(events) - len(kept)
                     if len(kept) != len(events):
+                        for event in events:
+                            if event.thread is thread:
+                                _release_exception(
+                                    (
+                                        "bound",
+                                        key[0],
+                                        key[1],
+                                        event.filename,
+                                        event.lineno,
+                                        event.function,
+                                    ),
+                                    event.instance,
+                                )
                         if kept:
                             _EVENTS[key] = kept
                         else:
@@ -846,6 +937,18 @@ class _Phase:
             events = _EVENTS.get(key, [])
             moved_events = [event for event in events if event.thread in outlived]
             if moved_events:
+                for event in moved_events:
+                    _release_exception(
+                        (
+                            "bound",
+                            key[0],
+                            key[1],
+                            event.filename,
+                            event.lineno,
+                            event.function,
+                        ),
+                        event.instance,
+                    )
                 _EVENTS[key] = [event for event in events if event.thread not in outlived]
                 _UNPROVEN.setdefault(state.nodeid, []).append(
                     "AssertionError from a thread that outlived the phase"
@@ -1019,6 +1122,7 @@ def pytest_runtest_makereport(item, call):
     with _LOCK:
         events = _EVENTS.pop((nodeid, report.when), [])
         tampers = _TAMPER.pop((nodeid, report.when), [])
+        _release_phase_claims(nodeid, report.when)
     global _SWALLOWED
     if not events and not tampers:
         final = report
