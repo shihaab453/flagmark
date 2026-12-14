@@ -284,7 +284,9 @@ manifest are relative to whichever root you choose. The recognized layout is:
 mlruns/
   <experiment-id>/
     meta.yaml
-    models/m-<id>/            # MLflow 3 logged model, default artifact location
+    models/m-<id>/            # MLflow 3 logged model metadata, params and
+                              # metrics; artifacts/ sit here only at the
+                              # experiment's default artifact location
     <run-id>/
       meta.yaml
       params/<parameter-name>

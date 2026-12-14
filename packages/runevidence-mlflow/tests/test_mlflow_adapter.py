@@ -1167,7 +1167,10 @@ def test_mlflow3_logged_models_are_project_artifacts_with_no_run_or_kind(tmp_pat
     The model tree is hashed like any project file, so it has no producing run
     and no declaration kind, including its ``artifacts/conda.yaml``. The run's
     ``outputs/`` link stays a plain metadata artifact and attributes nothing.
-    The ``artifacts/<model>/`` layout is the MLflow 2 form only."""
+    The run-level ``artifacts/<model>/`` layout is the MLflow 2 form, and
+    MLflow 3 still uses it for a Spark model logged with
+    ``mlflow.spark.log_model``. Other MLflow 3 logged models sit at experiment
+    level while the experiment keeps its default artifact location."""
     root = tmp_path / "store"
     run_dir = make_store(root)
     model = root / "0" / "models" / "m-1"
