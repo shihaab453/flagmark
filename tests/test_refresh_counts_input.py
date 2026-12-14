@@ -3,8 +3,10 @@
 Each node names one refusal or one allowed case: a red report, a nested
 testsuite (direct or behind a wrapper), a malformed or negative count, a report
 with no test cases, an uncounted failure or error element, a report whose XML
-declaration names an encoding the reader does not know, a suite whose own
-arithmetic is impossible under a summing total, a dirty tree, a
+declaration names an encoding the reader cannot use (an unknown name, a
+multi-byte encoding the parser cannot produce here, or a codec that is not a
+text decoding), a report whose declaration the parser does support, a suite
+whose own arithmetic is impossible under a summing total, a dirty tree, a
 rename into the excluded report path, untracked files inside and outside a new
 directory, a non-test file under ``tests/``, a ``*_test.py`` file outside
 ``tests/``, an untracked nested repository and an ignored one, an untracked
@@ -16,9 +18,10 @@ the allowed caches and coverage output including a vendored repository and a
 link inside ``.venv``, a root pytest.ini, a change outside the ``--root``
 directory, a second record at a subdirectory root over already-edited count
 pages, the allowed paths, a report the checkout tracks and has not changed, the
-refused report the checkout tracks and has changed, and a green record on a
-clean tree. The tree rule runs in the CLI entry point, so every node drives the
-tool as a child process and checks that no page byte changed on a refusal.
+refused report the checkout tracks and has changed, a refused tracked report
+whose own name is git pathspec magic, and a green record on a clean tree. The
+tree rule runs in the CLI entry point, so every node drives the tool as a child
+process and checks that no page byte changed on a refusal.
 """
 
 from __future__ import annotations
@@ -420,22 +423,62 @@ def test_one_suite_cannot_hide_a_negative_subtest_total(tmp_path):
     assert _pages(root) == before
 
 
-def test_a_report_with_an_unknown_encoding_is_refused_by_name(tmp_path):
-    """An unknown declared encoding is a named refusal, never a traceback."""
+# Every declared encoding this reader cannot use, with the parser's own reason.
+# The kinds differ: an unknown name raises LookupError, a multi-byte encoding
+# the parser cannot produce through this reader raises ValueError, and a codec
+# that is not a text decoding raises UnicodeError. All three are refusals.
+UNUSABLE_ENCODINGS = [
+    ("latin-9", "unknown encoding: latin-9"),
+    ("utf-32", "multi-byte encodings are not supported"),
+    ("big5", "multi-byte encodings are not supported"),
+    ("shift_jis", "multi-byte encodings are not supported"),
+    ("utf-7", "multi-byte encodings are not supported"),
+    ("undefined", "undefined encoding"),
+    ("idna", "Unsupported error handling replace"),
+    ("punycode", "can't decode byte"),
+]
+
+
+@pytest.mark.parametrize(("encoding", "reason"), UNUSABLE_ENCODINGS)
+def test_a_report_with_an_unusable_encoding_is_refused_by_name(
+    tmp_path, encoding, reason
+):
+    """Every unusable declared encoding is a named refusal, never a traceback."""
     root = tmp_path / "repo"
     root.mkdir()
     _write_checkout(root)
-    report = _report(tmp_path, UNKNOWN_ENCODING_REPORT)
+    report = _report(tmp_path, UNKNOWN_ENCODING_REPORT.replace("latin-9", encoding))
     before = _pages(root)
 
     result = _run(root, "--record", str(report))
 
     assert result.returncode == 2
-    assert "names an encoding this reader does not know" in result.stdout
-    assert "unknown encoding: latin-9" in result.stdout
+    assert (
+        f"its XML declaration names the encoding {encoding}, which this reader "
+        f"cannot use" in result.stdout
+    )
+    assert reason in result.stdout
+    assert "write it with UTF-8 or without an encoding declaration" in result.stdout
     assert "Traceback" not in result.stdout
     assert "Traceback" not in result.stderr
     assert _pages(root) == before
+
+
+def test_a_report_whose_declaration_is_supported_still_records(tmp_path):
+    """A decodable declared encoding still records: only unusable ones refuse."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = tmp_path / "utf16.xml"
+    report.write_bytes(
+        UNKNOWN_ENCODING_REPORT.replace("latin-9", "utf-16").encode("utf-16")
+    )
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    page = (root / "docs" / "qualification.md").read_text(encoding="utf-8")
+    assert "1 passed, 0 skipped" in page
 
 
 def test_an_uncounted_failure_or_error_element_is_refused(tmp_path):
@@ -1058,6 +1101,24 @@ def test_a_modified_tracked_report_path_is_refused(tmp_path):
     assert "the report path is a tracked file with uncommitted changes" in result.stdout
     assert "report.xml" in result.stdout
     assert "has changes outside the generated count pages" not in result.stdout
+    assert _pages(root) == before
+
+
+def test_a_modified_tracked_report_named_with_pathspec_magic_is_refused(tmp_path):
+    """A report named ``:report.xml`` is still found by its own literal path."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(root, GREEN_REPORT, ":report.xml")
+    _commit(root, "report")
+    report.write_text(GREEN_REPORT + "\n", encoding="utf-8")
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "the report path is a tracked file with uncommitted changes" in result.stdout
+    assert ":report.xml" in result.stdout
     assert _pages(root) == before
 
 

@@ -28,8 +28,11 @@ pytest JUnit XML report (``--record``) and the check enforces
 A report is refused unless it is green, uses pytest's flat report shape and
 adds up, and each testsuite is checked on its own before the totals are summed,
 so one suite whose counts are impossible cannot cancel against another suite's
-surplus. A report whose XML declaration names an encoding this reader does not
-know is refused by name, with exit 2 and no traceback. A record is refused from
+surplus. A report whose XML declaration names an encoding this reader cannot use
+is refused by name, with exit 2 and no traceback: the report is read only when
+Python and the XML parser both decode the declared encoding, so an unknown name,
+a multi-byte encoding the parser cannot produce here and a codec that is not a
+text decoding are all the same refusal. A record is refused from
 a checkout whose tracked files are changed outside the generated count pages,
 or whose untracked or ignored files would change what the suite collects. The rule is exact: a path refuses the record,
 whether it is untracked or ignored, when it is one of these five. First, every
@@ -51,7 +54,10 @@ because it is excluded before the entry is judged, so a report symlink still
 records. That exclusion is for a report the checkout does not track yet: a
 report path the checkout does track must be unmodified, because a tracked
 change would otherwise exempt itself from the dirty rule by being named as the
-report, and a modified file could stand in for the run the line describes.
+report, and a modified file could stand in for the run the line describes. That
+name is asked for as a literal path, ``:(literal)``, so a report called
+``:report.xml`` is found by its own name instead of being read as git pathspec
+magic and matching nothing.
 Ignored paths are read with
 ``git ls-files --others --ignored --exclude-standard``, which recurses into an
 ignored directory; ``git status --ignored=matching`` reports such a directory
@@ -504,6 +510,28 @@ def _suite_arithmetic_problems(
     return problems
 
 
+_DECLARED_ENCODING = re.compile(
+    rb"""encoding\s*=\s*["']([A-Za-z0-9._:+-]+)["']"""
+)
+
+
+def _declared_encoding(path: Path) -> str | None:
+    """The encoding name in the report's XML declaration, or None.
+
+    Only the first few hundred bytes are read, because an XML declaration sits
+    at the start of the file. A file that cannot be read, or one whose
+    declaration is absent or not ASCII compatible, returns None and the refusal
+    then speaks of the declaration without naming a value; the parser's own
+    message is carried either way.
+    """
+    try:
+        head = path.open("rb").read(512)
+    except OSError:
+        return None
+    match = _DECLARED_ENCODING.search(head)
+    return match.group(1).decode("ascii", "replace") if match else None
+
+
 def record_from_junit(path: Path) -> Record:
     """Read passed, skipped and subtests from a green pytest JUnit XML report.
 
@@ -516,19 +544,35 @@ def record_from_junit(path: Path) -> Record:
     checked as a non-negative integer before the arithmetic, so a malformed
     report cannot write a page or raise a traceback, and each testsuite is
     checked on its own before the sums are taken, so a suite whose counts are
-    impossible cannot hide behind another suite's surplus. An XML declaration
-    naming an encoding the reader does not know is refused by name instead of
-    raising its ``LookupError``.
+    impossible cannot hide behind another suite's surplus.
+
+    The rule for a declared encoding is the narrow one the XML parser applies:
+    the report is read only when Python and the parser both decode the encoding
+    its XML declaration names. Every other declaration is refused by name with
+    the parser's own reason, whatever kind of failure it is: an unknown name
+    such as ``latin-9`` raises ``LookupError``, a multi-byte encoding the
+    parser cannot produce through this reader such as ``utf-32``, ``big5`` or
+    ``shift_jis`` raises ``ValueError``, and an encoding that is not a text
+    decoding such as ``undefined``, ``idna`` or ``punycode`` raises a
+    ``UnicodeError``, which is itself a ``ValueError``. None of them may reach
+    the caller as a traceback, because a crash is not a refused record.
     """
     try:
         root = ElementTree.parse(path).getroot()
     except (OSError, ElementTree.ParseError) as error:
         raise CountError(f"cannot read JUnit report {path}: {error}") from error
-    except LookupError as error:
+    except (LookupError, ValueError) as error:
+        declared = _declared_encoding(path)
+        subject = (
+            f"its XML declaration names the encoding {declared}, which"
+            if declared is not None
+            else "its XML declaration names an encoding which"
+        )
         raise CountError(
-            f"cannot read JUnit report {path}: its XML declaration names an "
-            f"encoding this reader does not know, {error}; write the report "
-            f"with UTF-8 or without an encoding declaration"
+            f"cannot read JUnit report {path}: {subject} this reader cannot use "
+            f"({error}); a report is read only when Python and its XML parser "
+            f"both decode the encoding it declares, so write it with UTF-8 or "
+            f"without an encoding declaration"
         ) from None
     suites = list(root.iter("testsuite"))
     for suite in suites:
@@ -785,8 +829,13 @@ def _tracked_change(top: Path, relative: str) -> bool:
 
     Untracked files are left out, so this asks only about the file the checkout
     records. A rename is reported against both names, so a report path that is
-    the destination of a rename is found here as well. A failed ``git status``
-    refuses the record instead of passing it.
+    the destination of a rename is found here as well. The name is passed as a
+    literal pathspec, ``:(literal)``, so git reads every character of it as the
+    path itself: a name starting with a colon would otherwise be read as
+    pathspec magic, and a name carrying ``*``, ``?`` or ``[`` as a pattern, so a
+    report called ``:report.xml`` would match nothing, look unmodified, and
+    exempt its own change. A failed ``git status`` refuses the record instead of
+    passing it.
     """
     completed = subprocess.run(
         [
@@ -798,7 +847,7 @@ def _tracked_change(top: Path, relative: str) -> bool:
             "-z",
             "--untracked-files=no",
             "--",
-            relative,
+            f":(literal){relative}",
         ],
         capture_output=True,
         check=False,
