@@ -67,6 +67,18 @@ these gaps.
   Directory fsync is skipped on Windows, so directory durability is not tested there.
 - **A real kill between two replaces.** The rollback is fixtured through injected replace
   failures; no test delivers a real process kill at that seam on any platform.
+- **A killed mutation harness run leaves a recovery-record sibling.** A `SIGKILL` inside
+  the recovery record write, before its `os.replace`, leaves a
+  `durability-run.json.<random>` sibling in the checkout's Git directory that no sweep
+  removes, so a person removes it by hand. The mutation is not applied in that window, so
+  no target is left changed.
+- **The run lock is advisory and per checkout.** One run per checkout is enforced by an
+  exclusive `flock` on `durability-run.lock` in the Git directory, and a second run is
+  refused with exit 2. A process that does not take the lock, or anything that unlinks or
+  replaces the lock file, is outside that guarantee, and a run in another checkout is
+  not refused. A recovery record the earlier revision wrote to
+  `<tempdir>/durability-recovery-<digest>.json` is not found by this one and needs that
+  original temp directory.
 - **Python 3.11 and 3.13.** They are not directly verified. macOS is verified on Python 3.12
   only, which the platform page records. Neither version is declared unsupported.
 
