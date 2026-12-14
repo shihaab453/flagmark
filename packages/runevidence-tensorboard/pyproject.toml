@@ -3,8 +3,8 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "runevidence-tensorboard"
-version = "0.1.1"
+name = "flagmark-tensorboard"
+version = "0.2.0a1"
 description = "RunEvidence adapter for TensorBoard event files: one run per .tfevents file, every supported scalar as a locator result."
 readme = "README.md"
 license = "Apache-2.0"
@@ -21,13 +21,13 @@ classifiers = [
 ]
 # Reads TensorBoard's event files with the core reader; TensorBoard itself is
 # not needed and neither is TensorFlow, protobuf or google-crc32c.
-dependencies = ["runevidence>=0.1.1,<0.2.0"]
+dependencies = ["flagmark>=0.2.0a1,<0.3.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
 # This line is what makes `runevidence init --adapter tensorboard` work:
-# RunEvidence looks up adapters in the "runevidence.adapters" entry point group.
+# FlagMark looks up adapters in the "runevidence.adapters" entry point group.
 [project.entry-points."runevidence.adapters"]
 tensorboard = "runevidence_tensorboard:TensorboardAdapter"
 

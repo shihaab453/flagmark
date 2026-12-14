@@ -125,23 +125,23 @@ def copy_example(tmp_path: Path) -> Path:
 
 def test_entry_point_package_version_and_dependencies():
     assert available_adapters()["mlflow"] is MlflowAdapter
-    assert __version__ == "0.1.1"
-    dist = distribution("runevidence-mlflow")
-    assert dist.version == "0.1.1"
+    assert __version__ == "0.2.0a1"
+    dist = distribution("flagmark-mlflow")
+    assert dist.version == "0.2.0a1"
     core_dependency = next(
         Requirement(raw) for raw in dist.requires or []
-        if Requirement(raw).name == "runevidence"
+        if Requirement(raw).name == "flagmark"
     )
     assert core_version in core_dependency.specifier
-    assert "0.1.0" not in core_dependency.specifier
-    assert "0.2.0" not in core_dependency.specifier
+    assert not core_dependency.specifier.contains("0.1.1")
+    assert core_dependency.specifier.contains("0.2.0")
 
     base = [
         req.split(";")[0].replace(" ", "").lower()
         for req in (dist.requires or [])
         if "extra" not in req.lower()
     ]
-    assert "runevidence>=0.1.1,<0.2.0" in base or "runevidence<0.2.0,>=0.1.1" in base
+    assert "flagmark>=0.2.0a1,<0.3.0" in base or "flagmark<0.3.0,>=0.2.0a1" in base
     assert "pyyaml>=6" in base
     assert not any(req.startswith("mlflow") for req in base)
 

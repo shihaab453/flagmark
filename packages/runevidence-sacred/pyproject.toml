@@ -3,8 +3,8 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "runevidence-sacred"
-version = "0.1.1"
+name = "flagmark-sacred"
+version = "0.2.0a1"
 description = "RunEvidence adapter for Sacred FileStorageObserver run folders (run.json, config.json and metrics.json)."
 readme = "README.md"
 license = "Apache-2.0"
@@ -20,12 +20,12 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 # Reads Sacred's JSON files; Sacred itself is not needed.
-dependencies = ["runevidence>=0.1.1,<0.2.0"]
+dependencies = ["flagmark>=0.2.0a1,<0.3.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
-# This line is what makes `runevidence init --adapter hydra` work: RunEvidence
+# This line is what makes `runevidence init --adapter hydra` work: FlagMark
 # looks up adapters in the "runevidence.adapters" entry point group.
 [project.entry-points."runevidence.adapters"]
 sacred = "runevidence_sacred:SacredAdapter"
