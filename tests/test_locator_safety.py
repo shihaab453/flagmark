@@ -76,7 +76,7 @@ def _codes(report) -> list[str]:
     return [finding.code.value for finding in report.findings]
 
 
-# ---------------------------------------------------------------- B1
+# ------------------------------------------------ parent swap after containment
 def test_parent_swap_after_containment_is_artifact_changed(tmp_path, monkeypatch):
     root = tmp_path / "root"
     sub = root / "sub"
@@ -547,7 +547,7 @@ def test_absolute_empty_component_is_refused(tmp_path, shape):
     )
 
 
-# ---------------------------------------------------------------- B3
+# -------------------------------------------- hint candidate and protected open
 def _missing_targeted_document(candidate_bytes: bytes) -> dict:
     return _document(sha256=_digest(candidate_bytes), size=len(candidate_bytes))
 
@@ -715,7 +715,7 @@ def test_parent_swap_hint_candidate_is_refused(tmp_path, monkeypatch):
     assert index.same_content("sub/metrics.jsonl", artifact) is False
 
 
-# ---------------------------------------------------------------- B4
+# ---------------------------------------------------------- unsearchable parent
 @pytest.mark.skipif(not POSIX_NONROOT, reason="permission fixtures need a non-root POSIX user")
 def test_targeted_unsearchable_parent_is_locator_unreadable(tmp_path):
     root = tmp_path / "root"
@@ -810,7 +810,7 @@ def test_post_read_replacement_is_artifact_changed(tmp_path, monkeypatch):
     assert "claim-at-risk" in _codes(report)
 
 
-# ---------------------------------------------------------------- N1
+# ------------------------------------------------ per-artifact snapshot release
 def test_snapshot_is_released_after_each_artifact(tmp_path, monkeypatch):
     root = tmp_path / "root"
     (root / "one").mkdir(parents=True)
