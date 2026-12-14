@@ -8,10 +8,11 @@ error rather than a traceback. A byte order mark before a heading is pinned
 against joining the heading to its paragraph, and an underscore before a trailer
 is pinned against hiding it. A form feed, a next-line control and a line
 separator are pinned as text inside a line, so each one adds no line, keeps an
-em dash below it on its written number, and does not cut a name that spans it.
-A name wrapped inside one list item is pinned against being read as two
-paragraphs, whether the continuation is indented with spaces or a tab, and a
-lazy line is pinned as part of its item. Consecutive quote
+em dash below it on its written number, and does not cut a name that spans it,
+on the scanned line and inside a name list entry. A name wrapped inside one list
+item is pinned against being read as two paragraphs, whether the continuation is
+indented with spaces or a tab, and a lazy line is pinned as part of its item.
+Consecutive quote
 lines are pinned as one paragraph, including spaced nested markers, while a
 quoted inner block ends it. A heading or a code block inside an item, a thematic
 break in its plain or spaced form, and a nested item are pinned as boundaries. An
@@ -680,6 +681,27 @@ def test_a_name_in_a_separate_blank_line_paragraph_is_not_one_name(
     result = _run("--tokens", tokens, body)
     assert result.returncode == 0
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "control",
+    ("\x0c", "\x85"),
+    ids=("form-feed", "next-line-control"),
+)
+def test_a_name_list_entry_keeps_a_line_splitting_control_in_its_name(
+    tmp_path: Path, control: str
+) -> None:
+    # A name list entry is one name per line, so a control character inside an
+    # entry stays in that name rather than making two names that each match a
+    # part of it. The message echoes the name as written in the list, so the
+    # control character itself stays in the expected line.
+    tokens = _tokens(tmp_path, f"Acme{control}Widget\n")
+    body = _body(
+        tmp_path, "Update the page\n\nThe Acme Widget release ships today.\n"
+    )
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert result.stdout == f"{body}:3: blocked name: Acme{control}Widget\n"
 
 
 def test_a_name_after_a_quote_marker_is_a_new_paragraph(tmp_path: Path) -> None:
