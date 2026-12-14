@@ -2,14 +2,26 @@
 
 `scripts/check_public_text.py` exits 0 on a clean file and 2 on a flagged one,
 but nothing invokes it, so on its own it cannot fail a review. This module pins
-the CI job that calls it on a pull request title and body, and pins the four
+the CI job that calls it on a pull request title and body, and pins the seven
 properties that make the call trustworthy: the job is guarded to the
 `pull_request` event by one job-level key on its own exact line, the payload
 reaches the script through the two environment values and through no other
 expression anywhere in the job, both `run` bodies are pinned as whole programs,
-the trigger stays the bare `pull_request:` with no filter under it, and neither
-the workflow nor the job declares a `defaults` block that could replace the
-shell of a step which does not name one.
+the trigger stays the bare `pull_request:` with no filter under it, neither the
+workflow nor the job declares a `defaults` block that could replace the shell of
+a step which does not name one, the workflow declares no `env` block at all, and
+no environment mapping anywhere in the workflow carries an entry that would
+change what the shell or the interpreter does before the check runs.
+
+The last two properties are the ones a shape pin cannot see. A workflow-level
+`env` block sits outside the job, so every key, step and expression assertion
+below reads the job as unchanged while the environment reaches every step in it.
+A `BASH_ENV` value makes bash source a file before the check runs, and a
+`BASH_FUNC_python%%` value defines a shell function that replaces the `python`
+the check calls, so the check can be turned into a no-op while this module stays
+green. The environment pin therefore refuses a workflow-level `env` outright,
+which covers every name it could carry, and refuses the named shell and
+interpreter variables in every `env` mapping below that level.
 
 The job runs the objective rules only: an em dash, an HTML comment and a
 co-author trailer. No name list is passed, so no private vocabulary is involved.
@@ -24,6 +36,12 @@ too, for two reasons: a misindented key leaves every text assertion green while
 GitHub rejects the whole workflow and no check reports at all, and a parsed
 `run` body is the only view of a command sequence that one surviving line
 cannot forge.
+
+Every pin is a plain function over a workflow path, so a scratch copy of the
+workflow can be handed to all of them. The mutation nodes below rewrite one
+place in such a copy and assert that exactly the pin guarding that place fails,
+which is the removal proof for the pin: delete the guard and its mutation node
+goes green instead of red.
 
 PyYAML is not a direct dependency of this package: the `dev` extra installs
 pytest and jsonschema only, and PyYAML arrives with the adapter packages under
@@ -40,6 +58,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Callable
 
 import pytest
 
@@ -83,7 +102,9 @@ CHECK_STEP = "Check the title and body for objective hazards"
 
 # Every key the reviewed job carries, and no other. A key such as `defaults`
 # with a rewritten shell, or a second condition, would sit outside the text
-# pins while changing what GitHub runs.
+# pins while changing what GitHub runs. `env` is absent on purpose: a job-level
+# environment is another way to reach the steps, so it is refused here and in
+# the environment pin rather than allowed.
 REVIEWED_JOB_KEYS = {
     "name",
     "if",
@@ -92,6 +113,25 @@ REVIEWED_JOB_KEYS = {
     "permissions",
     "steps",
 }
+
+# An environment variable that runs before the command it affects, so it can
+# replace the shell or the interpreter the command was written against.
+# ``BASH_ENV`` is sourced at the start of every non-interactive bash, ``ENV`` is
+# the same hook for sh, ``SHELLOPTS`` turns shell options on before the script
+# runs, and the two interpreter names are read before the first line of the
+# program. A ``BASH_FUNC_`` name defines a function that replaces a command of
+# that name, so the prefix is refused whole rather than by a fixed list.
+SHELL_ALTERING_NAMES = frozenset(
+    {"BASH_ENV", "ENV", "SHELLOPTS", "PYTHONSTARTUP", "PYTHONPATH"}
+)
+SHELL_ALTERING_PREFIXES = ("BASH_FUNC_",)
+
+# One message per pin, used by the mutation nodes to name the pin they expect.
+PIN_GUARD = "the job is guarded to pull_request"
+PIN_DEFAULTS = "no defaults block replaces a step shell"
+PIN_PAYLOAD = "the payload arrives only through the two environment values"
+PIN_ADVISORY = "the job is advisory and outside the required checks"
+PIN_ENVIRONMENT = "no environment block or entry changes the shell"
 
 # The write step's `run` body, one entry per line, in order. The parsed view
 # keeps the indentation and the trailing newline that a block scalar has, so a
@@ -119,9 +159,21 @@ CHECK_RUN = "python scripts/check_public_text.py pr-title.txt pr-body.txt"
 _NEXT_TOP_LEVEL = re.compile(r"^  [^ #]")
 
 
-def workflow_lines() -> list[str]:
+def _label(workflow: Path) -> str:
+    """How a workflow path is named in an assertion, inside the tree or not.
+
+    A mutation node hands a scratch copy in a temporary directory, which no
+    longer resolves under the repository root.
+    """
+    try:
+        return str(workflow.relative_to(ROOT))
+    except ValueError:
+        return str(workflow)
+
+
+def workflow_lines(workflow: Path = WORKFLOW) -> list[str]:
     """The workflow split into lines, so CRLF on a Windows checkout is irrelevant."""
-    return WORKFLOW.read_text(encoding="utf-8").splitlines()
+    return workflow.read_text(encoding="utf-8").splitlines()
 
 
 def _is_comment(line: str) -> bool:
@@ -139,13 +191,13 @@ def significant(lines: list[str]) -> list[str]:
     return [line.strip() for line in lines if line.strip() and not _is_comment(line)]
 
 
-def job_block() -> list[str]:
+def job_block(workflow: Path = WORKFLOW) -> list[str]:
     """Return the workflow lines of the advisory public text job.
 
     The comment above the job key is part of the block: it is where the job
     records that it is advisory and names the owner-only ruleset step.
     """
-    lines = workflow_lines()
+    lines = workflow_lines(workflow)
     keys = [index for index, line in enumerate(lines) if line.strip() == JOB + ":"]
     assert len(keys) == 1, f"expected exactly one {JOB!r} job key, found {len(keys)}"
     start = keys[0]
@@ -160,9 +212,9 @@ def job_block() -> list[str]:
     return lines[start:end]
 
 
-def on_block() -> list[str]:
+def on_block(workflow: Path = WORKFLOW) -> list[str]:
     """Return the workflow's top-level `on:` block."""
-    lines = workflow_lines()
+    lines = workflow_lines(workflow)
     keys = [index for index, line in enumerate(lines) if line.strip() == "on:"]
     assert len(keys) == 1, f"expected exactly one 'on:' block, found {len(keys)}"
     start = keys[0]
@@ -175,11 +227,11 @@ def on_block() -> list[str]:
     return lines[start:end]
 
 
-def parsed_document() -> dict:
+def parsed_document(workflow: Path = WORKFLOW) -> dict:
     """The workflow loaded as YAML, with a parse failure named as an assertion."""
-    relative = WORKFLOW.relative_to(ROOT)
+    relative = _label(workflow)
     try:
-        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
     except yaml.YAMLError as error:
         raise AssertionError(
             f"{relative} is not valid YAML, so GitHub rejects the whole workflow "
@@ -190,10 +242,10 @@ def parsed_document() -> dict:
     return document
 
 
-def parsed_job() -> dict:
+def parsed_job(workflow: Path = WORKFLOW) -> dict:
     """The parsed job mapping, with the shape checks the text view cannot make."""
-    relative = WORKFLOW.relative_to(ROOT)
-    document = parsed_document()
+    relative = _label(workflow)
+    document = parsed_document(workflow)
     jobs = document.get("jobs")
     assert isinstance(jobs, dict), f"{relative} must have a jobs mapping"
     assert all(isinstance(job, dict) for job in jobs.values()), (
@@ -223,10 +275,46 @@ def _strings(node: object) -> list[str]:
     return []
 
 
-def test_workflow_parses_as_yaml_and_keeps_the_public_text_job_guarded() -> None:
-    relative = WORKFLOW.relative_to(ROOT)
-    document = parsed_document()
-    job = parsed_job()
+def _changes_the_shell(name: object) -> bool:
+    """True for an environment entry that runs before the command it affects.
+
+    A non-string key is refused too, because a name that cannot be read is not
+    a name this pin can clear.
+    """
+    if not isinstance(name, str):
+        return True
+    if name in SHELL_ALTERING_NAMES:
+        return True
+    return name.startswith(SHELL_ALTERING_PREFIXES)
+
+
+def environment_mappings(
+    node: object, trail: tuple[str, ...] = ()
+) -> list[tuple[str, object]]:
+    """Every ``env`` value under a parsed node, with the path that reaches it.
+
+    The path is built from mapping keys and list indexes, so a message can name
+    the exact block that carries a refused entry.
+    """
+    found: list[tuple[str, object]] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            where = trail + (str(key),)
+            if key == "env":
+                found.append((".".join(where), value))
+                continue
+            found.extend(environment_mappings(value, where))
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            found.extend(environment_mappings(item, trail + (str(index),)))
+    return found
+
+
+def pin_guarded_job(workflow: Path = WORKFLOW) -> None:
+    """The job parses, stays named as advisory and keeps its exact guard."""
+    relative = _label(workflow)
+    document = parsed_document(workflow)
+    job = parsed_job(workflow)
 
     assert job.get("name") == JOB_TITLE, (
         f"the parsed {JOB!r} job in {relative} must be named {JOB_TITLE!r}"
@@ -251,9 +339,10 @@ def test_workflow_parses_as_yaml_and_keeps_the_public_text_job_guarded() -> None
     )
 
 
-def test_public_text_job_has_no_defaults_and_only_the_reviewed_keys() -> None:
-    relative = WORKFLOW.relative_to(ROOT)
-    document = parsed_document()
+def pin_no_defaults(workflow: Path = WORKFLOW) -> None:
+    """Neither the workflow nor the job may replace the shell of a step."""
+    relative = _label(workflow)
+    document = parsed_document(workflow)
 
     # A workflow-level `defaults.run.shell` applies to every step that does not
     # name its own shell. A shell of the form `bash -c "{0} || true"` would run
@@ -265,7 +354,7 @@ def test_public_text_job_has_no_defaults_and_only_the_reviewed_keys() -> None:
         f"not name one, so the check step's exit 2 could be swallowed"
     )
 
-    job = parsed_job()
+    job = parsed_job(workflow)
     assert "defaults" not in job, (
         f"the {JOB!r} job in {relative} must not override defaults, because a "
         f"rewritten shell would run the check step without failing on its exit 2"
@@ -277,10 +366,11 @@ def test_public_text_job_has_no_defaults_and_only_the_reviewed_keys() -> None:
     )
 
 
-def test_public_text_job_reads_the_event_payload_through_the_environment() -> None:
+def pin_payload_through_the_environment(workflow: Path = WORKFLOW) -> None:
+    """The title and body enter only as the two environment values."""
     assert SCRIPT.is_file(), "the job must call a script that exists"
-    job = parsed_job()
-    block = job_block()
+    job = parsed_job(workflow)
+    block = job_block(workflow)
     lines = significant(block)
 
     # The guard is one job-level key on its own exact line at job indentation. A
@@ -297,7 +387,7 @@ def test_public_text_job_reads_the_event_payload_through_the_environment() -> No
 
     # The trigger block is the three bare keys and nothing indented under them.
     # A `paths` filter is a line inside the block, so it fails this comparison.
-    trigger = significant(on_block())
+    trigger = significant(on_block(workflow))
     assert trigger == ["on:", "push:", "pull_request:", "workflow_dispatch:"], (
         f"the on block must be the three bare triggers, found {trigger}"
     )
@@ -375,8 +465,9 @@ def test_public_text_job_reads_the_event_payload_through_the_environment() -> No
     assert not any("--tokens" in line for line in lines)
 
 
-def test_public_text_job_is_advisory_and_outside_the_required_checks() -> None:
-    block = job_block()
+def pin_advisory_and_outside_required(workflow: Path = WORKFLOW) -> None:
+    """The job says it is advisory and no job can declare itself required."""
+    block = job_block(workflow)
     lines = significant(block)
     assert JOB_NAME in lines, "the job name must say it is advisory"
 
@@ -392,6 +483,207 @@ def test_public_text_job_is_advisory_and_outside_the_required_checks() -> None:
 
     # No job in this workflow can declare itself required; the only source of
     # that state is the ruleset named above.
-    workflow = significant(workflow_lines())
-    assert not any("required: true" in line for line in workflow)
-    assert not any("required-checks:" in line for line in workflow)
+    workflow_text = significant(workflow_lines(workflow))
+    assert not any("required: true" in line for line in workflow_text)
+    assert not any("required-checks:" in line for line in workflow_text)
+
+
+def pin_no_environment_changes_the_shell(workflow: Path = WORKFLOW) -> None:
+    """No workflow-level env, and no shell-changing entry in any env mapping.
+
+    A workflow-level `env` applies to every step, so it is refused outright:
+    that is stronger than refusing particular names there, and it is the shape
+    that sat outside every job-level assertion above. Below that level the
+    environment is still expressible, so each mapping the workflow carries is
+    read for the names that run before the command they affect.
+    """
+    relative = _label(workflow)
+    document = parsed_document(workflow)
+
+    assert "env" not in document, (
+        f"{relative} must not declare a workflow-level env block: it applies to "
+        f"every step, so an entry such as BASH_ENV or BASH_FUNC_python%% would "
+        f"source a file or replace the interpreter the check step calls, and a "
+        f"flagged body would pass while every job-level pin stayed green"
+    )
+
+    for where, mapping in environment_mappings(document):
+        assert isinstance(mapping, dict), (
+            f"the env value at {where} in {relative} must be a mapping of names "
+            f"to values, found {mapping!r}, so it cannot be read for the entries "
+            f"that run before the command they affect"
+        )
+        for name in mapping:
+            assert not _changes_the_shell(name), (
+                f"{where} in {relative} must not carry {name!r}: it runs before "
+                f"the command it affects, so it can replace the shell or the "
+                f"interpreter the check step calls"
+            )
+
+
+PINS: tuple[tuple[str, Callable[[Path], None]], ...] = (
+    (PIN_GUARD, pin_guarded_job),
+    (PIN_DEFAULTS, pin_no_defaults),
+    (PIN_PAYLOAD, pin_payload_through_the_environment),
+    (PIN_ADVISORY, pin_advisory_and_outside_required),
+    (PIN_ENVIRONMENT, pin_no_environment_changes_the_shell),
+)
+
+
+def failed_pins(workflow: Path) -> list[str]:
+    """The messages of the pins that fail on one workflow file, in order.
+
+    A mutation node compares this list against the pin it intends to trip, so a
+    mutation that also breaks an unrelated pin is reported rather than hidden.
+    """
+    failed: list[str] = []
+    for message, pin in PINS:
+        try:
+            pin(workflow)
+        except AssertionError:
+            failed.append(message)
+    return failed
+
+
+# The top-level `jobs:` key is where a workflow-level block is placed, so a
+# mutation that has to sit beside the job goes immediately above it.
+TOP_LEVEL_ANCHOR = "\njobs:\n"
+
+# An existing entry of one other job's environment, so a mutation can add a name
+# to a mapping that already exists instead of creating a block that the shape
+# pins would notice for a different reason.
+OTHER_JOB_ENV_ANCHOR = '      RUNEVIDENCE_SCALE_REQUIRED: "1"\n'
+
+
+def scratch_workflow(tmp_path: Path, name: str, block: str) -> Path:
+    """A copy of the real workflow with ``block`` inserted above ``jobs:``."""
+    source = WORKFLOW.read_text(encoding="utf-8")
+    assert source.count(TOP_LEVEL_ANCHOR) == 1, (
+        "the workflow must carry exactly one top-level jobs key for a mutation "
+        "to be placed above it"
+    )
+    mutated = source.replace(TOP_LEVEL_ANCHOR, "\n" + block + "\n\njobs:\n", 1)
+    assert mutated != source, "the scratch workflow must differ from the real one"
+    path = tmp_path / name
+    path.write_text(mutated, encoding="utf-8")
+    return path
+
+
+def scratch_workflow_with_environment_entry(
+    tmp_path: Path, name: str, entry: str
+) -> Path:
+    """A copy of the real workflow with one entry added to another job's env."""
+    source = WORKFLOW.read_text(encoding="utf-8")
+    assert source.count(OTHER_JOB_ENV_ANCHOR) == 1, (
+        "one job environment must carry the anchor entry the mutation extends"
+    )
+    mutated = source.replace(
+        OTHER_JOB_ENV_ANCHOR, OTHER_JOB_ENV_ANCHOR + "      " + entry + "\n", 1
+    )
+    assert mutated != source, "the scratch workflow must differ from the real one"
+    path = tmp_path / name
+    path.write_text(mutated, encoding="utf-8")
+    return path
+
+
+def test_workflow_parses_as_yaml_and_keeps_the_public_text_job_guarded() -> None:
+    pin_guarded_job()
+
+
+def test_public_text_job_has_no_defaults_and_only_the_reviewed_keys() -> None:
+    pin_no_defaults()
+
+
+def test_public_text_job_reads_the_event_payload_through_the_environment() -> None:
+    pin_payload_through_the_environment()
+
+
+def test_public_text_job_is_advisory_and_outside_the_required_checks() -> None:
+    pin_advisory_and_outside_required()
+
+
+def test_the_workflow_carries_no_environment_that_changes_the_shell() -> None:
+    pin_no_environment_changes_the_shell()
+
+
+def test_an_unmutated_copy_of_the_workflow_passes_every_pin(tmp_path: Path) -> None:
+    path = tmp_path / "ci.yml"
+    path.write_text(WORKFLOW.read_text(encoding="utf-8"), encoding="utf-8")
+    assert failed_pins(path) == [], (
+        "an unmutated copy of the workflow must pass every pin, so a failing "
+        "mutation node cannot be explained by the scratch path alone"
+    )
+
+
+def test_a_workflow_level_bash_env_fails_only_the_environment_pin(
+    tmp_path: Path,
+) -> None:
+    # `BASH_ENV` is sourced by every non-interactive bash, so this block reaches
+    # the check step without changing one job-level line.
+    path = scratch_workflow(tmp_path, "bash-env.yml", "env:\n  BASH_ENV: /tmp/x")
+    assert failed_pins(path) == [PIN_ENVIRONMENT], (
+        "a workflow-level BASH_ENV must fail the environment pin and no other "
+        "pin, because every job-level pin still reads the job as unchanged"
+    )
+
+
+def test_a_workflow_level_bash_function_override_fails_only_the_environment_pin(
+    tmp_path: Path,
+) -> None:
+    # A `BASH_FUNC_` entry defines a shell function, so this one replaces the
+    # `python` that the check step calls with a function that does nothing.
+    path = scratch_workflow(
+        tmp_path,
+        "bash-function.yml",
+        'env:\n  "BASH_FUNC_python%%": "() { :; }"',
+    )
+    assert failed_pins(path) == [PIN_ENVIRONMENT], (
+        "a workflow-level BASH_FUNC_python%% must fail the environment pin and "
+        "no other pin, because every job-level pin still reads the job as "
+        "unchanged"
+    )
+
+
+def test_a_workflow_level_defaults_shell_fails_only_the_defaults_pin(
+    tmp_path: Path,
+) -> None:
+    path = scratch_workflow(
+        tmp_path,
+        "defaults.yml",
+        'defaults:\n  run:\n    shell: bash -c "{0} || true"',
+    )
+    assert failed_pins(path) == [PIN_DEFAULTS], (
+        "a workflow-level defaults.run.shell must fail the defaults pin and no "
+        "other pin, because every text pin still reads the two run bodies as "
+        "written"
+    )
+
+
+def test_a_benign_workflow_level_environment_fails_only_the_environment_pin(
+    tmp_path: Path,
+) -> None:
+    # A harmless name is refused too, which is the proof that the workflow level
+    # is closed outright rather than filtered by name.
+    path = scratch_workflow(tmp_path, "benign-env.yml", "env:\n  HARMLESS: value")
+    assert failed_pins(path) == [PIN_ENVIRONMENT], (
+        "any workflow-level env block must fail the environment pin, even when "
+        "every name in it is harmless"
+    )
+
+
+@pytest.mark.parametrize(
+    "name", sorted(SHELL_ALTERING_NAMES) + ["BASH_FUNC_python%%"]
+)
+def test_a_shell_changing_entry_below_the_workflow_level_fails_only_the_environment_pin(
+    tmp_path: Path, name: str
+) -> None:
+    # Below the workflow level an env mapping is still expressible, so the name
+    # rule has to refuse each of these on its own. The mapping extended here
+    # belongs to another job, which no other pin in this module reads.
+    path = scratch_workflow_with_environment_entry(
+        tmp_path, "other-job-env.yml", f"{name}: value"
+    )
+    assert failed_pins(path) == [PIN_ENVIRONMENT], (
+        f"an env entry named {name} must fail the environment pin and no other "
+        f"pin, because it runs before the command it affects"
+    )
