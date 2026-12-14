@@ -284,6 +284,31 @@ def test_readme_has_the_six_front_door_elements_and_migration_note():
     assert MIGRATION_NOTE in LIMITS_REFERENCE
 
 
+def test_release_notes_and_migration_note_are_linked_and_draft_is_gone():
+    release_notes = REPO / "docs" / "release-notes-0.2.0a1.md"
+    migration = REPO / "docs" / "migration-to-flagmark.md"
+    assert release_notes.is_file(), "the 0.2.0a1 release notes page is missing"
+    assert migration.is_file(), "the FlagMark migration note is missing"
+    assert "docs/release-notes-0.2.0a1.md" in README, (
+        "the release notes page is not linked from README.md"
+    )
+    assert "docs/migration-to-flagmark.md" in README, (
+        "the migration note is not linked from README.md"
+    )
+    assert "release-notes-0.2.0a1.md" in CLI_REFERENCE, (
+        "the CLI reference does not link the 0.2.0a1 release notes"
+    )
+    assert "migration-to-flagmark.md" in CLI_REFERENCE, (
+        "the CLI reference does not link the migration note"
+    )
+    assert "alpha-release-notes-draft.md" not in CLI_REFERENCE, (
+        "the CLI reference still links the removed alpha release notes draft"
+    )
+    assert not (REPO / "docs" / "alpha-release-notes-draft.md").exists(), (
+        "the old alpha release notes draft is still present"
+    )
+
+
 def _markdown_headings(text: str) -> list[str]:
     headings: list[str] = []
     in_fence = False
@@ -313,6 +338,8 @@ def test_public_markdown_relative_links_and_anchors_resolve():
         REPO / "docs" / "limits-and-platform.md",
         REPO / "docs" / "adapters.md",
         REPO / "docs" / "qualification.md",
+        REPO / "docs" / "release-notes-0.2.0a1.md",
+        REPO / "docs" / "migration-to-flagmark.md",
     ]
     heading_cache: dict[Path, set[str]] = {}
     problems: list[str] = []
