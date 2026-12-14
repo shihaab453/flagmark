@@ -1104,6 +1104,9 @@ def test_a_modified_tracked_report_path_is_refused(tmp_path):
     assert _pages(root) == before
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="a leading colon is a reserved Windows file name"
+)
 def test_a_modified_tracked_report_named_with_pathspec_magic_is_refused(tmp_path):
     """A report named ``:report.xml`` is still found by its own literal path."""
     root = tmp_path / "repo"
