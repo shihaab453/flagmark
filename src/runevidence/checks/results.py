@@ -240,6 +240,16 @@ def _value_error(result, artifact_path: str, locator: Any, code: Code, reason: s
     )
 
 
+def display_recorded_name(name: str) -> str:
+    """Show a recorded result name without letting it forge an output line.
+
+    An ordinary printable name is unchanged. A name carrying a control
+    character, including a newline or an ANSI escape, is JSON-escaped as a
+    whole, the same rule the text reports already use for manifest metadata.
+    """
+    return name if name.isprintable() else json.dumps(name, ensure_ascii=True)
+
+
 def tensorboard_mismatch_clause(
     locator: Any, artifact_path: str, recorded: Any, actual: Any
 ) -> str:
@@ -592,7 +602,9 @@ def _check_one_tensorboard(
                 Code.result_value_mismatch,
                 subject=result.id,
                 path=artifact_path,
-                message=f"result {result.id!r} ({result.name}) {clause}",
+                message=(
+                    f"result {result.id!r} ({display_recorded_name(result.name)}) {clause}"
+                ),
             )
         )
         return findings, True

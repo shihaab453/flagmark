@@ -422,6 +422,40 @@ def test_value_mismatch_names_the_recorded_result_and_both_values(tmp_path, caps
     )
 
 
+def test_value_mismatch_escapes_a_recorded_name_with_controls(tmp_path, capsys):
+    """A recorded name must not forge a line or inject a terminal escape.
+
+    Names follow the same display rule as manifest metadata: an ordinary name
+    is unchanged, and one carrying a control character is JSON-escaped as a
+    whole, so a newline or an ANSI sequence reaches stdout as visible text.
+    """
+    name = "loss @ 1\nERROR forged\x1b[31m"
+    _write(
+        tmp_path,
+        [_result(value=1.0, locator=_tb(tag="loss", step=1), name=name)],
+    )
+    (tmp_path / EVENT_PATH).write_bytes(
+        tb.records(
+            tb.event(
+                step=1,
+                summary_bytes=tb.summary(tb.value(tag=b"loss", simple_value=1.5)),
+            )
+        )
+    )
+    assert main(["validate", str(tmp_path)]) == 1
+    output = capsys.readouterr().out
+    assert "result-value-mismatch" in output
+    assert "\x1b" not in output
+    assert "\nERROR forged" not in output
+    assert "\\nERROR forged" in output and "\\u001b[31m" in output
+
+    assert main(["rehash", str(tmp_path), "a", "--refresh-locators"]) == 2
+    refusal = capsys.readouterr().out
+    assert "\x1b" not in refusal
+    assert "\nERROR forged" not in refusal
+    assert "\\nERROR forged" in refusal and "\\u001b[31m" in refusal
+
+
 def test_structural_refusal_is_per_result_with_the_fixed_hint(tmp_path):
     data = tb.record(b"broken")[:-1]
     _write(

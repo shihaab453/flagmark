@@ -43,6 +43,7 @@ from .checks.results import (
     _check_one_tf2_histogram,
     _locator_kind,
     _tensorboard_path_matches,
+    display_recorded_name,
     resolve_pointer,
     tensorboard_mismatch_clause,
     values_match,
@@ -779,7 +780,8 @@ def _refresh_mismatch_error(
             result.locator, artifact_path, result.value, selection.value
         )
         return EditError(
-            f"Cannot refresh result {result.id!r} ({result.name}): {text}. "
+            f"Cannot refresh result {result.id!r} "
+            f"({display_recorded_name(result.name)}): {text}. "
             "Record the intended value with 'runevidence result edit' first."
         )
     return EditError(

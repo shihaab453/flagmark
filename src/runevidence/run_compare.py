@@ -4,7 +4,9 @@ This module does not check referenced artifact bytes, manifest authority or resu
 locators. Comparisons are purely between values recorded in one manifest. A
 non-finite recorded number is compared by its manifest token (NaN equals NaN) and
 rendered as that token in text and as a strict JSON null in ``--json``, with the
-token kept beside it so null is never confused with a recorded null.
+token kept beside it so null is never confused with a recorded null. One nested
+inside a structured value has no compact display, so it is refused with the run,
+the field and the nested path.
 """
 
 from __future__ import annotations
@@ -78,6 +80,50 @@ def _json_safe(value: Any) -> tuple[Any, str | None]:
     if kind is None:
         return value, None
     return None, kind
+
+
+def _nested_nonfinite(value: Any, pointer: str = "") -> str | None:
+    """Return the pointer to a non-finite float nested inside a container.
+
+    A top-level non-finite number is handled by ``_json_safe``; this walk only
+    looks below the top level, where no display or comparison rule exists.
+    """
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            path = f"{pointer}/{index}"
+            if _nonfinite(item) is not None:
+                return path
+            found = _nested_nonfinite(item, path)
+            if found is not None:
+                return found
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            token = str(key).replace("~", "~0").replace("/", "~1")
+            path = f"{pointer}/{token}"
+            if _nonfinite(item) is not None:
+                return path
+            found = _nested_nonfinite(item, path)
+            if found is not None:
+                return found
+    return None
+
+
+def _refuse_nested_nonfinite(values: dict[str, Any], run_id: str, kind: str) -> None:
+    """Refuse a non-finite number hidden inside a structured recorded value.
+
+    It has no strict JSON spelling and no compact cell, and ``matrix`` cannot
+    read run parameters or the same nested result shape, so the refusal names
+    the run, the recorded field and the nested path rather than pointing at a
+    route that would fail.
+    """
+    for name, value in values.items():
+        path = _nested_nonfinite(value)
+        if path is not None:
+            raise ComparisonError(
+                f"run {run_id!r} {kind} {name!r} holds a non-finite number at "
+                f"{path}, which has no strict JSON spelling; inspect the run's "
+                f"recorded {kind}s"
+            )
 
 
 def _same(a: object, b: object) -> bool:
@@ -206,9 +252,13 @@ def compare_runs(
         raise ComparisonError("baseline and target must be different run IDs")
     b = _run(manifest, baseline_id)
     t = _run(manifest, target_id)
+    _refuse_nested_nonfinite(b.params, baseline_id, "parameter")
+    _refuse_nested_nonfinite(t.params, target_id, "parameter")
     parameters = _items(b.params, t.params, numeric_deltas=False)
     baseline_results, baseline_text = _results(manifest, baseline_id, latest=latest)
     target_results, target_text = _results(manifest, target_id, latest=latest)
+    _refuse_nested_nonfinite(baseline_results, baseline_id, "result")
+    _refuse_nested_nonfinite(target_results, target_id, "result")
     results = _items(
         baseline_results,
         target_results,
@@ -235,11 +285,12 @@ def compare_runs(
     try:
         json.dumps(data, allow_nan=False)
     except (ValueError, TypeError, OverflowError) as exc:
+        # The scan above names every nested non-finite number, so this is a
+        # backstop for a shape neither scan expects. It names the run pair and
+        # promises no route, because no route renders such a value.
         raise ComparisonError(
             f"comparison of run {b.id!r} with run {t.id!r} contains a recorded "
-            "value with no strict JSON spelling (a non-finite number nested "
-            "inside a structured value); run 'runevidence matrix --metric <name>' "
-            "for the same cells"
+            "value with no strict JSON spelling"
         ) from exc
     return data
 
