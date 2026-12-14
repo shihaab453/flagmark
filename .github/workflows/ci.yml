@@ -77,7 +77,7 @@ jobs:
           python -m pip install ".[dev]" ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
 
       # Adapter packages live in packages/. Installed after core, so pip
-      # uses this checkout's runevidence instead of looking for one online.
+      # uses this checkout's flagmark distribution instead of looking for one online.
       - name: Install adapter packages
         run: python -m pip install ./packages/runevidence-hydra ./packages/runevidence-mlflow ./packages/runevidence-tensorboard ./packages/runevidence-sacred ./packages/runevidence-keras ./packages/runevidence-lightning ./packages/runevidence-wandb ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
 
@@ -227,14 +227,19 @@ jobs:
           ROOT = Path.cwd().resolve()
           OUT = Path(os.environ["RUNNER_TEMP"]).resolve() / "rg-dist"
           SPECS = {
-              "core": (".", "runevidence", "runevidence"),
-              "hydra": ("packages/runevidence-hydra", "runevidence-hydra", "runevidence_hydra"),
-              "mlflow": ("packages/runevidence-mlflow", "runevidence-mlflow", "runevidence_mlflow"),
-              "tensorboard": ("packages/runevidence-tensorboard", "runevidence-tensorboard", "runevidence_tensorboard"),
-              "sacred": ("packages/runevidence-sacred", "runevidence-sacred", "runevidence_sacred"),
-              "keras": ("packages/runevidence-keras", "runevidence-keras", "runevidence_keras"),
-              "lightning": ("packages/runevidence-lightning", "runevidence-lightning", "runevidence_lightning"),
-              "wandb": ("packages/runevidence-wandb", "runevidence-wandb", "runevidence_wandb"),
+              "core": (".", "flagmark", "runevidence"),
+              "hydra": ("packages/runevidence-hydra", "flagmark-hydra", "runevidence_hydra"),
+              "mlflow": ("packages/runevidence-mlflow", "flagmark-mlflow", "runevidence_mlflow"),
+              "tensorboard": ("packages/runevidence-tensorboard", "flagmark-tensorboard", "runevidence_tensorboard"),
+              "sacred": ("packages/runevidence-sacred", "flagmark-sacred", "runevidence_sacred"),
+              "keras": ("packages/runevidence-keras", "flagmark-keras", "runevidence_keras"),
+              "lightning": ("packages/runevidence-lightning", "flagmark-lightning", "runevidence_lightning"),
+              "wandb": ("packages/runevidence-wandb", "flagmark-wandb", "runevidence_wandb"),
+          }
+          CORE_SCRIPTS = {
+              "runevidence": "runevidence.cli:main",
+              "rungraph": "runevidence.rungraph_cli:main",
+              "flagmark": "runevidence.flagmark_cli:main",
           }
           ENTRY = {
               "core": ("console_scripts", "runevidence", "runevidence.cli:main"),
@@ -420,9 +425,12 @@ jobs:
                   project = tomli.load(fp)["project"]
               pmeta = BytesParser(policy=policy.default).parsebytes(sdist["PKG-INFO"])
               wmeta = BytesParser(policy=policy.default).parsebytes(wheel[distinfo + "/METADATA"])
+              expected_distribution = SPECS[key][1]
               for label, msg in (("sdist", pmeta), ("wheel", wmeta)):
                   ensure(canonicalize_name(msg["Name"]) == canonicalize_name(project["name"]), f"{key} {label} metadata name")
+                  ensure(canonicalize_name(msg["Name"]) == canonicalize_name(expected_distribution), f"{key} {label} metadata name does not match SPECS distribution")
                   ensure(msg["Version"] == project["version"], f"{key} {label} metadata version")
+                  ensure(msg["Version"] == "0.2.0a1", f"{key} {label} metadata version pin")
                   ensure(msg["Requires-Python"] == project["requires-python"], f"{key} {label} Requires-Python")
                   ensure(msg["License-Expression"] == project["license"], f"{key} {label} license")
                   ensure("LICENSE" in msg.get_all("License-File", []), f"{key} {label} license file")
@@ -430,15 +438,19 @@ jobs:
                   ensure(bool(msg.get_payload()), f"{key} {label} empty long description")
                   reqs = [Requirement(s) for s in msg.get_all("Requires-Dist", [])]
                   reqnames = {canonicalize_name(r.name) for r in reqs}
-                  needed = {"pydantic"} if key == "core" else {"runevidence"} | (
-                      {"pyyaml"} if key in ("hydra", "mlflow") else set()
+                  needed = {"pydantic"} if key == "core" else {"flagmark"} | (
+                      {"pyyaml"} if key in ("hydra", "mlflow", "wandb") else set()
                   )
                   ensure(needed <= reqnames and "pytest" in reqnames, f"{key} {label} missing runtime or dev dependencies")
-                  if key != "core":
+                  ensure("runevidence" not in reqnames, f"{key} {label} still requires the old runevidence distribution")
+                  if key == "core":
+                      ensure(project["version"] == "0.2.0a1", f"{key} {label} core version pin")
+                  else:
                       with (ROOT / "pyproject.toml").open("rb") as fp:
                           core_version = tomli.load(fp)["project"]["version"]
+                      ensure(core_version == "0.2.0a1", f"{key} {label} core version pin")
                       # ensure(), not assert: this check must also run under python -O.
-                      ensure(any(canonicalize_name(r.name) == "runevidence" and core_version in r.specifier for r in reqs), f"{key} core version outside adapter requirement")
+                      ensure(any(canonicalize_name(r.name) == "flagmark" and core_version in r.specifier for r in reqs), f"{key} {label} core version outside adapter requirement")
               import configparser
               conf = configparser.ConfigParser()
               conf.optionxform = str
@@ -446,9 +458,9 @@ jobs:
               section, name, target = ENTRY[key]
               ensure(conf.has_section(section) and conf.get(section, name, fallback=None) == target, f"{key} wrong entry point")
               if key == "core":
-                  ensure(set(conf[section]) == {"runevidence", "rungraph", "flagmark"}, f"{key} unexpected console scripts: {sorted(conf[section])}")
-                  ensure(conf.get(section, "rungraph", fallback=None) == "runevidence.rungraph_cli:main", "core wrong rungraph entry point")
-                  ensure(conf.get(section, "flagmark", fallback=None) == "runevidence.flagmark_cli:main", "core wrong flagmark entry point")
+                  ensure(set(conf[section]) == set(CORE_SCRIPTS), f"{key} unexpected console scripts: {sorted(conf[section])}")
+                  for script, expected_target in CORE_SCRIPTS.items():
+                      ensure(conf.get(section, script, fallback=None) == expected_target, f"core wrong {script} entry point")
               else:
                   ensure(set(conf[section]) == {name}, f"{key} unexpected entries in {section}")
               # Core has three console scripts. Adapters have only their respective named adapter entry.
@@ -500,7 +512,7 @@ jobs:
               paths = [one(OUT / kind / key, suffix) for kind, suffix in (("sdist", "*.tar.gz"), ("wheel-tree", "*.whl"), ("wheel-sdist", "*.whl")) for key in SPECS]
               ensure(len(paths) == 24, "expected twenty-four total archives")
               run(sys.executable, "-m", "twine", "check", "--strict", *paths)
-              print("PACKAGING ADVISORY: ALL TWENTY-ONE ARCHIVES PASS")
+              print(f"PACKAGING ADVISORY: ALL {len(paths)} ARCHIVES PASS")
               summary = Path(os.environ.get("GITHUB_STEP_SUMMARY", str(OUT / "summary.md")))
               with summary.open("a", encoding="utf-8") as f:
                   f.write("### Packaging advisory: PASS\nTwenty-four archives built and checked, including eight sdist-derived wheels. See job log for SHA-256, members, metadata, and validators. No artifacts uploaded.\n")
@@ -545,12 +557,17 @@ jobs:
           done
           python -m venv v
           v/bin/pip install dist/*.whl
+          v/bin/pip check
       - name: Run the installed commands
         shell: bash
         run: |
           set -euo pipefail
-          v/bin/runevidence --version
+          test "$(v/bin/runevidence --version)" = "runevidence 0.2.0a1"
           v/bin/rungraph --help > /dev/null
+          test "$(v/bin/flagmark --version)" = "flagmark 0.2.0a1"
+          v/bin/flagmark --help > /dev/null
+          v/bin/flagmark experiment --help > /dev/null
+          v/bin/flagmark workspace --help > /dev/null
           mkdir -p smoke
           printf 'x\n' > smoke/data.txt
           v/bin/runevidence init smoke --id smoke --name smoke

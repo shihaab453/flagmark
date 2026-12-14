@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from runevidence import __version__
 from runevidence import cli
 from runevidence import conditions_authoring as conditions_module
 from runevidence.models import MANIFEST_FILENAME
@@ -663,7 +664,7 @@ def test_conditions_version_is_invalid_arguments(tmp_path):
 
     assert (code, err) == (2, "")
     assert_error(out, "INVALID_ARGUMENTS")
-    assert "0.1.1" not in out
+    assert __version__ not in out
 
 
 # --------------------------------------------------------------------------

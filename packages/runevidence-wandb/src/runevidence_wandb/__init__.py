@@ -3,3 +3,4 @@
 from .adapter import WandbAdapter
 
 __all__ = ["WandbAdapter"]
+__version__ = "0.2.0a1"
