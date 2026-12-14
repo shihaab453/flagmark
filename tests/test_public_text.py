@@ -4,9 +4,12 @@ The checker is driven as a user runs it: a real process, a body file and the
 exit status. The em dash rule, the HTML comment rule and the trailer rule are
 pinned in every position each names, the optional private name list is pinned
 with and without a file, and every input failure is pinned as a clean usage
-error rather than a traceback. The pull request template is pinned to its five
-fixed sections and to a fixed set of body lines, so a planted comment, note or
-heading line without a space fails.
+error rather than a traceback. A byte order mark before a heading is pinned
+against joining the heading to its paragraph, an underscore before a trailer is
+pinned against hiding it, and a name wrapped inside one list item is pinned
+against being read as two paragraphs. The pull request template is pinned to its
+five fixed sections and to a fixed set of body lines, so a planted comment, note
+or heading line without a space fails.
 
 The checker ships objective checks only and adds no vocabulary of its own.
 Whether a later change adds a name list or a word alternation is a review
@@ -249,6 +252,17 @@ def test_a_trailer_tolerates_an_underscore_between_its_words(
     assert "co-author trailer" in result.stdout
 
 
+def test_an_underscore_before_a_trailer_does_not_hide_it(tmp_path: Path) -> None:
+    body = _body(
+        tmp_path,
+        "Update the page\n\n_Co-authored-by: A. Person <person@example.com>_\n",
+    )
+    result = _run(body)
+    assert result.returncode == 2
+    assert f"{body}:3:" in result.stdout
+    assert "co-author trailer" in result.stdout
+
+
 def test_a_trailer_tolerates_a_unicode_hyphen_between_its_words(
     tmp_path: Path,
 ) -> None:
@@ -428,6 +442,22 @@ def test_a_name_on_a_separate_list_item_is_not_one_name(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "text",
+    ("- Acme\n  Widget\n", "1. Acme\n   Widget\n"),
+    ids=("dash", "ordinal"),
+)
+def test_a_name_wrapped_inside_a_list_item_is_flagged(
+    tmp_path: Path, text: str
+) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, text)
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert f"{body}:1:" in result.stdout
+    assert "blocked name: Acme Widget" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "text",
     ("* Acme\nWidget\n", "+ Acme\nWidget\n", "1. Acme\nWidget\n", "1) Acme\nWidget\n"),
     ids=("star", "plus", "ordinal-dot", "ordinal-paren"),
 )
@@ -489,6 +519,20 @@ def test_a_byte_order_mark_does_not_hide_the_first_name(tmp_path: Path) -> None:
     result = _run("--tokens", tokens, body)
     assert result.returncode == 2
     assert "blocked name: Widget" in result.stdout
+
+
+def test_a_byte_order_mark_does_not_join_a_heading_to_its_paragraph(
+    tmp_path: Path,
+) -> None:
+    tokens = _tokens(tmp_path, "Widgets the rest\n")
+    marked = tmp_path / "marked.md"
+    marked.write_bytes(b"\xef\xbb\xbf# Widgets\nthe rest of the line\n")
+    plain = tmp_path / "plain.md"
+    plain.write_bytes(b"# Widgets\nthe rest of the line\n")
+    for body in (marked, plain):
+        result = _run("--tokens", tokens, body)
+        assert result.returncode == 0, result.stdout
+        assert result.stdout == ""
 
 
 def test_a_name_cannot_start_with_a_comment_marker(tmp_path: Path) -> None:
