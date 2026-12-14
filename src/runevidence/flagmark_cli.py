@@ -8,6 +8,7 @@ calls ``runevidence.cli.main`` and the ``workspace`` scope calls
 
 from __future__ import annotations
 
+import signal
 import sys
 from typing import Optional, Sequence
 
@@ -49,6 +50,7 @@ def _exit_code(exc: SystemExit) -> int:
         return 0
     if isinstance(code, int):
         return code
+    print(code, file=sys.stderr)
     return 1
 
 
@@ -58,6 +60,11 @@ def _scope_error(message: str) -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    if argv is None and hasattr(signal, "SIGPIPE"):
+        try:
+            signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        except (OSError, ValueError):
+            pass
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         return _scope_error("missing command scope")
@@ -69,13 +76,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(HELP, end="")
         return 0
     if first == "experiment":
-        delegate = experiment_cli.main
+        module = experiment_cli
     elif first == "workspace":
-        delegate = workspace_cli.main
+        module = workspace_cli
     else:
         return _scope_error(f"unknown command {first!r}")
     try:
-        return delegate(args[1:])
+        return module.main(args[1:])
+    except BrokenPipeError:
+        return module._broken_pipe()
     except SystemExit as exc:
         return _exit_code(exc)
 

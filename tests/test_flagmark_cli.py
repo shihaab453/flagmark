@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -58,6 +61,24 @@ def _invoke_flagmark(argv, capsys):
     captured = capsys.readouterr()
     assert isinstance(code, int)
     return code, captured.out, captured.err
+
+
+def _run_with_closed_stdout(argv):
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        process = subprocess.Popen(
+            [sys.executable, *argv],
+            stdout=write_fd,
+            stderr=subprocess.PIPE,
+        )
+    finally:
+        os.close(write_fd)
+    assert process.stderr is not None
+    stderr = process.stderr.read()
+    process.stderr.close()
+    code = process.wait(timeout=30)
+    return code, stderr
 
 
 def _setup_experiment(root: Path) -> None:
@@ -372,6 +393,87 @@ def test_scope_help_delegates_unchanged(capsys, scope, legacy_main, legacy_argv)
     expected_prog = "runevidence" if scope == "experiment" else "rungraph"
     assert flag_out.startswith(f"usage: {expected_prog}")
     assert "FlagMark" not in flag_out
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGPIPE"), reason="no SIGPIPE on this platform")
+@pytest.mark.parametrize(
+    "flag_args,legacy_args",
+    [
+        (
+            ["-m", "runevidence.flagmark_cli", "experiment", "--help"],
+            ["-m", "runevidence.cli", "--help"],
+        ),
+        (
+            [
+                "-m",
+                "runevidence.flagmark_cli",
+                "experiment",
+                "validate",
+                str(EXAMPLE_EXPERIMENT),
+                "--json",
+            ],
+            ["-m", "runevidence.cli", "validate", str(EXAMPLE_EXPERIMENT), "--json"],
+        ),
+        (
+            ["-m", "runevidence.flagmark_cli", "workspace", "--help"],
+            ["-m", "runevidence.rungraph_cli", "--help"],
+        ),
+        (
+            [
+                "-m",
+                "runevidence.flagmark_cli",
+                "workspace",
+                "report",
+                str(EXAMPLE_WORKSPACE),
+                "--json",
+            ],
+            [
+                "-m",
+                "runevidence.rungraph_cli",
+                "report",
+                str(EXAMPLE_WORKSPACE),
+                "--json",
+            ],
+        ),
+    ],
+    ids=[
+        "experiment-help",
+        "experiment-validate-json",
+        "workspace-help",
+        "workspace-report-json",
+    ],
+)
+def test_closed_stdout_pipe_matches_legacy_sigpipe(flag_args, legacy_args):
+    legacy_code, legacy_err = _run_with_closed_stdout(legacy_args)
+    flag_code, flag_err = _run_with_closed_stdout(flag_args)
+
+    assert legacy_code == -signal.SIGPIPE
+    assert flag_code == legacy_code
+    assert legacy_err == b""
+    assert flag_err == legacy_err
+
+
+@pytest.mark.parametrize(
+    "scope,delegate_module",
+    [
+        ("experiment", "runevidence.cli"),
+        ("workspace", "runevidence.rungraph_cli"),
+    ],
+)
+def test_string_system_exit_prints_message_and_returns_one(
+    capsys, monkeypatch, scope, delegate_module
+):
+    def fake_main(argv):
+        assert list(argv) == ["validate", "somewhere"]
+        raise SystemExit("delegate refused")
+
+    monkeypatch.setattr(f"{delegate_module}.main", fake_main)
+
+    code, out, err = _invoke_flagmark([scope, "validate", "somewhere"], capsys)
+
+    assert code == 1
+    assert out == ""
+    assert err == "delegate refused\n"
 
 
 def test_legacy_commands_behaviour_is_unchanged(experiment, capsys):
