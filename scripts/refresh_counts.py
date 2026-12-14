@@ -26,9 +26,12 @@ pytest JUnit XML report (``--record``) and the check enforces
 ``passed + skipped == selected`` so a stale record cannot hide.
 
 A report is refused unless it is green, uses pytest's flat report shape and
-adds up. A record is refused from a checkout whose tracked files are changed
-outside the generated count pages, or whose untracked or ignored files would
-change what the suite collects. The rule is exact: a path refuses the record,
+adds up, and each testsuite is checked on its own before the totals are summed,
+so one suite whose counts are impossible cannot cancel against another suite's
+surplus. A report whose XML declaration names an encoding this reader does not
+know is refused by name, with exit 2 and no traceback. A record is refused from
+a checkout whose tracked files are changed outside the generated count pages,
+or whose untracked or ignored files would change what the suite collects. The rule is exact: a path refuses the record,
 whether it is untracked or ignored, when it is one of these five. First, every
 config file pytest discovers by name at any level, which is pytest 9.2's own
 loader table: ``pytest.toml``, ``.pytest.toml``, ``pytest.ini``,
@@ -45,7 +48,11 @@ a ``.pytest.ini`` link at the root, refuses for that reason too, because a
 leading-dot name is otherwise a directory discovery never enters. The target is
 never read to decide this; the entry is refused whether or not it resolves. The report path is the exception,
 because it is excluded before the entry is judged, so a report symlink still
-records. Ignored paths are read with
+records. That exclusion is for a report the checkout does not track yet: a
+report path the checkout does track must be unmodified, because a tracked
+change would otherwise exempt itself from the dirty rule by being named as the
+report, and a modified file could stand in for the run the line describes.
+Ignored paths are read with
 ``git ls-files --others --ignored --exclude-standard``, which recurses into an
 ignored directory; ``git status --ignored=matching`` reports such a directory
 but not the files inside it, so a test hidden behind an ignored directory would
@@ -450,6 +457,53 @@ def _suite_count(suite: ElementTree.Element, attribute: str, path: Path) -> int:
     return value
 
 
+def _suite_where(suite: ElementTree.Element, position: int, total: int) -> str:
+    """Name the offending suite when a report carries more than one."""
+    if total == 1:
+        return "it"
+    name = suite.get("name")
+    named = f" {name!r}" if name else ""
+    return f"the testsuite at position {position}{named}"
+
+
+def _suite_arithmetic_problems(
+    suite: ElementTree.Element,
+    position: int,
+    total: int,
+    declared_tests: int,
+    declared_skipped: int,
+    cases: int,
+) -> list[str]:
+    """Check one suite's own arithmetic before any totals are summed.
+
+    The record is built from sums across suites, so a suite whose declared
+    counts are impossible can cancel against another suite's surplus and leave
+    an aggregate that adds up. Each suite therefore has to hold on its own:
+    its ``tests`` count includes its subtests, so it can never be smaller than
+    the testcase elements it carries, and its ``skipped`` count can never be
+    larger than those elements. The offending suite is named with its own
+    count when there is more than one.
+    """
+    where = _suite_where(suite, position, total)
+    subtests = declared_tests - cases
+    passed = cases - declared_skipped
+    problems: list[str] = []
+    if subtests < 0:
+        problems.append(
+            f"{where} declares {declared_tests} {_plural(declared_tests, 'test')} "
+            f"but carries {cases} {_plural(cases, 'testcase element')}, so the "
+            f"subtest total would be {subtests} and subtests fall outside its "
+            f"testcases"
+        )
+    if passed < 0:
+        problems.append(
+            f"{where} declares {declared_skipped} skipped but carries only {cases} "
+            f"{_plural(cases, 'testcase element')}, so the passed total would "
+            f"be {passed}"
+        )
+    return problems
+
+
 def record_from_junit(path: Path) -> Record:
     """Read passed, skipped and subtests from a green pytest JUnit XML report.
 
@@ -460,12 +514,22 @@ def record_from_junit(path: Path) -> Record:
     sits, is refused rather than summed twice, and a report carrying any failure
     or error is refused before its counts are used. Every declared count is
     checked as a non-negative integer before the arithmetic, so a malformed
-    report cannot write a page or raise a traceback.
+    report cannot write a page or raise a traceback, and each testsuite is
+    checked on its own before the sums are taken, so a suite whose counts are
+    impossible cannot hide behind another suite's surplus. An XML declaration
+    naming an encoding the reader does not know is refused by name instead of
+    raising its ``LookupError``.
     """
     try:
         root = ElementTree.parse(path).getroot()
     except (OSError, ElementTree.ParseError) as error:
         raise CountError(f"cannot read JUnit report {path}: {error}") from error
+    except LookupError as error:
+        raise CountError(
+            f"cannot read JUnit report {path}: its XML declaration names an "
+            f"encoding this reader does not know, {error}; write the report "
+            f"with UTF-8 or without an encoding declaration"
+        ) from None
     suites = list(root.iter("testsuite"))
     for suite in suites:
         if suite.find(".//testsuite") is not None:
@@ -474,19 +538,32 @@ def record_from_junit(path: Path) -> Record:
                 f"this tool reads pytest's flat report shape only"
             )
     tests = failures = errors = skipped = 0
-    for suite in suites:
-        tests += _suite_count(suite, "tests", path)
+    failure_elements = error_elements = cases = 0
+    problems: list[str] = []
+    for position, suite in enumerate(suites, start=1):
+        declared_tests = _suite_count(suite, "tests", path)
+        declared_skipped = _suite_count(suite, "skipped", path)
         failures += _suite_count(suite, "failures", path)
         errors += _suite_count(suite, "errors", path)
-        skipped += _suite_count(suite, "skipped", path)
-    failure_elements = error_elements = cases = 0
-    for suite in suites:
-        for case in suite.findall("testcase"):
-            cases += 1
+        tests += declared_tests
+        skipped += declared_skipped
+        suite_cases = suite.findall("testcase")
+        cases += len(suite_cases)
+        for case in suite_cases:
             if case.find("failure") is not None:
                 failure_elements += 1
             if case.find("error") is not None:
                 error_elements += 1
+        problems.extend(
+            _suite_arithmetic_problems(
+                suite,
+                position,
+                len(suites),
+                declared_tests,
+                declared_skipped,
+                len(suite_cases),
+            )
+        )
     if failures or errors or failure_elements or error_elements:
         raise CountError(
             f"the JUnit report {path} is not green: {failures} failure(s) and "
@@ -496,28 +573,13 @@ def record_from_junit(path: Path) -> Record:
         )
     if cases == 0:
         raise CountError(f"the JUnit report {path} has no test cases")
-    subtests = tests - cases
-    passed = cases - skipped
-    problems: list[str] = []
-    if subtests < 0:
-        problems.append(
-            f"it declares {tests} {_plural(tests, 'test')} but carries "
-            f"{cases} {_plural(cases, 'testcase element')}, so the subtest "
-            f"total would be {subtests} and subtests fall outside its testcases"
-        )
-    if passed < 0:
-        problems.append(
-            f"it declares {skipped} skipped but carries only {cases} "
-            f"{_plural(cases, 'testcase element')}, so the passed total would "
-            f"be {passed}"
-        )
     if problems:
         raise CountError(
             f"the JUnit report {path} does not add up: "
             + "; ".join(problems)
             + "; a report with a negative passed or subtest total cannot be recorded"
         )
-    return Record(passed=passed, skipped=skipped, subtests=subtests)
+    return Record(passed=cases - skipped, skipped=skipped, subtests=tests - cases)
 
 
 def _skipped_directory(part: str) -> bool:
@@ -705,7 +767,9 @@ class TreeStatus:
     entries, which refuse on the entry because the target is never read to
     decide it, and because a link's own name can be one pytest reads even when
     discovery would not enter it. ``dirty`` holds the tracked changes outside
-    the excluded paths.
+    the excluded paths. ``modified_reports`` holds a report path the checkout
+    tracks and git reports as changed, which is refused on its own rule rather
+    than allowed through the report exclusion.
     """
 
     dirty: list[str]
@@ -713,6 +777,38 @@ class TreeStatus:
     untracked_links: list[str]
     ignored: list[str]
     ignored_links: list[str]
+    modified_reports: list[str] = dataclasses.field(default_factory=list)
+
+
+def _tracked_change(top: Path, relative: str) -> bool:
+    """Whether git reports a tracked change at ``relative`` in the checkout.
+
+    Untracked files are left out, so this asks only about the file the checkout
+    records. A rename is reported against both names, so a report path that is
+    the destination of a rename is found here as well. A failed ``git status``
+    refuses the record instead of passing it.
+    """
+    completed = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(top),
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=no",
+            "--",
+            relative,
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise CountError(
+            f"cannot read git status for {relative}: "
+            f"{completed.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    return bool(completed.stdout.strip(b"\0"))
 
 
 def _status_problems(
@@ -739,7 +835,10 @@ def _status_problems(
     trailing-slash entry, so it goes through the same rule, and an ignored
     symlink is refused by the same entry rule. The generated count
     pages and the report path are excluded, so an excluded path is never judged
-    by either rule.
+    by either rule. The exception is a report path the checkout tracks and git
+    reports as changed: that path is named in ``modified_reports``, because a
+    tracked change must not exempt itself from the dirty rule by being supplied
+    as the report.
 
     A root outside Git, or a host without ``git``, cannot run the guard; that
     is a named note on standard error, not a silent pass.
@@ -782,21 +881,31 @@ def _status_problems(
         # Resolve the parent only, so a symlinked report keeps the name the
         # checkout sees and is still recognised as the report it was given.
         reports.append(given_report.parent.resolve() / given_report.name)
+    report_relatives: list[str] = []
     for candidate in reports:
         try:
-            excluded.add(candidate.relative_to(top).as_posix())
+            relative = candidate.relative_to(top).as_posix()
         except ValueError:
-            pass
+            continue
+        if relative not in report_relatives:
+            report_relatives.append(relative)
+    excluded.update(report_relatives)
     dirty, untracked, untracked_links = _status_paths(
         completed.stdout, excluded, top
     )
     ignored, ignored_links = _ignored_paths(top, root, excluded)
+    modified_reports = [
+        relative
+        for relative in report_relatives
+        if _tracked_change(top, relative)
+    ]
     return TreeStatus(
         dirty=dirty,
         untracked=untracked,
         untracked_links=untracked_links,
         ignored=ignored,
         ignored_links=ignored_links,
+        modified_reports=modified_reports,
     )
 
 
@@ -893,6 +1002,14 @@ def _refuse_unusable_tree(
             "the working tree has changes outside the generated count pages: "
             + ", ".join(status.dirty)
             + "; commit them so the record names what ran"
+        )
+    if status.modified_reports:
+        raise CountError(
+            "the report path is a tracked file with uncommitted changes: "
+            + ", ".join(status.modified_reports)
+            + "; the report exclusion is for a report the checkout does not "
+            "track yet, so commit the report or write it outside the checkout "
+            "before recording"
         )
 
 

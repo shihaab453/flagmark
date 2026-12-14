@@ -2,7 +2,9 @@
 
 Each node names one refusal or one allowed case: a red report, a nested
 testsuite (direct or behind a wrapper), a malformed or negative count, a report
-with no test cases, an uncounted failure or error element, a dirty tree, a
+with no test cases, an uncounted failure or error element, a report whose XML
+declaration names an encoding the reader does not know, a suite whose own
+arithmetic is impossible under a summing total, a dirty tree, a
 rename into the excluded report path, untracked files inside and outside a new
 directory, a non-test file under ``tests/``, a ``*_test.py`` file outside
 ``tests/``, an untracked nested repository and an ignored one, an untracked
@@ -12,9 +14,11 @@ every collection config file including ``pytest.toml`` and an untracked
 ``pyproject.toml``, an ignored test file and an ignored directory holding one,
 the allowed caches and coverage output including a vendored repository and a
 link inside ``.venv``, a root pytest.ini, a change outside the ``--root``
-directory, the two allowed paths and a green record on a clean tree. The tree
-rule runs in the CLI entry point, so every node drives the tool as a child
-process and checks that no page byte changed on a refusal.
+directory, a second record at a subdirectory root over already-edited count
+pages, the allowed paths, a report the checkout tracks and has not changed, the
+refused report the checkout tracks and has changed, and a green record on a
+clean tree. The tree rule runs in the CLI entry point, so every node drives the
+tool as a child process and checks that no page byte changed on a refusal.
 """
 
 from __future__ import annotations
@@ -130,6 +134,28 @@ TWO_CASES_REPORT = """\
   <testsuite name="pytest" tests="2" failures="0" errors="0" skipped="0">
     <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
     <testcase classname="tests.test_scale_memory" name="test_one_scale"/>
+  </testsuite>
+</testsuites>
+"""
+
+# The totals add up: 1 declared test, 1 testcase element, so the aggregate reads
+# as one passed test and no subtests. The first suite on its own is impossible,
+# because it declares no tests and carries a testcase.
+SUMMED_SUBTEST_REPORT = """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="first" tests="0" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+  <testsuite name="second" tests="1" failures="0" errors="0" skipped="0"/>
+</testsuites>
+"""
+
+UNKNOWN_ENCODING_REPORT = """\
+<?xml version="1.0" encoding="latin-9"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
   </testsuite>
 </testsuites>
 """
@@ -370,6 +396,45 @@ def test_a_report_whose_arithmetic_does_not_hold_is_refused(tmp_path):
     assert result.returncode == 2
     assert "records 2 passed + 0 skipped = 2" in result.stdout
     assert "the tree selects 1" in result.stdout
+    assert _pages(root) == before
+
+
+def test_one_suite_cannot_hide_a_negative_subtest_total(tmp_path):
+    """A summing total must not cancel a suite whose own counts are impossible."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(tmp_path, SUMMED_SUBTEST_REPORT)
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "does not add up" in result.stdout
+    assert (
+        "the testsuite at position 1 'first' declares 0 tests but carries 1 "
+        "testcase element" in result.stdout
+    )
+    assert "so the subtest total would be -1" in result.stdout
+    assert "1 passed, 0 skipped" not in result.stdout
+    assert _pages(root) == before
+
+
+def test_a_report_with_an_unknown_encoding_is_refused_by_name(tmp_path):
+    """An unknown declared encoding is a named refusal, never a traceback."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(tmp_path, UNKNOWN_ENCODING_REPORT)
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "names an encoding this reader does not know" in result.stdout
+    assert "unknown encoding: latin-9" in result.stdout
+    assert "Traceback" not in result.stdout
+    assert "Traceback" not in result.stderr
     assert _pages(root) == before
 
 
@@ -968,14 +1033,59 @@ def test_agents_md_and_a_report_in_the_root_do_not_block_a_record(tmp_path):
     clean = _run(root, "--check")
     assert clean.returncode == 0, clean.stdout + clean.stderr
 
-    # Track the report, then change it. A tracked change at the report path
-    # must not be mistaken for a code change the record would describe.
+    # Track the report without changing it. A tracked report is still a report,
+    # so the exclusion covers it while it matches the committed bytes.
+    _commit(root, "report")
+
+    recorded = _run(root, "--record", str(report))
+
+    assert recorded.returncode == 0, recorded.stdout + recorded.stderr
+
+
+def test_a_modified_tracked_report_path_is_refused(tmp_path):
+    """A tracked report cannot exempt its own change by being the report path."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(root, GREEN_REPORT, "report.xml")
     _commit(root, "report")
     report.write_text(GREEN_REPORT + "\n", encoding="utf-8")
+    before = _pages(root)
 
-    changed = _run(root, "--record", str(report))
+    result = _run(root, "--record", str(report))
 
-    assert changed.returncode == 0, changed.stdout + changed.stderr
+    assert result.returncode == 2
+    assert "the report path is a tracked file with uncommitted changes" in result.stdout
+    assert "report.xml" in result.stdout
+    assert "has changes outside the generated count pages" not in result.stdout
+    assert _pages(root) == before
+
+
+def test_an_edited_count_page_at_a_subdirectory_root_still_records(tmp_path):
+    """The pages are excluded by their root-relative path, not the top's name."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    root = checkout / "repo"
+    root.mkdir()
+    _write_fixture_tree(root)
+    _git(checkout, "init", "-q")
+    _commit(checkout)
+    report = _report(tmp_path, GREEN_REPORT)
+
+    first = _run(root, "--record", str(report))
+
+    assert first.returncode == 0, first.stdout + first.stderr
+    page = root / "docs" / "qualification.md"
+    assert "1 passed, 0 skipped" in page.read_text(encoding="utf-8")
+
+    # The first record left the count pages edited inside a checkout whose top
+    # is one directory above ``--root``. Only an exclusion keyed by the path
+    # below the root, resolved against the top, lets the second record pass.
+    second = _run(root, "--record", str(report))
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    checked = _run(root, "--check")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs POSIX symlinks")
