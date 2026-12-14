@@ -1,33 +1,36 @@
-# RunGraph workspaces
+# FlagMark workspaces
 
-RunEvidence verifies one experiment manifest. A **workspace** composes several manifests into
+FlagMark verifies one experiment manifest. A **workspace** composes several manifests into
 one project-level view: `rungraph.json` at a folder root names the members and can carry
 cross-member claims and relationships. Everything stays offline and file-based.
 
 It never rewrites a member manifest. The workspace document itself is authored through
-`rungraph patch`, `rungraph member`, `rungraph claim` and `rungraph relationship`.
+`flagmark workspace patch`, `flagmark workspace member`, `flagmark workspace claim` and
+`flagmark workspace relationship`. The legacy `rungraph` command remains supported with the
+same routes, arguments, exit codes and outputs; examples below use the `flagmark workspace`
+form.
 
 ## Quick start
 
 ```bash
 # 1. See which manifests a folder contains, without writing anything.
-rungraph discover path/to/project
+flagmark workspace discover path/to/project
 
 # 2. Write a workspace document from that discovery.
-rungraph init path/to/project --id study --name "Study"
+flagmark workspace init path/to/project --id study --name "Study"
 
 # 3. Validate every member and the workspace layer.
-rungraph validate path/to/project
+flagmark workspace validate path/to/project
 
 # 4. Ask project-level questions.
-rungraph report path/to/project
-rungraph runs path/to/project
-rungraph graph path/to/project
-rungraph impact path/to/project --from artifact:prov-experiments-a#test-data
-rungraph compare path/to/project --metric accuracy
-rungraph matrix path/to/project
-rungraph leaderboard path/to/project --metric accuracy --direction max
-rungraph stats path/to/project
+flagmark workspace report path/to/project
+flagmark workspace runs path/to/project
+flagmark workspace graph path/to/project
+flagmark workspace impact path/to/project --from artifact:prov-experiments-a#test-data
+flagmark workspace compare path/to/project --metric accuracy
+flagmark workspace matrix path/to/project
+flagmark workspace leaderboard path/to/project --metric accuracy --direction max
+flagmark workspace stats path/to/project
 ```
 
 `discover` exits `2` when it finds no manifests, a duplicate or nested member, an unreadable
@@ -85,7 +88,7 @@ it either.
 `discover` and `init` derive each member ID from the member path and print it. A member at
 `experiments/a` becomes `prov-experiments-a`, so the `impact` example above uses that
 generated ID. The hand-written `exp-a` spellings in the document example below show the
-shape; rename a generated member with `rungraph member rename` if a shorter ID is wanted.
+shape; rename a generated member with `flagmark workspace member rename` if a shorter ID is wanted.
 
 ## The document
 
@@ -266,13 +269,13 @@ The stale precedence in this section is delivered by
 and a document over the cap at either patch read is refused with the size text at that read.
 
 ```bash
-rungraph member add path/to/project --id exp-c --path experiments/c \
+flagmark workspace member add path/to/project --id exp-c --path experiments/c \
   [--manifest name.json] [--role ROLE] \
   --expected-sha256 "$(sha256sum path/to/project/rungraph.json | cut -d" " -f1)"
-rungraph member move path/to/project --id exp-c --path experiments/c2
-rungraph member rename path/to/project --id exp-c --new-id exp-d
-rungraph claim add path/to/project --file claim.json --expected-sha256 ...
-rungraph patch path/to/project --file patch.json --expected-sha256 ...
+flagmark workspace member move path/to/project --id exp-c --path experiments/c2
+flagmark workspace member rename path/to/project --id exp-c --new-id exp-d
+flagmark workspace claim add path/to/project --file claim.json --expected-sha256 ...
+flagmark workspace patch path/to/project --file patch.json --expected-sha256 ...
 ```
 
 Every authoring command requires `--expected-sha256` once the document exists (the flag wins
@@ -301,7 +304,7 @@ document, so a stale caller still gets `stale workspace document; retry`.
 
 ## Baseline
 
-`rungraph report path/to/project --baseline prior-copy/` compares each member's recorded
+`flagmark workspace report path/to/project --baseline prior-copy/` compares each member's recorded
 assertions with a prior copy of the workspace root. The projection covers every manifest
 schema, reports added/removed/changed objects by `(kind, id)`, and reports added, removed,
 re-pathed and re-keyed members plus workspace claim/relationship changes. It is a recorded

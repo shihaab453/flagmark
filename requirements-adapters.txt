@@ -8,3 +8,4 @@
 -e ./packages/runevidence-sacred
 -e ./packages/runevidence-keras
 -e ./packages/runevidence-lightning
+-e ./packages/runevidence-wandb

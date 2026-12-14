@@ -3,9 +3,11 @@
 A Keras training history saved with `index_label="epoch"`:
 
 ```bash
-runevidence init examples/keras-history --adapter keras \
+flagmark experiment init examples/keras-history --adapter keras \
   --name "Keras history" --id keras-history
-runevidence validate examples/keras-history --strict
+flagmark experiment validate examples/keras-history --strict
 ```
+
+The legacy `runevidence init` and `runevidence validate` commands remain supported.
 
 Each numeric metric cell becomes a schema 0.4 result with a `csv-cell` locator.

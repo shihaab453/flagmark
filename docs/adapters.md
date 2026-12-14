@@ -1,6 +1,6 @@
 # Writing a FlagMark adapter
 
-An adapter teaches FlagMark's `runevidence init` command how to read a folder that some tool
+An adapter teaches FlagMark's `flagmark experiment init` command (legacy `runevidence init`) how to read a folder that some tool
 (or some lab convention) wrote, and turn it into a manifest. The checks
 themselves never change per tool: adapters only produce manifests.
 
@@ -13,7 +13,7 @@ from runevidence.models import Manifest
 
 
 class MyToolAdapter(Adapter):
-    name = "mytool"                    # used as: runevidence init --adapter mytool
+    name = "mytool"                    # used as: flagmark experiment init --adapter mytool
     description = "Folders written by MyTool >= 2.0"
 
     def discover(self, root: Path) -> Discovery:
@@ -31,13 +31,13 @@ root) and a free-form `details` dict passed from `discover` to `extract`.
 The reference implementation is `src/runevidence/adapters/generic.py`
 (about 60 lines). For a complete separate package (its own `pyproject.toml`,
 entry point, tests and example), copy the layout of
-[`packages/runevidence-hydra`](../packages/runevidence-hydra).
+[`packages/runevidence-hydra`](../packages/runevidence-hydra/README.md).
 
 ### When the folder is not yours to read
 
 If `root` holds nothing your adapter recognizes (for example, none of the
 run folders it looks for), raise `runevidence.adapters.AdapterError` with a
-message saying what was expected and what to try instead. `runevidence init`
+message saying what was expected and what to try instead. `flagmark experiment init`
 prints `ERROR: adapter '<name>' cannot read <folder>: <message>`, exits 2 and
 writes nothing. Do not silently return an empty manifest: the user most
 likely pointed at the wrong folder or picked the wrong adapter.
@@ -66,7 +66,7 @@ likely pointed at the wrong folder or picked the wrong adapter.
 
 ## Publishing an adapter
 
-Ship it as its own package (for example `runevidence-mytool`) and register it
+Ship it as its own package (for example `flagmark-mytool`) and register it
 with an entry point in that package's `pyproject.toml`:
 
 ```toml
@@ -74,10 +74,11 @@ with an entry point in that package's `pyproject.toml`:
 mytool = "runevidence_mytool:MyToolAdapter"
 ```
 
-After `pip install runevidence-mytool`, it shows up in `runevidence adapters`
-and works with `runevidence init --adapter mytool`. Built-in names cannot be
+After `pip install flagmark-mytool`, it shows up in `flagmark experiment adapters`
+and works with `flagmark experiment init --adapter mytool`. Built-in names cannot be
 overridden, and a plugin that fails to import is skipped rather than
-breaking the CLI.
+breaking the CLI. The legacy `runevidence` commands remain supported with the
+same routes and arguments.
 
 ## Testing an adapter
 
@@ -98,6 +99,11 @@ package stops installing.
 
 ## Available adapters
 
+Commands below use the `flagmark experiment` form. The legacy `runevidence`
+forms (`runevidence init`, `runevidence validate`, `runevidence inspect`,
+`runevidence adapters`, `runevidence adapter-tags` and `runevidence rescan`)
+remain supported with the same arguments and exit codes.
+
 ### `generic` (built in)
 
 Any folder. Hashes every file; each `runs/<name>/` subfolder becomes a run.
@@ -114,8 +120,8 @@ unavailable.
 
 ```bash
 pip install -e . -e ./packages/runevidence-lightning
-runevidence init lightning_logs/ --adapter lightning
-runevidence validate lightning_logs/ --strict
+flagmark experiment init lightning_logs/ --adapter lightning
+flagmark experiment validate lightning_logs/ --strict
 ```
 
 ### `keras` (`packages/runevidence-keras`)
@@ -130,8 +136,8 @@ without POSIX directory-descriptor support; use `--adapter generic` there.
 
 ```bash
 pip install -e . -e ./packages/runevidence-keras
-runevidence init runs/ --adapter keras
-runevidence validate runs/ --strict
+flagmark experiment init runs/ --adapter keras
+flagmark experiment validate runs/ --strict
 ```
 
 ### `sacred` (`packages/runevidence-sacred`)
@@ -143,7 +149,7 @@ every scalar metric value as a schema 0.3 result with a JSON Pointer locator int
 `metrics.json`. Names are `<metric> @ <step>`, with a stable suffix for repeated steps;
 non-scalar and parseable non-finite values are skipped. A file that fails the strict JSON
 locator profile is retained as an artifact but listed under `metadata.sacred.unreadable`, and
-`runevidence inspect` shows that note. Content files are read through the protected descriptor
+`flagmark experiment inspect` shows that note. Content files are read through the protected descriptor
 walk (never a resolve-then-read path pair) with a 50 MiB cap; artifacts are stream-hashed through
 the same walk, so a parent swapped after discovery cannot expose an outside file. An unreadable
 file or directory refuses `init` with exit 2 and no manifest, and a host without POSIX
@@ -152,8 +158,8 @@ fallback. No Sacred installation is required, and an external symlink is never r
 
 ```bash
 pip install -e . -e ./packages/runevidence-sacred
-runevidence init runs/ --adapter sacred
-runevidence validate runs/ --strict
+flagmark experiment init runs/ --adapter sacred
+flagmark experiment validate runs/ --strict
 ```
 
 ### `wandb` (`packages/runevidence-wandb`)
@@ -169,8 +175,8 @@ directory-descriptor support; no W&B package is required. See
 
 ```bash
 pip install -e . -e ./packages/runevidence-wandb
-runevidence init wandb/ --adapter wandb
-runevidence validate wandb/
+flagmark experiment init wandb/ --adapter wandb
+flagmark experiment validate wandb/
 ```
 
 ### `hydra` (`packages/runevidence-hydra`)
@@ -181,9 +187,9 @@ root, install the local core and adapter together:
 
 ```
 pip install -e . -e ./packages/runevidence-hydra
-runevidence adapters                      # lists "hydra"
-runevidence init --adapter hydra path/to/project
-runevidence validate path/to/project
+flagmark experiment adapters                      # lists "hydra"
+flagmark experiment init --adapter hydra path/to/project
+flagmark experiment validate path/to/project
 ```
 
 How it reads the folder:
@@ -244,16 +250,16 @@ writes, and a test checks that it still does.
 
 Reads an **existing local MLflow file store**. MLflow itself is not needed;
 the adapter parses plain files and uses PyYAML's safe loader for metadata.
-Package version `0.1.1` follows the core release line and requires
-`runevidence>=0.1.1,<0.2.0`. No package is published to PyPI by this workflow.
+Package version `0.2.0a1` follows the core release line and requires
+`flagmark>=0.2.0a1,<0.3.0`. No package is published to PyPI by this workflow.
 
 From the repository root, install both editable packages together:
 
 ```bash
 pip install -e . -e ./packages/runevidence-mlflow
-runevidence adapters                          # lists "mlflow"
-runevidence init --adapter mlflow path/to/mlruns
-runevidence validate path/to/mlruns --strict
+flagmark experiment adapters                          # lists "mlflow"
+flagmark experiment init --adapter mlflow path/to/mlruns
+flagmark experiment validate path/to/mlruns --strict
 ```
 
 For regular installs, install the local core **first**, so the adapter's
@@ -274,7 +280,7 @@ Set the tracking URI as well, or call `mlflow.set_tracking_uri` in the script:
 MLFLOW_ALLOW_FILE_STORE=true MLFLOW_TRACKING_URI=file:./mlruns python train.py
 ```
 
-The two variables belong to the MLflow process, never to a `runevidence`
+The two variables belong to the MLflow process, never to a `flagmark experiment`
 command, which only reads files that already exist.
 
 You can instead point `init` at a project containing `mlruns/`. Paths in the
@@ -390,7 +396,7 @@ On schema 0.1/0.2, a locator-less metric result is verified against its file:
   recorded digest, so a file that changes mid-check is reported, not accepted.
 - `rehash` refreshes a selected summary from the bytes it accepts. It also
   repairs a summary that already disagrees with an unchanged file, so a
-  manifest made stale by an older RunEvidence is fixed by selecting the metric
+  manifest made stale by an older release is fixed by selecting the metric
   (or `--all`); `init --force` is not required.
 - A volatile metric file is not read. `validate` warns that the summary is not
   verified; `rehash` leaves it and prints a NOTE; `--no-volatile` records the
@@ -410,7 +416,7 @@ history that was already unreadable at `init` has no result, so accepting its
 bytes only updates the digest and the warning persists until `init --force`.
 The reader refuses symlinks and non-regular files.
 
-Example: [examples/mlflow-file-store](../examples/mlflow-file-store) is a
+Example: [examples/mlflow-file-store](../examples/mlflow-file-store/README.md) is a
 small synthetic store with two runs. Copy it before running `init` if you
 want to keep the checked-out example untouched.
 
@@ -422,9 +428,9 @@ reader in core. Install it next to FlagMark:
 
 ```
 pip install -e . -e ./packages/runevidence-tensorboard
-runevidence adapters                      # lists "tensorboard"
-runevidence init --adapter tensorboard path/to/project
-runevidence validate path/to/project
+flagmark experiment adapters                      # lists "tensorboard"
+flagmark experiment init --adapter tensorboard path/to/project
+flagmark experiment validate path/to/project
 ```
 
 How it reads the folder:
@@ -476,11 +482,11 @@ How it reads the folder:
 
 Without a media or tensor flag the adapter emits `Manifest05`; the flags select
 0.6 (strings), 0.7 (histograms), 0.8 (media) or 0.9 (tensors), and
-`runevidence validate` verifies the resulting locators.
+`flagmark experiment validate` verifies the resulting locators.
 
 #### Scalar tag inventory (`adapter-tags`)
 
-`runevidence adapter-tags PATH --adapter tensorboard` lists the distinct
+`flagmark experiment adapter-tags PATH --adapter tensorboard` lists the distinct
 supported scalar tags in one folder, the number of scalar entries for each, and
 a literal `init --tags` pattern for each. It is read-only: it reads event files
 and prints one listing, and it writes nothing.
@@ -510,7 +516,7 @@ and prints one listing, and it writes nothing.
 
 #### Rescan and merge (`rescan`)
 
-`runevidence rescan PATH --adapter tensorboard` folds new observations into an
+`flagmark experiment rescan PATH --adapter tensorboard` folds new observations into an
 existing schema 0.5 to 0.11 manifest instead of writing a fresh one. Existing
 entries keep their ids and their order; the merge only appends new entries,
 refreshes the bytes of changed artifacts and, on request, replaces a recorded

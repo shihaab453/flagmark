@@ -1,6 +1,6 @@
-# runevidence-hydra
+# flagmark-hydra
 
-A [RunEvidence](../../README.md) adapter for experiment folders written by
+A [FlagMark](../../README.md) adapter for experiment folders written by
 [Hydra](https://hydra.cc). It turns Hydra's output folders into a starter
 `runevidence.json`, with one run per Hydra job and each job's config recorded
 as that run's params.
@@ -10,21 +10,24 @@ Hydra left on disk. Its one extra dependency is PyYAML.
 
 ## Install
 
-From the root of a clone of this repository (neither package is on PyPI),
-install core and the adapter together:
+Neither the core nor the adapter distribution is on PyPI yet. From the root
+of a clone of this repository, install core and the adapter together in
+editable mode:
 
 ```
 pip install -e . -e ./packages/runevidence-hydra
-runevidence adapters        # should now list "hydra"
+flagmark experiment adapters        # should now list "hydra"
 ```
 
-The adapter requires `runevidence>=0.1.1,<0.2.0`: it needs the updated core
-adapter API and stays within the same minor release while core is pre-1.0.
-Installing both local paths lets pip satisfy this requirement from your clone.
-If core is already installed in that range,
-`pip install -e ./packages/runevidence-hydra` is sufficient. For regular installs,
-use `pip install . ./packages/runevidence-hydra`. CI installs those local paths
-in two steps, core first.
+The adapter distribution is `flagmark-hydra` and requires
+`flagmark>=0.2.0a1,<0.3.0`: it needs the updated core adapter API and stays
+within the same minor release while core is pre-1.0. Installing both local
+paths lets pip satisfy this requirement from your clone. If core in that range
+is already installed, `pip install -e ./packages/runevidence-hydra` is
+sufficient. For regular installs, install the local core first, then the
+adapter: `pip install .` and `pip install ./packages/runevidence-hydra`. CI
+installs those local paths in two steps, core first. The legacy `runevidence`
+command remains supported.
 
 ## Use
 
@@ -32,9 +35,12 @@ Point `init` at the folder that holds Hydra's `outputs/` or `multirun/`
 folders (usually your project folder):
 
 ```
-runevidence init --adapter hydra .
-runevidence validate .
+flagmark experiment init --adapter hydra .
+flagmark experiment validate .
 ```
+
+The legacy `runevidence init --adapter hydra .` and `runevidence validate .`
+forms remain supported with the same arguments and exit codes.
 
 Any folder that contains a `.hydra/` subfolder is treated as a run, at any
 depth, so custom `hydra.run.dir` / `hydra.sweep.dir` locations work too.

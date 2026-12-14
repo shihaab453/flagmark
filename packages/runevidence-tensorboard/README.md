@@ -1,6 +1,6 @@
-# runevidence-tensorboard
+# flagmark-tensorboard
 
-A [RunEvidence](../../README.md) adapter for [TensorBoard](https://www.tensorflow.org/tensorboard)
+A [FlagMark](../../README.md) adapter for [TensorBoard](https://www.tensorflow.org/tensorboard)
 event files. It turns a folder of `.tfevents` files into a schema 0.5
 `runevidence.json`: one run per directory that directly contains event files,
 one result per selected scalar, each result carrying an exact `tensorboard`
@@ -12,31 +12,38 @@ google-crc32c are never imported, and no extra dependency is added.
 
 ## Install
 
-From the root of a clone of this repository (neither package is on PyPI),
-install core and the adapter together:
+Neither the core nor the adapter distribution is on PyPI yet. From the root
+of a clone of this repository, install core and the adapter together in
+editable mode:
 
 ```
 pip install -e . -e ./packages/runevidence-tensorboard
-runevidence adapters        # should now list "tensorboard"
+flagmark experiment adapters        # should now list "tensorboard"
 ```
 
-The adapter requires `runevidence>=0.1.1,<0.2.0`: it needs the schema 0.5
-models and the strict event reader, and stays within the same minor release
-while core is pre-1.0. Installing both local paths lets pip satisfy this
-requirement from your clone. If core is already installed in that range,
+The adapter distribution is `flagmark-tensorboard` and requires
+`flagmark>=0.2.0a1,<0.3.0`: it needs the schema 0.5 models and the strict event
+reader, and stays within the same minor release while core is pre-1.0.
+Installing both local paths lets pip satisfy this requirement from your clone.
+If core in that range is already installed,
 `pip install -e ./packages/runevidence-tensorboard` is sufficient. For regular
-installs, use `pip install . ./packages/runevidence-tensorboard`. CI installs
-those local paths in two steps, core first.
+installs, install the local core first, then the adapter: `pip install .` and
+`pip install ./packages/runevidence-tensorboard`. CI installs those local
+paths in two steps, core first. The legacy `runevidence` command remains
+supported.
 
 ## Use
 
 ```
-runevidence init --adapter tensorboard .
-runevidence validate .
+flagmark experiment init --adapter tensorboard .
+flagmark experiment validate .
 ```
 
+The legacy `runevidence init --adapter tensorboard .` and `runevidence validate .`
+forms remain supported with the same arguments and exit codes.
+
 Every regular file under the folder is recorded as an artifact with its sha256
-and size, except RunEvidence's own manifest and backups. Files whose basename
+and size, except FlagMark's own manifest and backups. Files whose basename
 contains `.tfevents` (case-insensitive) are event files; other files keep the
 generic adapter's artifact IDs and have no run. A folder named `.tfevents` is
 not an event file and never makes its children eligible.

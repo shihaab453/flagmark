@@ -1,6 +1,6 @@
-# runevidence-sacred
+# flagmark-sacred
 
-A [RunEvidence](../../README.md) adapter for
+A [FlagMark](../../README.md) adapter for
 [Sacred](https://sacred.readthedocs.io/) `FileStorageObserver` run folders.
 
 A Sacred base directory contains one numeric folder per run:
@@ -15,11 +15,22 @@ runs/1/<artifact>     files saved by the run
 
 ## Install and use
 
+Neither the core nor the adapter distribution is on PyPI yet. From the root
+of a clone of this repository, install core and the adapter together in
+editable mode:
+
 ```bash
 pip install -e . -e ./packages/runevidence-sacred
-runevidence init runs/ --adapter sacred
-runevidence validate runs/
+flagmark experiment init runs/ --adapter sacred
+flagmark experiment validate runs/
 ```
+
+The adapter distribution is `flagmark-sacred` and requires
+`flagmark>=0.2.0a1,<0.3.0`. For a regular local install, install the local
+core first, then the adapter: `pip install .` and
+`pip install ./packages/runevidence-sacred`. The legacy `runevidence init` and
+`runevidence validate` commands remain supported with the same arguments and
+exit codes.
 
 The adapter records every file as a hashed artifact, one run per folder containing
 `run.json`, the configuration as run params, and every scalar metric value as a schema 0.3 result

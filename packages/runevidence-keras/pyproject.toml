@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "flagmark-keras"
 version = "0.2.0a1"
-description = "RunEvidence adapter for Keras training-history CSV files."
+description = "FlagMark adapter for Keras training-history CSV files."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Shihaab Alam" }]
-keywords = ["machine-learning", "reproducibility", "provenance", "keras", "tensorflow", "runevidence"]
+keywords = ["machine-learning", "reproducibility", "provenance", "keras", "tensorflow", "flagmark"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

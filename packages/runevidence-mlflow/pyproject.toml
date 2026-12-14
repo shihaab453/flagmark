@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "flagmark-mlflow"
 version = "0.2.0a1"
-description = "RunEvidence adapter for local MLflow file stores (mlruns/ directories)."
+description = "FlagMark adapter for local MLflow file stores (mlruns/ directories)."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Shihaab Alam" }]
-keywords = ["machine-learning", "reproducibility", "provenance", "mlflow", "runevidence"]
+keywords = ["machine-learning", "reproducibility", "provenance", "mlflow", "flagmark"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

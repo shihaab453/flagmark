@@ -1,13 +1,24 @@
-# runevidence-keras
+# flagmark-keras
 
-A [RunEvidence](../../README.md) adapter for a Keras training-history CSV, typically written by
+A [FlagMark](../../README.md) adapter for a Keras training-history CSV, typically written by
 `pd.DataFrame(history.history).to_csv("history.csv", index_label="epoch")`.
+
+Neither the core nor the adapter distribution is on PyPI yet. From the root
+of a clone of this repository, install core and the adapter together in
+editable mode:
 
 ```bash
 pip install -e . -e ./packages/runevidence-keras
-runevidence init runs/ --adapter keras
-runevidence validate runs/
+flagmark experiment init runs/ --adapter keras
+flagmark experiment validate runs/
 ```
+
+The adapter distribution is `flagmark-keras` and requires
+`flagmark>=0.2.0a1,<0.3.0`. For a regular local install, install the local
+core first, then the adapter: `pip install .` and
+`pip install ./packages/runevidence-keras`. The legacy `runevidence init` and
+`runevidence validate` commands remain supported with the same arguments and
+exit codes.
 
 The adapter finds one history CSV (`history.csv` by preference, otherwise a single `*.csv` with an
 `epoch` header), records every file as a hashed artifact, and records every numeric metric cell as

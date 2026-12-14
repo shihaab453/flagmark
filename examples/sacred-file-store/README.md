@@ -14,10 +14,12 @@ runs/runevidence.json
 The committed manifest was produced by:
 
 ```bash
-runevidence init examples/sacred-file-store/runs --adapter sacred \
+flagmark experiment init examples/sacred-file-store/runs --adapter sacred \
   --name "Sacred diabetes SGD" --id sacred-diabetes
-runevidence validate examples/sacred-file-store/runs --strict
+flagmark experiment validate examples/sacred-file-store/runs --strict
 ```
+
+The legacy `runevidence init` and `runevidence validate` commands remain supported.
 
 The adapter records the configuration as run params and every scalar metric value as a schema
 0.3 result with a JSON Pointer into `metrics.json`.

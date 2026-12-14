@@ -38,15 +38,17 @@ the 0.1 metadata-convention layout unchanged.
 From the repository root:
 
 ```bash
-runevidence comparability examples/comparability-recorded-0.2/baseline.json examples/comparability-recorded-0.2/target-comparable.json --baseline-result baseline-run-result --target-result target-comparable-run-result
+flagmark experiment comparability examples/comparability-recorded-0.2/baseline.json examples/comparability-recorded-0.2/target-comparable.json --baseline-result baseline-run-result --target-result target-comparable-run-result
 # exit 0: COMPARABLE_RECORDED_CONDITIONS
 
-runevidence comparability examples/comparability-recorded-0.2/baseline.json examples/comparability-recorded-0.2/target-drifted.json --baseline-result baseline-run-result --target-result target-drifted-run-result
+flagmark experiment comparability examples/comparability-recorded-0.2/baseline.json examples/comparability-recorded-0.2/target-drifted.json --baseline-result baseline-run-result --target-result target-drifted-run-result
 # exit 1: NOT_COMPARABLE_RECORDED_CONDITIONS (evaluation_split differs)
 
-runevidence comparability examples/comparability-recorded-0.2/baseline.json examples/comparability-recorded-0.2/target-insufficient.json --baseline-result baseline-run-result --target-result target-insufficient-run-result
+flagmark experiment comparability examples/comparability-recorded-0.2/baseline.json examples/comparability-recorded-0.2/target-insufficient.json --baseline-result baseline-run-result --target-result target-insufficient-run-result
 # exit 2: INSUFFICIENT_EVIDENCE (target evaluation_split is missing)
 ```
+
+The legacy `runevidence` command accepts the same routes and arguments.
 
 Add `--json` to any command for the versioned envelope described in the
 [Stage 2 privacy and CLI contract](../../docs/comparability-stage2-privacy-cli-rfc.md).

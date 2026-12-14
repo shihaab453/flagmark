@@ -6,8 +6,9 @@ make `validate` prove comparability. The read-only preflight is the supported
 readiness check. Date: 2026-11-12.
 
 This guide describes the optional manifest schema 0.2 fields, their selector
-rules and how the `comparability` command and its read-only preflight read
-them. The binding
+rules and how the `flagmark experiment comparability` command and its read-only
+preflight read them. Commands use the `flagmark experiment` form; the legacy
+`runevidence` commands remain supported with the same arguments and exit codes. The binding
 design is [Stage 3 comparability schema and versioning RFC
 v0.3](https://github.com/shihaab453/rungraph/blob/main/docs/comparability-stage3-schema-rfc.md)
 (sections 7, 8, 9 and 10). The published artifacts are
@@ -144,7 +145,7 @@ load failure, invalid arguments or an internal error.
 ## Published schemas
 
 - `schema/runevidence.schema.json` remains the committed 0.1 artifact
-  (`$id` `urn:runevidence:manifest:0.1`). `runevidence schema` still prints
+  (`$id` `urn:runevidence:manifest:0.1`). `flagmark experiment schema` still prints
   this 0.1 schema.
 - `schema/runevidence-0.2.schema.json` is the distinct committed 0.2 artifact
   (`$id` `urn:runevidence:manifest:0.2`). It requires an explicit
@@ -168,20 +169,20 @@ folder has four 0.2 manifests. Each run consumes `train-data`,
 dataset dimension:
 
 ```bash
-runevidence comparability examples/comparability-recorded-0.2/baseline.json \
+flagmark experiment comparability examples/comparability-recorded-0.2/baseline.json \
   examples/comparability-recorded-0.2/target-comparable.json \
   --baseline-result baseline-run-result \
   --target-result target-comparable-run-result --json
 # exit 0: COMPARABLE_RECORDED_CONDITIONS (ALL_MANDATORY_DIMENSIONS_MATCH)
 
-runevidence comparability examples/comparability-recorded-0.2/baseline.json \
+flagmark experiment comparability examples/comparability-recorded-0.2/baseline.json \
   examples/comparability-recorded-0.2/target-drifted.json \
   --baseline-result baseline-run-result \
   --target-result target-drifted-run-result --json
 # exit 1: NOT_COMPARABLE_RECORDED_CONDITIONS
 #         (MANDATORY_DIMENSION_DIFFERENT:evaluation_split)
 
-runevidence comparability examples/comparability-recorded-0.2/baseline.json \
+flagmark experiment comparability examples/comparability-recorded-0.2/baseline.json \
   examples/comparability-recorded-0.2/target-insufficient.json \
   --baseline-result baseline-run-result \
   --target-result target-insufficient-run-result --json
@@ -218,13 +219,13 @@ migrated 0.2 manifests as hand-authored for `artifact.dataset_id` and
 ### Authoring conditions
 
 ```text
-runevidence conditions PATH --run RUN_ID [--patch FILE|-] [--clear FIELD]...
+flagmark experiment conditions PATH --run RUN_ID [--patch FILE|-] [--clear FIELD]...
   [--dry-run] [--json]
 ```
 
 The `conditions` command authors the six `runs[].conditions` children. The
 target must already declare `"schema_version": "0.2"`; a 0.1 target is refused
-with instructions to run `runevidence migrate PATH --to 0.2` first. The
+with instructions to run `flagmark experiment migrate PATH --to 0.2` first. The
 command never migrates, changes `schema_version` or creates a 0.2 field on a
 0.1 manifest. Hand-editing the fields remains supported.
 
@@ -288,7 +289,7 @@ The full decision record is
 
 ### Readiness preflight (read-only)
 
-`runevidence comparability BASELINE TARGET --preflight` is the text-only,
+`flagmark experiment comparability BASELINE TARGET --preflight` is the text-only,
 read-only readiness mode; it writes nothing and accepts no `--json`. With no
 result selectors it lists both sides' result candidates in manifest order,
 capped at 20 per side with a fixed truncation line. A side with duplicate IDs is
@@ -308,7 +309,7 @@ pair can still be `INSUFFICIENT_EVIDENCE` for a case/whitespace difference.
 The documented order is mandatory:
 
 1. Write the manifest (`init` or an adapter writes schema 0.1).
-2. Run `runevidence migrate PATH --to 0.2` (or, if an unusual layout cannot be
+2. Run `flagmark experiment migrate PATH --to 0.2` (or, if an unusual layout cannot be
    loaded by `migrate`, an explicit hand edit that changes only
    `schema_version`).
 3. Author `run.conditions` with the `conditions` command (or by hand), then
@@ -338,7 +339,7 @@ artifacts. The consequences are:
 ### Explicit migration
 
 ```text
-runevidence migrate PATH --to 0.2 [--dry-run] [--json]
+flagmark experiment migrate PATH --to 0.2 [--dry-run] [--json]
 ```
 
 `PATH` is the experiment folder or the manifest file. `--to` is required, and

@@ -1,6 +1,6 @@
-# runevidence-mlflow
+# flagmark-mlflow
 
-A [RunEvidence](https://github.com/shihaab453/rungraph/blob/main/README.md) adapter for local MLflow **file stores**. It
+A [FlagMark](https://github.com/shihaab453/rungraph/blob/main/README.md) adapter for local MLflow **file stores**. It
 turns an `mlruns/` directory into a starter `runevidence.json`: one Run per
 MLflow run folder, the run's params, experiment metadata, hashes for every
 file, and one Result per readable metric history.
@@ -11,30 +11,33 @@ open `artifact_uri`, or follow `artifact_location`.
 
 ## Install
 
-Neither package is on PyPI. From the root of a clone of this repository,
-install core and the adapter together in editable mode:
+Neither the core nor the adapter distribution is on PyPI yet. From the root
+of a clone of this repository, install core and the adapter together in
+editable mode:
 
 ```
 pip install -e . -e ./packages/runevidence-mlflow
-runevidence adapters        # should now list "mlflow"
+flagmark experiment adapters        # should now list "mlflow"
 ```
 
-The adapter requires `runevidence>=0.1.1,<0.2.0`: it uses the plugin adapter API
-and stays within the same minor release while core is pre-1.0. Installing both
-local paths lets pip satisfy that requirement from the clone. If core in that
-range is already installed,
-`pip install -e ./packages/runevidence-mlflow` is enough.
+The adapter distribution is `flagmark-mlflow` and requires
+`flagmark>=0.2.0a1,<0.3.0`: it uses the plugin adapter API and stays within the
+same minor release while core is pre-1.0. Installing both local paths lets pip
+satisfy that requirement from the clone. If core in that range is already
+installed, `pip install -e ./packages/runevidence-mlflow` is enough.
 
-For a regular (non-editable) install, install core first, then the adapter:
+For a regular (non-editable) install, install the local core first, then the
+adapter:
 
 ```
 pip install .
 pip install ./packages/runevidence-mlflow
 ```
 
-`runevidence-mlflow` and `runevidence` share the same pre-1.0 version policy:
-a breaking adapter API change bumps core's minor version, and the adapter's
-declared range is updated in the same release.
+`flagmark-mlflow` and `flagmark` share the same pre-1.0 version policy: a
+breaking adapter API change bumps core's minor version, and the adapter's
+declared range is updated in the same release. The legacy `runevidence`
+command remains supported.
 
 ## Use
 
@@ -42,10 +45,13 @@ Point `init` at the project folder containing `mlruns/`, or directly at the
 file-store folder:
 
 ```
-runevidence init --adapter mlflow .
-runevidence init --adapter mlflow ./mlruns
-runevidence validate --strict .
+flagmark experiment init --adapter mlflow .
+flagmark experiment init --adapter mlflow ./mlruns
+flagmark experiment validate --strict .
 ```
+
+The legacy `runevidence init --adapter mlflow .` and `runevidence validate
+--strict .` forms remain supported with the same arguments and exit codes.
 
 The MLflow library is not needed here, but the process that writes the store
 runs it. MLflow 3.18.1 refuses to create or open a local file store unless its
@@ -57,7 +63,8 @@ file. Set the tracking URI as well, or call `mlflow.set_tracking_uri`:
 MLFLOW_ALLOW_FILE_STORE=true MLFLOW_TRACKING_URI=file:./mlruns python train.py
 ```
 
-Both variables belong to the MLflow process, not to a `runevidence` command.
+Both variables belong to the MLflow process, not to a `flagmark experiment`
+command.
 
 A run is recognized only when both levels have valid metadata:
 `<experiment>/meta.yaml` and `<experiment>/<run>/meta.yaml`. The folder may be
@@ -124,7 +131,7 @@ MLflow metric files are lines of `timestamp value step` or, in older stores,
 `metrics/`, so `metrics/train/loss` becomes `train/loss`.
 
 One Result is recorded per readable metric file, linked to the metric file's
-artifact id. There is no locator because RunEvidence compares locator values
+artifact id. There is no locator because FlagMark compares locator values
 only for JSON files. The recorded value is the row with the greatest
 `(step, timestamp, value)`, not the last line on disk. Result metadata keeps the
 chosen `step` and `timestamp_ms`.
@@ -147,7 +154,7 @@ authored values. See the
 A metric file that is empty, malformed, non-finite (for example `nan` or
 `inf`), not valid UTF-8, or uses an unsupported row shape produces no Result at
 all. Its raw bytes are still hashed, and its path is listed in
-`metadata.mlflow.unreadable` on that run. RunEvidence does not summarize a
+`metadata.mlflow.unreadable` on that run. FlagMark does not summarize a
 partial log when one row is bad.
 
 ## Limits

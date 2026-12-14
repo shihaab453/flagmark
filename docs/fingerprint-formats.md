@@ -1,7 +1,7 @@
 # Fingerprint formats
 
-`runevidence fingerprint` and `runevidence fingerprint-compare` hash the
-*loaded representation* of a manifest. They never read artifact contents, event
+`flagmark experiment fingerprint` and `flagmark experiment fingerprint-compare`
+hash the *loaded representation* of a manifest. They never read artifact contents, event
 files, media payloads or the network, and the digest is not a file-integrity or
 scientific-reproducibility proof.
 
@@ -210,9 +210,12 @@ fingerprint is not a provenance record.
 ## Command reference
 
 ```text
-runevidence fingerprint PATH [--json] [--expect SHA256]
-runevidence fingerprint-compare BEFORE AFTER [--json] [--explain] [--show-notes]
+flagmark experiment fingerprint PATH [--json] [--expect SHA256]
+flagmark experiment fingerprint-compare BEFORE AFTER [--json] [--explain] [--show-notes]
 ```
+
+The legacy `runevidence fingerprint` and `runevidence fingerprint-compare`
+forms accept the same flags.
 
 Exit codes are unchanged: `0` for a produced fingerprint or a matching
 comparison, `1` for an `--expect` mismatch or a differing comparison, `2` for

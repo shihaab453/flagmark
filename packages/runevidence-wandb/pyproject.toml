@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "flagmark-wandb"
 version = "0.2.0a1"
-description = "RunEvidence adapter for local Weights & Biases summary folders (wandb-summary.json, config.yaml and wandb-metadata.json)."
+description = "FlagMark adapter for local Weights & Biases summary folders (wandb-summary.json, config.yaml and wandb-metadata.json)."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Shihaab Alam" }]
-keywords = ["machine-learning", "reproducibility", "provenance", "wandb", "runevidence"]
+keywords = ["machine-learning", "reproducibility", "provenance", "wandb", "flagmark"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

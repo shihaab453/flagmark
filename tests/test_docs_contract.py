@@ -152,7 +152,12 @@ def test_workspace_guide_names_every_shipped_route():
         "claim",
         "relationship",
     ):
-        assert f"rungraph {route}" in guide, f"rungraph {route} is missing from the workspace guide"
+        assert f"flagmark workspace {route}" in guide, (
+            f"flagmark workspace {route} is missing from the workspace guide"
+        )
+        assert f"rungraph {route}" in CLI_REFERENCE, (
+            f"legacy rungraph {route} is missing from docs/cli-reference.md"
+        )
     assert "--baseline" in guide
     assert "rungraph-workspace.md" in README, "the README does not link the workspace guide"
 
@@ -183,7 +188,12 @@ def test_cli_reference_names_every_public_cli_route_and_flagmark_form():
 
 
 def test_guide_names_the_adapter_tags_route():
-    assert "runevidence adapter-tags" in GUIDE, "the guide does not name adapter-tags"
+    assert "flagmark experiment adapter-tags" in GUIDE, (
+        "the guide does not name adapter-tags"
+    )
+    assert "runevidence adapter-tags" in CLI_REFERENCE, (
+        "the legacy adapter-tags route is missing from docs/cli-reference.md"
+    )
 
 
 def test_cli_reference_names_every_workspace_route_and_flagmark_form():
@@ -210,6 +220,8 @@ def test_fingerprint_formats_page_is_linked_and_documents_both_routes():
     )
     text = page.read_text(encoding="utf-8")
     for needle in (
+        "flagmark experiment fingerprint",
+        "flagmark experiment fingerprint-compare",
         "runevidence fingerprint",
         "runevidence fingerprint-compare",
         "--expect",
@@ -300,10 +312,12 @@ def test_public_markdown_relative_links_and_anchors_resolve():
         REPO / "docs" / "manifest-and-schemas.md",
         REPO / "docs" / "limits-and-platform.md",
         REPO / "docs" / "adapters.md",
+        REPO / "docs" / "qualification.md",
     ]
     heading_cache: dict[Path, set[str]] = {}
     problems: list[str] = []
     checked = 0
+    checked_anchors = 0
 
     def slugs(path: Path) -> set[str]:
         if path not in heading_cache:
@@ -327,23 +341,27 @@ def test_public_markdown_relative_links_and_anchors_resolve():
                 target = match.group(1)
                 if target.startswith(("http://", "https://", "mailto:")):
                     continue
-                if "#" not in target:
-                    continue
-                rel_path, anchor = target.split("#", 1)
+                if "#" in target:
+                    rel_path, anchor = target.split("#", 1)
+                else:
+                    rel_path, anchor = target, None
                 target_path = page if rel_path == "" else (page.parent / rel_path)
                 checked += 1
+                if anchor is not None:
+                    checked_anchors += 1
                 if not target_path.is_file():
                     problems.append(
                         f"{page.relative_to(REPO)}:{lineno}: {target} has no target file"
                     )
                     continue
-                if anchor not in slugs(target_path):
+                if anchor is not None and anchor not in slugs(target_path):
                     problems.append(
                         f"{page.relative_to(REPO)}:{lineno}: {target} has no matching heading"
                     )
 
-    assert checked > 0, "no relative markdown anchors were checked"
-    assert not problems, "unresolved markdown anchors:\n" + "\n".join(problems)
+    assert checked > 0, "no relative markdown links were checked"
+    assert checked_anchors > 0, "no relative markdown anchors were checked"
+    assert not problems, "unresolved markdown links or anchors:\n" + "\n".join(problems)
 
 
 def test_every_public_route_flag_is_named_in_the_reference():

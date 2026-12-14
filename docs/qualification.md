@@ -26,11 +26,11 @@ platform bounds, F3 and B6, listed under Limitations.
 | C7 evidence-aware comparison | COMPLETE | `assess`; `tests/test_cli_assess.py` |
 | C8 change analysis between snapshots | COMPLETE | fingerprint/diff/review-gate routes |
 | D0–D6 workspace composition | COMPLETE | `rungraph` CLI; workspace tests, examples, `stats`, `runs` |
-| E1 every route documented | COMPLETE | README reference; docs-contract route test |
+| E1 every route documented | COMPLETE | [docs/cli-reference.md](cli-reference.md); docs-contract route test |
 | E2 TensorBoard, W&B and workspace examples | COMPLETE | `examples/tensorboard-scalars`, `examples/wandb-summary`, `examples/workspace-study` |
 | E3 packaging and fresh install | COMPLETE | packaging advisory + `wheel-smoke` job |
-| E4 platform behaviour stated | COMPLETE | README Platform behaviour |
-| E5 machine-readable output documented | COMPLETE | README Machine-readable output |
+| E4 platform behaviour stated | COMPLETE | [docs/limits-and-platform.md](limits-and-platform.md) Platform behaviour |
+| E5 machine-readable output documented | COMPLETE | [docs/limits-and-platform.md](limits-and-platform.md) Machine-readable output |
 | E6 end-to-end acceptance | COMPLETE | `tests/test_e2e_qualification.py` |
 | F1 MLflow summary freshness | COMPLETE | schema 0.1/0.2 verification and refresh (RE-10) |
 | F2 MLflow metric memory | COMPLETE | 50 MiB / 1M rows / 64 KiB line caps (ML-1) |
@@ -298,7 +298,7 @@ cycles, over-cap readers, malformed hooks, stale documents, refused writes and e
 | --- | --- |
 | 1. Scope defined and defensible | contract §1–§3; the delivered surface is the one the Phase A audit identified |
 | 2. Every P0/P1 `COMPLETE` or bounded | capability table above; F3 and B6 are `BOUNDED`, with their named constraints in Limitations |
-| 3. Capabilities work together | `tests/test_e2e_qualification.py`; README command reference; committed examples |
+| 3. Capabilities work together | `tests/test_e2e_qualification.py`; [docs/cli-reference.md](cli-reference.md); committed examples |
 | 4. Guarantees fail when broken | 12 mutation probes for RE-10/ML-1; negative-path suites; the false-clean probe above |
 | 5. Known correctness problems resolved or bounded | RE-10 and ML-1 fixed; F3 and directory artifacts bounded as stated |
 | 6. Realistic multi-run, multi-tool experiment with corruption and propagation | `examples/dogfood-sklearn` (two real models), `examples/dogfood-mlp-sweep` (three-job Hydra sweep with two claims), `examples/workspace-study` (composition); the end-to-end harness corrupts a value and follows the claim-at-risk propagation |
@@ -343,5 +343,5 @@ runevidence validate examples/tensorboard-scalars --strict
 rungraph validate examples/workspace-study --strict
 ```
 
-The full command reference is in the README; the workspace guide is
-[docs/rungraph-workspace.md](rungraph-workspace.md).
+The full command reference is in [docs/cli-reference.md](cli-reference.md); the
+workspace guide is [docs/rungraph-workspace.md](rungraph-workspace.md).

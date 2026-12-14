@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "flagmark-hydra"
 version = "0.2.0a1"
-description = "RunEvidence adapter for experiment folders written by Hydra (outputs/, multirun/ and .hydra/)."
+description = "FlagMark adapter for experiment folders written by Hydra (outputs/, multirun/ and .hydra/)."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Shihaab Alam" }]
-keywords = ["machine-learning", "reproducibility", "provenance", "hydra", "runevidence"]
+keywords = ["machine-learning", "reproducibility", "provenance", "hydra", "flagmark"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

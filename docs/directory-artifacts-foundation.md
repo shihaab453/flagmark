@@ -90,7 +90,7 @@ computed independently of this encoder.
 Member names are deliberately narrow in v1: printable ASCII only, no
 `< > : " / \ | ? *`, no empty, `.` or `..` components, no trailing space or
 dot, no Windows device names (`CON`, `NUL`, `COM1`, ...), and no `.git`,
-`.hg`, `.svn`, `.venv`, `venv`, `__pycache__` or RunEvidence manifest/backup
+`.hg`, `.svn`, `.venv`, `venv`, `__pycache__` or FlagMark manifest/backup
 names at any depth. Paths that differ only in ASCII case collide. Real
 datasets with Unicode names are rejected rather than normalized; supporting
 them needs a new, separately versioned format.
@@ -240,7 +240,7 @@ not native OS security. Older supported Pydantic versions have not been tested.
   machine without Developer Mode).
 - No protection against a malicious process that changes the folder and
   restores its metadata between the scanner's checks. The checks detect
-  changes in an experiment that is supposed to be quiet; RunEvidence assumes
+  changes in an experiment that is supposed to be quiet; FlagMark assumes
   one cooperating writer.
 - Alternate data streams, extended attributes, permissions and timestamps are
   not part of the digest.

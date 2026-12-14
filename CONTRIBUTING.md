@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. RunEvidence aims to stay small, offline and
+Thanks for helping. FlagMark aims to stay small, offline and
 domain-agnostic, so a few ground rules keep it that way.
 
 ## Set up
@@ -43,7 +43,7 @@ only resolves on a case-insensitive filesystem such as Windows. With
 Pydantic older than 2.11 (the minimum-dependency jobs), the byte-exact
 schema test is skipped as well; a semantic schema comparison still runs.
 After changing the models, regenerate the committed schema with Pydantic
-2.11 or newer: `runevidence schema -o schema/runevidence.schema.json`.
+2.11 or newer: `flagmark experiment schema -o schema/runevidence.schema.json`.
 
 ## Ground rules
 
@@ -53,13 +53,13 @@ After changing the models, regenerate the committed schema with Pydantic
 - **Never execute or deserialize experiment files.** Hash bytes, parse JSON.
 - **Offline.** No network calls anywhere, including tests.
 - **Finding codes are a public API.** Never rename or repurpose one; add a new
-  code instead, and document it in the README table.
+  code instead, and document it in the CLI reference table.
 - **Schema changes** go through `src/runevidence/models.py`; then regenerate
-  the committed schema with `runevidence schema -o schema/runevidence.schema.json`
+  the committed schema with `flagmark experiment schema -o schema/runevidence.schema.json`
   (a test fails if you forget).
 - **Fixtures are byte-exact.** Files under `examples/` and `tests/data/` are
   marked `-text` in `.gitattributes` so line endings never change their hashes.
-  If you edit one, re-record it with `runevidence rehash examples/<name> <artifact-id>`.
+  If you edit one, re-record it with `flagmark experiment rehash examples/<name> <artifact-id>`.
 - **Tests must pass on Windows, macOS and Linux.** Use `pathlib`, and
   `tmp_path` for anything you write.
 
