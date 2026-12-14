@@ -320,6 +320,11 @@ def test_nested_files_named_like_the_generated_manifest_are_hashed(tmp_path):
     nested = dest / "mlruns" / "0" / RUN_A / "artifacts"
     write(nested / MANIFEST_FILENAME, '{"nested": true}\n')
     write(nested / "runevidence.json.bak", '{"nested": "backup"}\n')
+    write(nested / "rungraph.json", '{"nested": "workspace"}\n')
+    write(nested / "rungraph.json.bak", '{"nested": "workspace backup"}\n')
+    # The root workspace document and its backup are not experiment data.
+    write(dest / "rungraph.json", '{"format": "rungraph-workspace"}\n')
+    write(dest / "rungraph.json.bak", '{"generation": 1}\n')
 
     manifest = extract(dest)
     by_path = {a.path: a for a in manifest.artifacts}
@@ -327,6 +332,10 @@ def test_nested_files_named_like_the_generated_manifest_are_hashed(tmp_path):
 
     assert by_path[f"mlruns/0/{RUN_A}/artifacts/{MANIFEST_FILENAME}"].run_id == baseline_id
     assert by_path[f"mlruns/0/{RUN_A}/artifacts/{MANIFEST_FILENAME}.bak"].run_id == baseline_id
+    assert by_path[f"mlruns/0/{RUN_A}/artifacts/rungraph.json"].run_id == baseline_id
+    assert by_path[f"mlruns/0/{RUN_A}/artifacts/rungraph.json.bak"].run_id == baseline_id
+    assert "rungraph.json" not in by_path
+    assert "rungraph.json.bak" not in by_path
 
     save_manifest(manifest, dest / MANIFEST_FILENAME)
     assert MANIFEST_FILENAME not in {a.path for a in manifest.artifacts}
