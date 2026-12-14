@@ -3,17 +3,19 @@
 `scripts/check_public_text.py` exits 0 on a clean file and 2 on a flagged one,
 but nothing invokes it, so on its own it cannot fail a review. This module pins
 the CI job that calls it on a pull request title and body, and pins the nine
-properties that make the call trustworthy: the job is guarded to the
+properties that make the call trustworthy: the trigger stays the bare
+`pull_request:` with no filter under it, the job is guarded to the
 `pull_request` event by one job-level key on its own exact line, the payload
 reaches the script through the two environment values and through no other
 expression anywhere in the job, the two action steps are pinned as whole
-mappings with no extra key, both `run` bodies are pinned as whole programs, the
-trigger stays the bare `pull_request:` with no filter under it, neither the
-workflow nor the job declares a `defaults` block that could replace the shell of
-a step which does not name one, the check step names `shell: bash` and nothing in
-the job may set `continue-on-error`, the workflow declares no `env` block at all,
-and no environment mapping anywhere in the workflow carries an entry that would
-change what the shell or the interpreter does before the check runs.
+mappings with no extra key, the job carries exactly the reviewed keys with
+`permissions` limited to `contents: read` and neither the workflow nor the job
+declares a `defaults` block that could replace the shell of a step which does
+not name one, no environment can reach the shell, because a workflow-level `env`
+is refused outright and no environment mapping carries one of the named shell or
+interpreter variables, the check step names `shell: bash` and nothing in the job
+may set `continue-on-error`, both `run` bodies are pinned as whole programs, and
+the job stays advisory with its prose naming the owner-only ruleset step.
 
 The environment is the shape the piecewise pins cannot see. A workflow-level
 `env` block sits outside the job, so every key, step and expression assertion
@@ -152,7 +154,7 @@ SHELL_ALTERING_PREFIXES = ("BASH_FUNC_",)
 
 # One message per pin, used by the mutation nodes to name the pin they expect.
 PIN_GUARD = "the job is guarded to pull_request"
-PIN_DEFAULTS = "no defaults block replaces a step shell"
+PIN_DEFAULTS = "the job shape and its shell defaults are as reviewed"
 PIN_PAYLOAD = "the payload, steps and bodies match the reviewed job"
 PIN_ADVISORY = "the job is advisory and outside the required checks"
 PIN_ENVIRONMENT = "no environment block or entry changes the shell"
@@ -364,7 +366,7 @@ def pin_guarded_job(workflow: Path = WORKFLOW) -> None:
 
 
 def pin_no_defaults(workflow: Path = WORKFLOW) -> None:
-    """Neither the workflow nor the job may replace the shell of a step."""
+    """The job carries the reviewed keys and values, and no shell is replaced."""
     relative = _label(workflow)
     document = parsed_document(workflow)
 
@@ -387,6 +389,16 @@ def pin_no_defaults(workflow: Path = WORKFLOW) -> None:
         f"the {JOB!r} job in {relative} must carry exactly the reviewed keys "
         f"{sorted(REVIEWED_JOB_KEYS)}, found {sorted(job)}; an added key can "
         f"change what GitHub runs while every text pin stays green"
+    )
+    # The key set above says `permissions` is present, not what it grants. The
+    # workflow header says every job only reads the repository, so a value of
+    # `write-all` or `contents: write` would contradict a written guarantee
+    # while every key, step and text pin stayed green.
+    assert job.get("permissions") == {"contents": "read"}, (
+        f"the {JOB!r} job in {relative} must grant exactly "
+        f"{{'contents': 'read'}}, found {job.get('permissions')!r}; a wider "
+        f"value contradicts the workflow header, which says the workflow only "
+        f"reads the repository"
     )
 
 
@@ -690,6 +702,66 @@ def test_a_workflow_level_defaults_shell_fails_only_the_defaults_pin(
         "a workflow-level defaults.run.shell must fail the defaults pin and no "
         "other pin, because every text pin still reads the two run bodies as "
         "written"
+    )
+
+
+# One row per permissions value that grants more than the header promises. Each
+# row replaces exact text inside the advisory job's own block.
+PERMISSION_MUTATIONS = (
+    (
+        "job-permissions-write-all",
+        "    permissions:\n      contents: read\n",
+        "    permissions: write-all\n",
+    ),
+    (
+        "job-permissions-contents-write",
+        "      contents: read\n",
+        "      contents: write\n",
+    ),
+)
+
+
+def scratch_workflow_with_permissions(
+    tmp_path: Path, name: str, old: str, new: str
+) -> Path:
+    """A copy of the real workflow with the job's permissions value changed."""
+    source = WORKFLOW.read_text(encoding="utf-8")
+    lines = source.splitlines(keepends=True)
+    start = next(
+        index for index, line in enumerate(lines) if line.strip() == JOB + ":"
+    )
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if _NEXT_TOP_LEVEL.match(lines[index]):
+            end = index
+            break
+    block = "".join(lines[start:end])
+    assert block.count(old) == 1, (
+        f"the permissions anchor {old!r} must appear once in the {JOB!r} job"
+    )
+    mutated = "".join(lines[:start]) + block.replace(old, new, 1) + "".join(
+        lines[end:]
+    )
+    path = tmp_path / f"{name}.yml"
+    path.write_text(mutated, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "name, old, new",
+    PERMISSION_MUTATIONS,
+    ids=[row[0] for row in PERMISSION_MUTATIONS],
+)
+def test_job_permissions_wider_than_read_fail_only_the_defaults_pin(
+    tmp_path: Path, name: str, old: str, new: str
+) -> None:
+    # The key set says `permissions` is there; only the value says how much it
+    # grants. `write-all` and `contents: write` both leave every key, step and
+    # text pin green, so the value is its own assertion.
+    path = scratch_workflow_with_permissions(tmp_path, name, old, new)
+    assert failed_pins(path) == [PIN_DEFAULTS], (
+        f"the permissions mutation {name!r} must fail the defaults and key-set "
+        f"pin and no other pin, because the job must grant only contents: read"
     )
 
 
