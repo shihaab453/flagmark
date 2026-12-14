@@ -65,4 +65,4 @@ CSVs above only because they are ordinary artifact checks.
 - First-class conditions organize recorded assertions. They do not verify
   bytes, protocols, checkpoints, environment or scientific validity.
 - The command is experimental and trusted-local only. See
-  [Comparability (verdict CLI experimental)](../../README.md#comparability-verdict-cli-experimental).
+  [Comparability (verdict CLI experimental)](../../docs/cli-reference.md#comparability-verdict-cli-experimental).

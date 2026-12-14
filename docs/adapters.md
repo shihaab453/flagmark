@@ -1,6 +1,6 @@
-# Writing a RunEvidence adapter
+# Writing a FlagMark adapter
 
-An adapter teaches `runevidence init` how to read a folder that some tool
+An adapter teaches FlagMark's `runevidence init` command how to read a folder that some tool
 (or some lab convention) wrote, and turn it into a manifest. The checks
 themselves never change per tool: adapters only produce manifests.
 
@@ -176,7 +176,7 @@ runevidence validate wandb/
 ### `hydra` (`packages/runevidence-hydra`)
 
 For projects run with [Hydra](https://hydra.cc). Install it next to
-RunEvidence (Hydra itself is not needed, only PyYAML). From the repository
+FlagMark (Hydra itself is not needed, only PyYAML). From the repository
 root, install the local core and adapter together:
 
 ```
@@ -418,7 +418,7 @@ want to keep the checked-out example untouched.
 
 For folders that hold TensorBoard event files (`.tfevents`). TensorFlow and
 the `protobuf` runtime are **not** needed: the adapter uses the dependency-free
-reader in core. Install it next to RunEvidence:
+reader in core. Install it next to FlagMark:
 
 ```
 pip install -e . -e ./packages/runevidence-tensorboard
@@ -429,7 +429,7 @@ runevidence validate path/to/project
 
 How it reads the folder:
 
-- **Artifacts:** every regular file except RunEvidence's own manifest and
+- **Artifacts:** every regular file except FlagMark's own manifest and
   backups. Non-event files keep the generic adapter's IDs and have no
   `run_id`. Event files (basename contains `.tfevents`, case-insensitively)
   get `tb-art-<16 hex of SHA-256(path)>`.
@@ -550,7 +550,7 @@ value or drops an uncited stale result. The declared schema does not change and
   report and the delivered `Dry run: nothing was written.` line, takes no lock,
   makes no backup and calls no write.
 - **Refused surface:** preflight refuses a recorded directory or `volatile`
-  artifact, RunEvidence's own manifest or a backup generation as an artifact,
+  artifact, FlagMark's own manifest or a backup generation as an artifact,
   a path spelling that is not a canonical relative path, and a recorded path
   that is already a directory, symlink, FIFO or socket. These are refused
   before discovery, so a dry run cannot report them as a type change; a recorded
@@ -569,4 +569,4 @@ value or drops an uncited stale result. The declared schema does not change and
 
 See the [complete TensorBoard guide](tensorboard-guide.md) for the flag table, caps and
 per-kind behavior. See
-[Schema 0.5 TensorBoard scalar locators](../README.md#schema-05-tensorboard-scalar-locators-slice-d).
+[Schema 0.5 TensorBoard scalar locators](manifest-and-schemas.md#schema-05-tensorboard-scalar-locators-slice-d).
