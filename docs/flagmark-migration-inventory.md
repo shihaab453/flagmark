@@ -79,6 +79,7 @@ stay exactly as they are through the first FlagMark alpha.
 | Frozen schemas | `schema/` (11 files) | `runevidence.schema.json`, `runevidence-0.2.schema.json` to `0.11`; byte-pinned by `tests/test_schema_freeze.py` |
 | JSON format discriminators | `src/`, `packages/` | 36 quoted string literals of the shapes `runevidence-*-v1` and `rungraph-*` in `src` (none defined in `packages`; one TensorBoard test uses `runevidence-directory-v1` as a fixture string; counting literals only, excluding the seven adapter distribution names), plus the dynamic `f"rungraph-{command}"` at `src/runevidence/rungraph_cli.py:787`, which produces `rungraph-claim`, `rungraph-member` and `rungraph-relationship`; examples: `runevidence-directory-v1`, `runevidence-db-*-v1`, `rungraph-workspace`, `rungraph-patch` |
 | Comparability format discriminators | `src/runevidence/comparability.py:19-21,590` | `pc25-comparability-input-v1`, `pc26-comparability-input-v2`, `pc26-comparability-result-v2`, `pc27-comparability-public-v1`; no `runevidence` or `rungraph` prefix, still persisted formats |
+| Wire identifiers | `src/runevidence/directory_hashing.py:34`, `src/runevidence/run_fingerprint_v2.py:47`, `src/runevidence/directory_cooperative_apply.py:232`, `src/runevidence/rungraph_cli.py:300`, `src/runevidence/comparability.py:390` | `b"RunEvidence.directory\x00v1\x00"`, `b"runevidence\nrecorded-manifest-v2\n0.2\n"`, lock text `runevidence cooperative writer lock v1`, `digraph rungraph {`, JSON key `integrated_into_rungraph`; these are hash inputs, lock bodies and output keys, unchanged |
 | Python import namespace | `src/runevidence`, `packages/runevidence-*` | `runevidence`, `runevidence_<adapter>` unchanged |
 | Adapter entry-point group | adapter `pyproject.toml` files | `runevidence.adapters` unchanged; entry names `hydra`, `mlflow`, `tensorboard`, `sacred`, `keras`, `lightning`, `wandb` |
 | Console commands | root `pyproject.toml` `[project.scripts]` | `runevidence = runevidence.cli:main`, `rungraph = runevidence.rungraph_cli:main` stay |
@@ -106,8 +107,8 @@ global replace.
 | Release notes draft | `docs/alpha-release-notes-draft.md` | `# RunEvidence alpha release notes (draft)` | Reconcile for FlagMark alpha in unit 5 |
 | Examples index and READMEs | `examples/*/README.md`: 9 README files across 13 example folders, with no `examples/README.md` index | `runevidence validate ...`, `rungraph report ...` | Show `flagmark experiment ...` and `flagmark workspace ...` only after the wrapper exists and is tested; keep the legacy commands valid, and never rename the manifests inside the examples |
 | Adapter long descriptions | `packages/runevidence-*/README.md` (7 files) | old product name, `runevidence-*` distribution names and `shihaab453/rungraph` URLs | Unit 4 updates the brand and URLs for the new distribution names; keep the compatibility note and the import package names accurate |
-| CI display and packaging job | `.github/workflows/ci.yml` | job names, `SPECS` at lines 229 to 238 and `ENTRY` at lines 239 to 248, core `.[dev]` installs at lines 77 and 176, adapter source installs at lines 82 and 179, wheel-smoke build and install at lines 541 to 546 and the installed-command steps from line 547 onward | Unit 2 must update the core console-script assertion at line 449, which currently requires exactly `{"runevidence", "rungraph"}`; unit 3 updates the packaging tuples and smoke steps atomically; badge URLs in README are unit 4 after the cutover |
-| Assets and templates | `assets/icon.svg`, `.github/PULL_REQUEST_TEMPLATE.md` | icon carries no text; template has no brand | No change required for the alpha; the icon can stay |
+| CI display and packaging job | `.github/workflows/ci.yml` | job names, `SPECS` at lines 229 to 238, `ENTRY` at lines 239 to 248 (eight entries including core, names and targets only), core `.[dev]` installs at lines 77 and 176, adapter source installs at lines 82 and 179, console-script assertions at lines 433 to 450 and 542, wheel-smoke build and install at lines 541 to 546 and the installed-command steps from line 547 onward | Unit 2 must update the core console-script assertion at line 449, which currently requires exactly `{"runevidence", "rungraph"}`; unit 3 updates the packaging tuples and smoke steps atomically; badge URLs in README are unit 4 after the cutover |
+| Assets and templates | `assets/icon.svg`, `.github/PULL_REQUEST_TEMPLATE.md` | icon is a purple square rendering a single white `R` glyph, displayed as the README logo; template has no brand | Unit 4 replaces the icon with the FlagMark mark, or keeps it only if the owner chooses to; the template needs no change |
 | Local adapter install list | `requirements-adapters.txt` | `-e .` plus six adapter paths (hydra, mlflow, tensorboard, sacred, keras, lightning); wandb is absent | Unit 3 reviews this list with the distribution rename; directories or distribution names may move together, while the Python packages stay |
 | Developer skill tooling | `.claude/skills/verify-rungraph/` (8 files) | `verify-rungraph` skill driving `runevidence` and `rungraph` CLIs | Not shipped in wheels; update brand wording only after the CLI wrapper exists, and keep the legacy command names valid |
 
@@ -214,10 +215,14 @@ and replace.
   `runevidence` and `runevidence_*` (unchanged), and some assert distribution
   metadata or entry-point names.
 - `.github/workflows/ci.yml`: hard-codes the eight distribution names in
-  `SPECS` at lines 229 to 238, the seven adapter source paths and entry-point
-  tuples in `ENTRY` at lines 239 to 248, installs the adapter packages from
-  source in the test job at lines 82 and 179, builds wheels in the packaging
-  job, and runs the wheel smoke. All must move together in unit 3.
+  `SPECS` at lines 229 to 238 and the eight entry-point tuples (core plus seven
+  adapters) in `ENTRY` at lines 239 to 248, which hold section, name and target
+  but no source paths. It installs the adapter packages from source in the test
+  job at lines 82 and 179, builds wheels in the packaging job, runs the wheel
+  smoke from line 541, and asserts the console scripts at lines 433 to 450 and
+  the packaged scripts at line 542.
+- `requirements-adapters.txt`: the editable install list for core and six
+  adapters; unit 3 reviews it with the distribution rename. All must move together in unit 3.
 - `scripts/refresh_counts.py`: `COUNT_PAGES` at lines 172 to 175 rewrites the
   protected counts blocks in `docs/qualification.md`,
   `docs/scale-measurement.md` and `docs/full-set-decomposition-rfc.md`; it does
