@@ -77,7 +77,8 @@ stay exactly as they are through the first FlagMark alpha.
 | Schema `$id` URNs | `src/runevidence/models.py:2757` and following | `urn:runevidence:manifest:<version>` for every schema version |
 | Stage, lock and ephemeral names | `src/runevidence/db_export.py:101`, `src/runevidence/directory_publication.py:93`, `src/runevidence/directory_cooperative_apply.py:63` | `.runevidence-stage-`, `.runevidence-s4-stage-`, `.cooperative-writer.lock` |
 | Frozen schemas | `schema/` (11 files) | `runevidence.schema.json`, `runevidence-0.2.schema.json` to `0.11`; byte-pinned by `tests/test_schema_freeze.py` |
-| JSON format discriminators | `src/`, `packages/` | 36 string literals of the shapes `runevidence-*-v1` and `rungraph-*` (counting quoted literals only, excluding the seven adapter distribution names), plus the dynamic `f"rungraph-{command}"` at `src/runevidence/rungraph_cli.py:787`, which produces `rungraph-claim`, `rungraph-member` and `rungraph-relationship`; examples: `runevidence-directory-v1`, `runevidence-db-*-v1`, `rungraph-workspace`, `rungraph-patch` |
+| JSON format discriminators | `src/`, `packages/` | 36 quoted string literals of the shapes `runevidence-*-v1` and `rungraph-*` in `src` (none in `packages`; counting literals only, excluding the seven adapter distribution names), plus the dynamic `f"rungraph-{command}"` at `src/runevidence/rungraph_cli.py:787`, which produces `rungraph-claim`, `rungraph-member` and `rungraph-relationship`; examples: `runevidence-directory-v1`, `runevidence-db-*-v1`, `rungraph-workspace`, `rungraph-patch` |
+| Comparability format discriminators | `src/runevidence/comparability.py:19-21,590` | `pc25-comparability-input-v1`, `pc26-comparability-input-v2`, `pc26-comparability-result-v2`, `pc27-comparability-public-v1`; no `runevidence` or `rungraph` prefix, still persisted formats |
 | Python import namespace | `src/runevidence`, `packages/runevidence-*` | `runevidence`, `runevidence_<adapter>` unchanged |
 | Adapter entry-point group | adapter `pyproject.toml` files | `runevidence.adapters` unchanged; entry names `hydra`, `mlflow`, `tensorboard`, `sacred`, `keras`, `lightning`, `wandb` |
 | Console commands | root `pyproject.toml` `[project.scripts]` | `runevidence = runevidence.cli:main`, `rungraph = runevidence.rungraph_cli:main` stay |
@@ -103,8 +104,9 @@ global replace.
 | Community and security docs | `CONTRIBUTING.md`, `SECURITY.md` | old product name and repository links | Unit 4 |
 | Current guides | `docs/adapters.md`, `docs/platform.md`, `docs/tensorboard-guide.md`, `docs/rungraph-workspace.md`, `docs/fingerprint-formats.md`, `docs/authoring-files.md`, `docs/comparability-schema-0.2.md`, `docs/directory-artifacts-foundation.md` | present-tense RunEvidence / RunGraph instructions and cross-links | Update brand sentences only; keep commands, filenames and formats |
 | Release notes draft | `docs/alpha-release-notes-draft.md` | `# RunEvidence alpha release notes (draft)` | Reconcile for FlagMark alpha in unit 5 |
-| Examples index and READMEs | `examples/*/README.md` (13 example folders) | `runevidence validate ...`, `rungraph report ...` | Show `flagmark experiment ...` and `flagmark workspace ...` only after the wrapper exists and is tested; keep the legacy commands valid, and never rename the manifests inside the examples |
-| CI display and packaging job | `.github/workflows/ci.yml` | job names, `SPECS` at lines 229 to 238 and `ENTRY` at lines 239 to 248, core `.[dev]` installs at lines 77 and 176, adapter source installs at lines 82 and 179, wheel-smoke commands, badge URLs | Unit 3 updates the packaging tuples and smoke steps atomically; unit 4 updates badge URLs after the cutover |
+| Examples index and READMEs | `examples/*/README.md`: 9 README files across 13 example folders | `runevidence validate ...`, `rungraph report ...` | Show `flagmark experiment ...` and `flagmark workspace ...` only after the wrapper exists and is tested; keep the legacy commands valid, and never rename the manifests inside the examples |
+| Adapter long descriptions | `packages/runevidence-*/README.md` (7 files) | old product name, `runevidence-*` distribution names and `shihaab453/rungraph` URLs | Unit 4 updates the brand and URLs for the new distribution names; keep the compatibility note and the import package names accurate |
+| CI display and packaging job | `.github/workflows/ci.yml` | job names, `SPECS` at lines 229 to 238 and `ENTRY` at lines 239 to 248, core `.[dev]` installs at lines 77 and 176, adapter source installs at lines 82 and 179, wheel-smoke steps at lines 541 to 546 | Unit 2 must update the core console-script assertion at line 449, which currently requires exactly `{"runevidence", "rungraph"}`; unit 3 updates the packaging tuples and smoke steps atomically; badge URLs in README are unit 4 after the cutover |
 | Assets and templates | `assets/icon.svg`, `.github/PULL_REQUEST_TEMPLATE.md` | icon carries no text; template has no brand | No change required for the alpha; the icon can stay |
 | Local adapter install list | `requirements-adapters.txt` | `-e ./packages/runevidence-hydra` and six sibling editable paths | Unit 3 reviews this list with the distribution rename; directories or distribution names may move together, while the Python packages stay |
 | Developer skill tooling | `.claude/skills/verify-rungraph/` (8 files) | `verify-rungraph` skill driving `runevidence` and `rungraph` CLIs | Not shipped in wheels; update brand wording only after the CLI wrapper exists, and keep the legacy command names valid |
@@ -216,26 +218,29 @@ and replace.
   tuples in `ENTRY` at lines 239 to 248, installs the adapter packages from
   source in the test job at lines 82 and 179, builds wheels in the packaging
   job, and runs the wheel smoke. All must move together in unit 3.
-- `scripts/refresh_counts.py`: rewrites the protected counts blocks in
-  `docs/qualification.md` and the pin-guard record; no brand names, but any
-  doc move that changes the page path needs its target updated.
+- `scripts/refresh_counts.py`: `COUNT_PAGES` at lines 172 to 175 rewrites the
+  protected counts blocks in `docs/qualification.md`,
+  `docs/scale-measurement.md` and `docs/full-set-decomposition-rfc.md`; it does
+  not write the pin-guard record, whose counts are edited with the page. No
+  brand names, but any doc move that changes a page path needs its target
+  updated.
 - `examples/*/runevidence.json`, `rungraph.json`, fixtures and generated example
   reports: persisted category B files. Do not rename them.
-- `progress/` records, including this one and the baseline record: private,
-  historical, unchanged.
+- `progress/` records and the baseline record: private, historical, unchanged.
+  This inventory is a tracked `docs/` file, not a private progress record.
 
 ## 7. Compatibility assessment and recommended sequence
 
 The migration is low-risk for the engine and medium-risk for packaging. The core
 evidence engine needs no code change for the CLI alias, and none of the
-non-negotiable items in section 1 of the directive are touched by units 1, 2 or
-4. The risk concentrates in unit 3: eight interdependent distributions, a
+non-negotiable items in section 0 of the directive are touched by units 1 or
+4, and unit 2 only adds an entry point. The risk concentrates in unit 3: eight interdependent distributions, a
 hard-coded CI packaging job, and a clean-install surface.
 
 | Unit | Scope | Risk | Gate before merge |
 | --- | --- | --- | --- |
 | 1 | This inventory, external availability checks, baseline record | none (docs) | documentation checks and the owner's decisions in section 5 |
-| 2 | `flagmark` thin dispatcher, compatibility nodes, old commands untouched | low | equivalence tests for outputs, exit codes and side effects; panel review |
+| 2 | `flagmark` thin dispatcher, compatibility nodes, old commands untouched; update the CI console-script assertion at `.github/workflows/ci.yml:449` so `flagmark` is allowed alongside the two legacy scripts | low | equivalence tests for outputs, exit codes and side effects; packaging-advisory job green with the third script; panel review |
 | 3 | Atomic distribution rename across core and seven adapters, CI and wheel smoke | high | local build of all eight wheels, fresh-venv install, `pip check`, adapter discovery, all three CLIs; owner confirmation of PyPI name before any publication |
 | 4 | README front door, tagline, captured demo, migration note, metadata and citation, current docs brand | medium (docs contract, links) | docs-contract suite, link and route checks, captured output verified from the built wheel |
 | 5 | Release qualification, clean install, release notes, candidate freeze | medium | full suite and required CI on the candidate SHA; owner release sign-off |
