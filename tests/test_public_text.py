@@ -9,8 +9,11 @@ against joining the heading to its paragraph, and an underscore before a trailer
 is pinned against hiding it. A name wrapped inside one list item is pinned
 against being read as two paragraphs, whether the continuation is indented with
 spaces or a tab, and a lazy line is pinned as part of its item. Consecutive quote
-lines are pinned as one paragraph, while a thematic break and a nested item are
-pinned as boundaries. The pull request template is pinned to its five fixed
+lines are pinned as one paragraph, including spaced nested markers, while a
+quoted inner block ends it. A heading or a code block inside an item, a thematic
+break in its plain or spaced form, and a nested item are pinned as boundaries. An
+inline backtick span is pinned as text rather than a fence, and a real fence is
+pinned as a boundary. The pull request template is pinned to its five fixed
 sections and to a fixed set of body lines, so a planted comment, note or heading
 line without a space fails.
 
@@ -514,6 +517,36 @@ def test_consecutive_quote_lines_are_one_paragraph(tmp_path: Path) -> None:
     assert "blocked name: Acme Widget" in result.stdout
 
 
+def test_a_spaced_nested_quote_is_one_paragraph(tmp_path: Path) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "> > Acme\n> > Widget\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert f"{body}:1:" in result.stdout
+    assert "blocked name: Acme Widget" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "> - Acme\n> - Widget\n",
+        "> ## Acme\n> Widget\n",
+        "> Acme\n>\n> Widget\n",
+        "> Acme\n> ---\n> Widget\n",
+        "> | Acme -\n> Widget\n",
+    ),
+    ids=("list-item", "heading", "blank-line", "thematic-break", "table-row"),
+)
+def test_a_quote_inner_block_ends_the_quote_paragraph(
+    tmp_path: Path, text: str
+) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, text)
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 0
+    assert result.stdout == ""
+
+
 def test_a_thematic_break_ends_a_list_item_paragraph(tmp_path: Path) -> None:
     tokens = _tokens(tmp_path, "Acme Widget\n")
     body = _body(tmp_path, "- Acme\n  ---\n  Widget\n")
@@ -525,6 +558,53 @@ def test_a_thematic_break_ends_a_list_item_paragraph(tmp_path: Path) -> None:
 def test_a_nested_list_item_ends_the_outer_item_paragraph(tmp_path: Path) -> None:
     tokens = _tokens(tmp_path, "Acme Widget\n")
     body = _body(tmp_path, "- Acme\n  - Widget\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 0
+    assert result.stdout == ""
+
+
+def test_a_heading_inside_a_list_item_ends_the_item_paragraph(
+    tmp_path: Path,
+) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "- ## Acme\nWidget\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 0
+    assert result.stdout == ""
+
+
+def test_a_code_block_inside_a_list_item_ends_the_item_paragraph(
+    tmp_path: Path,
+) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "-     Acme\nWidget\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 0
+    assert result.stdout == ""
+
+
+def test_a_spaced_thematic_break_ends_a_list_item_paragraph(
+    tmp_path: Path,
+) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "- Acme\n  -- -\n  Widget\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 0
+    assert result.stdout == ""
+
+
+def test_an_inline_backtick_span_is_not_a_fence(tmp_path: Path) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "```foo``` Acme\nWidget\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert f"{body}:1:" in result.stdout
+    assert "blocked name: Acme Widget" in result.stdout
+
+
+def test_a_real_fence_ends_the_paragraph(tmp_path: Path) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "Acme\n```\nWidget\n")
     result = _run("--tokens", tokens, body)
     assert result.returncode == 0
     assert result.stdout == ""

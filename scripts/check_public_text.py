@@ -23,13 +23,21 @@ comment only or separators only, is a usage error rather than a silent empty
 list. A name matches case-insensitively as whole words, with hyphens and
 whitespace acting as word separators, and across lines that a reader sees as one
 paragraph. A list marker starts a paragraph, and an indented or lazy line
-continues that item, with tabs expanded at four-column stops before indentation
-is read. Consecutive quote lines form one quote paragraph, and the quote markers
-are not part of the matched text; a non-quote line ends that paragraph. A blank
-line, a new list item including a nested one, a quote line that does not continue
-a quote, a heading, a fence, a table row, a thematic break or a setext underline
-ends a paragraph, so a name does not span those boundaries or two separate
-items. The list is optional,
+continues that item until a block ends it. A heading or an indented code block at
+the start of an item is a block of its own, so a line after it is a new
+paragraph. Consecutive quote lines form one quote paragraph: the quote markers,
+including spaced nested ones, are not part of the matched text, and a quoted
+blank line, list item, heading, fence, table row or thematic break ends that
+paragraph. A non-quote line also ends it. A blank line, a new list item including
+a nested one, a quote line that does not continue a quote, a heading, a fence, a
+table row, a thematic break or a setext underline ends a paragraph. A fence is up
+to three spaces, then three or more backticks with no backtick in the info string
+or three or more tildes; an inline backtick span is ordinary text. A thematic
+break is three or more of one dash, star or underscore, spaces allowed between,
+or a setext underline of equals signs. Tabs are expanded at four-column stops
+only to read indentation and block markers, while the matched text stays as
+written. A name therefore does not span two separate items or a block boundary.
+The list is optional,
 and the checker adds no vocabulary of its own: it ships objective checks only.
 Whether a later change adds a name list or a word alternation is a review
 property rather than something this file can prove, because a vocabulary can be
@@ -94,18 +102,29 @@ RIGHT_EDGE = r"(?!\w)"
 
 # A paragraph starts at one of the block markers below. A list marker starts a
 # list item, and any indented or lazy line continues that item until a block
-# marker, a blank line or the end of the text. Consecutive quote lines form one
-# quote paragraph and their markers are stripped before matching. Tabs are
-# expanded at four-column stops before a line is read, so a tab counts as the
-# columns it occupies. A heading, a fence, a table row, a thematic break and a
-# setext underline each start a paragraph of their own.
-_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+# marker, a blank line or the end of the text. A heading or an indented code
+# block at the start of an item is a block of its own, so the line after it is a
+# new paragraph. Consecutive quote lines form one quote paragraph and their
+# markers, including spaced nested ones, are stripped before matching; inner
+# blocks end that quote paragraph. Tabs are expanded at four-column stops only to
+# read indentation and block markers, while the text that is matched stays as
+# written. A heading, a fence, a table row, a thematic break and a setext
+# underline each start a paragraph of their own.
+_LIST_ITEM = re.compile(r"^(?P<indent>\s*)(?P<marker>[-*+]|\d+[.)])(?P<gap>\s+)")
 _QUOTE = re.compile(r"^\s*>")
-_QUOTE_PREFIX = re.compile(r"^\s*>+\s?")
+_QUOTE_PREFIX = re.compile(r"^(?:\s*>\s?)+")
 _TABLE_ROW = re.compile(r"^\s*\|")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
-_FENCE = re.compile(r"^\s*(?:```|~~~)")
-_THEMATIC = re.compile(r"^\s*(?:-+|=+)\s*$")
+# A real fence is up to three spaces, then three or more backticks with no
+# backtick in the info string, or three or more tildes with anything after. A
+# closing fence has only spaces after its marker, which both forms accept. A
+# backtick run with another backtick later in the line is an inline span.
+_FENCE = re.compile(r"^ {0,3}(?:`{3,}[^`]*|~{3,}.*)$")
+# A thematic break is three or more of one character, spaces allowed between,
+# or a setext underline of one or more equals signs.
+_THEMATIC = re.compile(
+    r"^ {0,3}(?:(?: *-){3,} *|(?: *\*){3,} *|(?: *_){3,} *|=+ *)$"
+)
 
 
 class UsageError(Exception):
@@ -158,16 +177,19 @@ def _paragraphs(lines: list[str]) -> list[list[tuple[int, str]]]:
     """Group lines into paragraphs, keeping each line's number.
 
     A blank line ends a paragraph. A list marker starts a paragraph, and a lazy
-    or indented line continues that item until a block marker ends it. Tabs are
-    expanded at four-column stops before a line is read as a block or as an
-    indented continuation. Consecutive quote lines form one quote paragraph, and
-    their markers are stripped before matching. A heading, fence, table row,
+    or indented line continues that item until a block marker ends it. A heading
+    or an indented code block at the start of an item is a block of its own, so
+    the line after it is a new paragraph. Consecutive quote lines form one quote
+    paragraph whose inner blocks end it; their markers, including spaced nested
+    ones, are stripped before matching. Tabs are expanded at four-column stops
+    only to read indentation and block markers. A heading, fence, table row,
     thematic break or setext underline is a paragraph of its own, so a name never
     spans two separate items or a block boundary.
     """
     groups: list[list[tuple[int, str]]] = []
     current: list[tuple[int, str]] = []
     kind: str | None = None
+    in_quote = False
 
     def close() -> None:
         nonlocal current, kind
@@ -176,39 +198,50 @@ def _paragraphs(lines: list[str]) -> list[list[tuple[int, str]]]:
             current = []
         kind = None
 
+    def add(number: int, text: str, content: str) -> None:
+        """Add one line, choosing a block from its expanded content."""
+        nonlocal current, kind
+        if not content.strip():
+            close()
+            return
+        item = _LIST_ITEM.match(content)
+        if item is not None:
+            close()
+            heading = _HEADING.match(content[item.end() :])
+            code_block = item.end() - (item.end("marker") + 1) >= 4
+            if heading or code_block:
+                groups.append([(number, text)])
+            else:
+                current = [(number, text)]
+                kind = "list"
+            return
+        if _THEMATIC.match(content) or _FENCE.match(content):
+            close()
+            groups.append([(number, text)])
+            return
+        if _HEADING.match(content) or _TABLE_ROW.match(content):
+            close()
+            groups.append([(number, text)])
+            return
+        current.append((number, text))
+        kind = "text"
+
     for number, line in enumerate(lines, 1):
         expanded = line.expandtabs(4)
-        if not expanded.strip():
-            close()
-            continue
-        if _LIST_ITEM.match(expanded):
-            close()
-            current = [(number, line)]
-            kind = "list"
-            continue
-        if _THEMATIC.match(expanded) or _FENCE.match(expanded):
-            close()
-            groups.append([(number, line)])
-            continue
         if _QUOTE.match(expanded):
-            if kind == "quote":
-                current.append((number, _QUOTE_PREFIX.sub("", line, count=1)))
-            else:
+            if not in_quote:
                 close()
-                current = [(number, _QUOTE_PREFIX.sub("", line, count=1))]
-                kind = "quote"
+                in_quote = True
+            add(
+                number,
+                _QUOTE_PREFIX.sub("", line, count=1),
+                _QUOTE_PREFIX.sub("", expanded, count=1),
+            )
             continue
-        if _HEADING.match(expanded) or _TABLE_ROW.match(expanded):
+        if in_quote:
             close()
-            groups.append([(number, line)])
-            continue
-        if kind == "list":
-            current.append((number, line))
-            continue
-        if kind == "quote":
-            close()
-        current.append((number, line))
-        kind = "text"
+            in_quote = False
+        add(number, line, expanded)
     close()
     return groups
 
