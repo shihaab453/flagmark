@@ -166,6 +166,42 @@ def test_appended_bytes_refresh_without_rewriting_values(tmp_path: Path, capsys)
     assert main(["validate", str(root), "--strict"]) == 0
 
 
+def test_a_resumed_observation_needs_rescan_and_refresh_is_not_a_merge(
+    tmp_path: Path, capsys
+):
+    """Pin the documented outcome: refresh accepts bytes, not observations.
+
+    A resumed event file gains one ``val_loss @ 2`` observation. The refresh
+    exits 0 and ``validate`` is green, while the result count is exactly what it
+    was before the refresh, because the observation is in the bytes and not in
+    the manifest. This passes before and after the guide says so, by design: it
+    exists so that recording observations from refresh becomes a deliberate
+    change rather than a silent one, and it pins that ``rescan`` is the merge.
+    """
+    root = author(tmp_path, "lab", [], [scalar_payload()])
+    capsys.readouterr()
+    before = document_of(root)
+    artifact_id = before["artifacts"][0]["id"]
+    (root / "e.tfevents").write_bytes(
+        tb.records(scalar_payload(), scalar_payload(tag=b"val_loss", value=0.6, step=2))
+    )
+
+    assert refresh(root, artifact_id) == 0
+    out = capsys.readouterr().out
+    assert "Re-recorded 1 file" in out
+    after = document_of(root)
+    assert len(after["results"]) == len(before["results"]) == 1
+    assert [result["name"] for result in after["results"]] == ["loss @ 1"]
+    assert after["artifacts"][0]["sha256"] != before["artifacts"][0]["sha256"]
+    assert main(["validate", str(root), "--strict"]) == 0
+
+    assert main(["rescan", str(root), "--dry-run"]) == 0
+    dry_run = capsys.readouterr().out
+    assert "1 added" in dry_run
+    assert "val_loss @ 2" in dry_run
+    assert document_of(root) == after
+
+
 def test_changed_value_requires_result_edit_first(tmp_path: Path, capsys):
     root = make_root(tmp_path)
     (root / "e.tfevents").write_bytes(event(value=0.75))
