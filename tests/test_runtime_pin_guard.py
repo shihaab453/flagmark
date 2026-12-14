@@ -58,8 +58,8 @@ purge. Changes after the measured commits touch only the start-failure
 path, the worker-thread call path, the raw-start wrap and the chained
 previous-tracer local; the sixty pins are single-threaded, install no
 previous tracer and start no thread, so the module row stands (design
-section 11). The qualification counts were refreshed to 8,431 collected and
-8,195 selected, and this record, its meta-test and that refresh were added
+section 11). The qualification counts were refreshed to 8,433 collected and
+8,197 selected, and this record, its meta-test and that refresh were added
 after the runs.
 
 Commands, run from the arm root with the Python 3.14 venv interpreter:
@@ -699,6 +699,56 @@ def test_child_of_outliving_worker_is_unproven_not_a_failure(tmp_path):
     assert "L9 runtime pin guard: swallowed AssertionError" not in proc.stdout
     assert "unproven:" in proc.stdout
     assert "unproven: 0" not in proc.stdout
+
+
+OUTLIVING_REUSE_SOURCE = '''
+SHARED = AssertionError("shared")
+done = threading.Event()
+gate = threading.Event()
+
+
+def _raise_and_catch():
+    try:
+        raise SHARED
+    except AssertionError:
+        pass
+
+
+def _worker():
+    _raise_and_catch()
+    done.set()
+    gate.wait(2)
+
+
+def test_main_swallow_after_an_outliving_worker():
+    handle = threading.Thread(target=_worker, daemon=True)
+    handle.start()
+    assert done.wait(5), "the worker never raised"
+    _raise_and_catch()
+'''
+
+
+def test_an_outliving_worker_does_not_hide_a_main_swallow(tmp_path):
+    """A worker's claim cannot absorb the main thread's swallow at the same site.
+
+    The worker raises ``SHARED`` inside ``_raise_and_catch`` and outlives the
+    phase, so its own event is moved to unproven. The main thread then swallows
+    the same object at the same line. A claim that omits the thread drops the
+    main event as already claimed, and the node passes with a swallowed count of
+    zero while the worker event is released at phase exit.
+    """
+    pin = ["test_plant.py::test_main_swallow_after_an_outliving_worker"]
+    proc = _run_tree(tmp_path, pin, OUTLIVING_REUSE_SOURCE)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "swallowed AssertionError: 1" in proc.stdout
+    assert (
+        "node: test_plant.py::test_main_swallow_after_an_outliving_worker"
+        in proc.stdout
+    )
+    assert "phase: call" in proc.stdout
+    assert "site: " in proc.stdout and "in _raise_and_catch" in proc.stdout
+    assert "threads outliving their phase: 1" in proc.stdout
+    assert "unproven: 1" in proc.stdout
 
 
 START_RAISES_SOURCE = SWALLOW + '''
@@ -1851,9 +1901,13 @@ WORKER_KEEP_OLD = '''            if result is None:
 WORKER_KEEP_NEW = '''            if result is None:
                 state["previous"] = None
 '''
-EXCEPTION_SCOPE_OLD = '''    scope = ("bound", str(nodeid), str(phase), *site)
+EXCEPTION_SCOPE_OLD = '''    scope = ("bound", str(nodeid), str(phase), thread, *site)
 '''
 EXCEPTION_SCOPE_NEW = '''    scope = ("bound",)
+'''
+THREAD_SCOPE_OLD = '''    scope = ("bound", str(nodeid), str(phase), thread, *site)
+'''
+THREAD_SCOPE_NEW = '''    scope = ("bound", str(nodeid), str(phase), *site)
 '''
 
 
@@ -1937,6 +1991,17 @@ REMOVALS = [
         ),
         id="session-object-dedup",
     ),
+    pytest.param(
+        _Removal(
+            OUTLIVING_REUSE_SOURCE,
+            ("test_plant.py::test_main_swallow_after_an_outliving_worker",),
+            THREAD_SCOPE_OLD,
+            THREAD_SCOPE_NEW,
+            0,
+            ("swallowed AssertionError: 0", "unproven: 1"),
+        ),
+        id="thread-scoped-claim",
+    ),
 ]
 
 
@@ -1947,8 +2012,9 @@ def test_removing_the_handling_reproduces_the_earlier_result(tmp_path, removal):
     The child imports a copy of the guard with the one block deleted, so the
     earlier behaviour is what runs. A raw start, a main-thread failed start and
     a seen-thread failed start each go back to a false pass, a previous local
-    that returns None is cleared again so the frame loses its later events, and
-    a session-wide object claim hides a swallow in a later node.
+    that returns None is cleared again so the frame loses its later events, a
+    session-wide object claim hides a swallow in a later node, and a claim that
+    omits the thread lets an outliving worker hide the main thread's swallow.
     """
     (tmp_path / "counter.py").write_text(DETACHED_COUNTER, encoding="utf-8")
     source = Path(guard.__file__).read_text(encoding="utf-8")
@@ -2247,7 +2313,7 @@ def test_named_limits_are_recorded():
         "``_thread.start_new_thread`` receives no tracer of its",
         "This window is not exotic",
         "A failed start never removes evidence",
-        "a claim is per exception object and recording site",
+        "a claim is per exception object, thread and recording site",
         "chained exactly as CPython calls it",
     ):
         assert phrase in text

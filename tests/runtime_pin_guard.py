@@ -19,15 +19,18 @@ trace and bind to a node cannot leave that node passing, and an assertion the
 guard cannot bind is recorded as unproven instead of being reported proven.
 
 Two scoping rules make that promise hold for an object that outlives one node.
-An event is claimed once per node, phase and recorded site, so a stored
+An event is claimed once per node, phase, thread and recorded site, so a stored
 exception object that an earlier node raised, including the exception an
 expected ``xfail`` raised, is a new claim and is counted again when a later
-guarded node swallows it. Within one phase the same object at the same recorded
-site is claimed once, so a retry that re-raises the stored object at the same
-line is not counted twice. A phase's claims are released with its events, so the
-claim set is bounded by the evidence of one phase rather than by the whole run.
-Unproven evidence is claimed the same way, once per object, attribution node and
-site.
+guarded node swallows it. The thread is part of the claim because two threads
+can raise the same stored object at the same site, and one thread's event must
+never absorb another's: a worker that outlives the phase would otherwise hide a
+main-thread swallow at the same line. Within one phase the same object and
+thread at the same recorded site is claimed once, so a retry that re-raises the
+stored object at the same line is not counted twice. A phase's claims are
+released with its events, so the claim set is bounded by the evidence of one
+phase rather than by the whole run. Unproven evidence is claimed the same way,
+once per object, attribution node, thread and site.
 
 The previous tracer is chained exactly as CPython calls it. A frame's local
 tracer receives every later event of its frame and its return value is ignored;
@@ -52,10 +55,10 @@ Limits are recorded with the design and are not closed here:
 * a session-scoped fixture initialized by an unguarded item first leaves its
   setup pin unproven;
 * the guard cannot prove a pin that never raises;
-* a claim is per exception object and recording site, so one stored object
-  raised repeatedly at the same line inside one node and phase is counted once.
-  The node fails on the first claim and a later node is a new claim, so the
-  count is the only thing this costs;
+* a claim is per exception object, thread and recording site, so one stored
+  object raised repeatedly at the same line by one thread inside one node and
+  phase is counted once. The node fails on the first claim and a later node is a
+  new claim, so the count is the only thing this costs;
 * ``frame.f_trace = None`` and a C-level ``PyEval_SetTrace`` call are not
   caught;
 * ``--noconftest`` and ``PYTEST_ADDOPTS=--noconftest`` skip the conftest, so
@@ -241,14 +244,16 @@ _LOCK = threading.RLock()
 _EVENTS: dict[tuple[str, str], list[_Event]] = {}
 _TAMPER: dict[tuple[str, str], list[tuple[object, str]]] = {}
 _OUTLIVED: dict[tuple[str, str], list[str]] = {}
-# Evidence is claimed once per node, phase and recorded site, and each claim
-# holds the exception object itself. Holding the object, never only its address,
-# means a freed object's address reused by a later one cannot be mistaken for
-# the object already claimed. The site is part of the claim because one raise
-# delivers one event per frame it passes through: the same object at the same
-# site in one phase is that one event, while a stored object an earlier node
-# raised is a new claim in every later node. A phase's claims are released with
-# its events.
+# Evidence is claimed once per node, phase, thread and recorded site, and each
+# claim holds the exception object itself. Holding the object, never only its
+# address, means a freed object's address reused by a later one cannot be
+# mistaken for the object already claimed. The thread is part of the claim
+# because two threads can raise the same stored object at the same site, and one
+# thread's event must never absorb another's. The site is part of the claim
+# because one raise delivers one event per frame it passes through: the same
+# object at the same site in one phase is that one event, while a stored object
+# an earlier node raised is a new claim in every later node. A phase's claims are
+# released with its events.
 _CLAIMS: dict[tuple[object, ...], list[BaseException]] = {}
 _CURRENT: dict[str, object] = {
     "nodeid": None,
@@ -427,11 +432,11 @@ def _prune_threads() -> None:
 def _claim_exception(scope: tuple, exc: BaseException) -> bool:
     """Claim one exception event for a scope, once per object and site.
 
-    ``scope`` names the evidence bucket and the recorded site, and the claim
-    keeps the exception object itself. A stored object raised by an earlier node
-    or in an earlier phase is therefore claimed again, while the same object at
-    the same site inside one phase is the one event native tracing delivers
-    there.
+    ``scope`` names the evidence bucket, the thread and the recorded site, and
+    the claim keeps the exception object itself. A stored object raised by an
+    earlier node or in an earlier phase, or by another thread at the same site,
+    is therefore claimed again, while the same object, thread and site inside one
+    phase is the one claim that deduplication needs.
     """
     with _LOCK:
         claimed = _CLAIMS.setdefault(scope, [])
@@ -481,17 +486,17 @@ def _record_exception(frame, exc: BaseException) -> None:
     site = (frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name)
     if not bound:
         if origin is not None:
-            scope = ("outlived", origin[0], *site)
+            scope = ("outlived", origin[0], thread, *site)
             reason = "late AssertionError from a thread that outlived its phase"
             owner = origin[0]
         elif unowned:
             if nodeid is None:
                 return
-            scope = ("unowned", str(nodeid), *site)
+            scope = ("unowned", str(nodeid), thread, *site)
             reason = "AssertionError from an unowned thread"
             owner = str(nodeid)
         elif nodeid is not None:
-            scope = ("untracked", str(nodeid), *site)
+            scope = ("untracked", str(nodeid), thread, *site)
             reason = "AssertionError from an untracked thread"
             owner = str(nodeid)
         else:
@@ -503,7 +508,7 @@ def _record_exception(frame, exc: BaseException) -> None:
         return
     if nodeid is None:
         return
-    scope = ("bound", str(nodeid), str(phase), *site)
+    scope = ("bound", str(nodeid), str(phase), thread, *site)
     if not _claim_exception(scope, exc):
         return
     with _LOCK:
@@ -821,6 +826,7 @@ def _thread_start_wrapper(state: _PhaseState):
                                         "bound",
                                         key[0],
                                         key[1],
+                                        event.thread,
                                         event.filename,
                                         event.lineno,
                                         event.function,
@@ -943,6 +949,7 @@ class _Phase:
                             "bound",
                             key[0],
                             key[1],
+                            event.thread,
                             event.filename,
                             event.lineno,
                             event.function,
