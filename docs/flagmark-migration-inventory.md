@@ -19,8 +19,8 @@ formats, packages or commands.
   and `RunGraph` in 18. The remainder of the `runevidence` count outside the
   table below is 12 tracked files: `README.md`, `CONTRIBUTING.md`,
   `pyproject.toml`, `requirements-adapters.txt` and the 8 files under
-  `.claude/skills/verify-rungraph/`. `CITATION.cff` uses the mixed-case name
-  only.
+  `.claude/skills/verify-rungraph/`. `CITATION.cff` uses mixed-case
+  `RunEvidence` and lowercase `rungraph` in its message and URLs.
 
 | Area | `runevidence` | `rungraph` | `RunEvidence` | `RunGraph` |
 | --- | ---: | ---: | ---: | ---: |
@@ -104,11 +104,11 @@ global replace.
 | Community and security docs | `CONTRIBUTING.md`, `SECURITY.md` | old product name and repository links | Unit 4 |
 | Current guides | `docs/adapters.md`, `docs/platform.md`, `docs/tensorboard-guide.md`, `docs/rungraph-workspace.md`, `docs/fingerprint-formats.md`, `docs/authoring-files.md`, `docs/comparability-schema-0.2.md`, `docs/directory-artifacts-foundation.md` | present-tense RunEvidence / RunGraph instructions and cross-links | Update brand sentences only; keep commands, filenames and formats |
 | Release notes draft | `docs/alpha-release-notes-draft.md` | `# RunEvidence alpha release notes (draft)` | Reconcile for FlagMark alpha in unit 5 |
-| Examples index and READMEs | `examples/*/README.md`: 9 README files across 13 example folders | `runevidence validate ...`, `rungraph report ...` | Show `flagmark experiment ...` and `flagmark workspace ...` only after the wrapper exists and is tested; keep the legacy commands valid, and never rename the manifests inside the examples |
+| Examples index and READMEs | `examples/*/README.md`: 9 README files across 13 example folders, with no `examples/README.md` index | `runevidence validate ...`, `rungraph report ...` | Show `flagmark experiment ...` and `flagmark workspace ...` only after the wrapper exists and is tested; keep the legacy commands valid, and never rename the manifests inside the examples |
 | Adapter long descriptions | `packages/runevidence-*/README.md` (7 files) | old product name, `runevidence-*` distribution names and `shihaab453/rungraph` URLs | Unit 4 updates the brand and URLs for the new distribution names; keep the compatibility note and the import package names accurate |
 | CI display and packaging job | `.github/workflows/ci.yml` | job names, `SPECS` at lines 229 to 238 and `ENTRY` at lines 239 to 248, core `.[dev]` installs at lines 77 and 176, adapter source installs at lines 82 and 179, wheel-smoke steps at lines 541 to 546 | Unit 2 must update the core console-script assertion at line 449, which currently requires exactly `{"runevidence", "rungraph"}`; unit 3 updates the packaging tuples and smoke steps atomically; badge URLs in README are unit 4 after the cutover |
 | Assets and templates | `assets/icon.svg`, `.github/PULL_REQUEST_TEMPLATE.md` | icon carries no text; template has no brand | No change required for the alpha; the icon can stay |
-| Local adapter install list | `requirements-adapters.txt` | `-e ./packages/runevidence-hydra` and six sibling editable paths | Unit 3 reviews this list with the distribution rename; directories or distribution names may move together, while the Python packages stay |
+| Local adapter install list | `requirements-adapters.txt` | `-e .` plus six adapter paths (hydra, mlflow, tensorboard, sacred, keras, lightning); wandb is absent | Unit 3 reviews this list with the distribution rename; directories or distribution names may move together, while the Python packages stay |
 | Developer skill tooling | `.claude/skills/verify-rungraph/` (8 files) | `verify-rungraph` skill driving `runevidence` and `rungraph` CLIs | Not shipped in wheels; update brand wording only after the CLI wrapper exists, and keep the legacy command names valid |
 
 New public note required in unit 4, in the README and docs:
