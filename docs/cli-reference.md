@@ -266,8 +266,7 @@ the result, `validate` reports `result-unverified` instead of passing silently.
 A volatile metric file is not read: `validate` warns and `rehash` leaves the
 summary alone; `--no-volatile` records the digest and refreshes it. Schemas
 0.3–0.11 keep their existing `result-unverified` warning and are not refreshed
-this way. See [MLflow metric summaries](adapters.md#mlflow-metric-summaries-re-10)
-and the [release notes for 0.2.0a1](release-notes-0.2.0a1.md).
+this way. See [MLflow metric summaries](adapters.md#mlflow-metric-summaries-re-10).
 
 A **volatile** artifact (`"volatile": true`) is checked for existence only. No
 digest is kept for it, so `validate` never reports its bytes as changed.
@@ -854,6 +853,8 @@ Tests run offline in a few seconds. Contributions are welcome: see
 
 ## Related reference
 
+- [Release notes for 0.2.0a1](release-notes-0.2.0a1.md)
+- [Migrating to FlagMark](migration-to-flagmark.md)
 - [Manifest and schema reference](manifest-and-schemas.md)
 - [Limits, platform behaviour and machine-readable output](limits-and-platform.md)
 - [Adapter guide](adapters.md)

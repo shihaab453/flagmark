@@ -31,11 +31,13 @@ not a 1.0 release or a general availability promise. The public command is
   provenance, claim and relationship checks; comparability assessment and
   evidence-aware comparison; fingerprint, diff, coverage and impact analysis;
   Markdown reports; and batch validation.
-- **Safe authoring and recovery.** `init`, `validate`, `inspect`, `rehash`,
-  `add`, `result`, `evidence`, `relationship`, `artifact`, `run`,
-  `conditions`, `capture`, `rescan` and `migrate`, with backups where
-  documented, stale-write checks, atomic replacement and the POSIX admission
-  lock where the host supports it.
+- **Read-only validation and inspection.** `validate` and `inspect` check the
+  folder and report findings without writing a manifest. The other read-only
+  checks and analysis routes stay as documented in the CLI reference.
+- **Safe authoring and recovery.** `init`, `rehash`, `add`, `result`,
+  `evidence`, `relationship`, `artifact`, `run`, `conditions`, `capture`,
+  `rescan` and `migrate`, with backups where documented, stale-write checks,
+  atomic replacement and the POSIX admission lock where the host supports it.
 - **Seven optional adapters.** Hydra, MLflow local file stores, TensorBoard,
   Sacred, Keras, Lightning and W&B local summaries. Each registers in the
   `runevidence.adapters` entry-point group and is installed as a separate
@@ -46,12 +48,14 @@ not a 1.0 release or a general availability promise. The public command is
   initialization, validation, the cross-member graph, reports, impact,
   comparison, matrices, leaderboards, statistics, run inventories and safe
   authoring.
-- **Schemas 0.2 to 0.11 as delivered.** Manifest schemas 0.1 through 0.11 are
-  frozen, byte-pinned and supported. Schema 0.2 is stable and the schemas 0.2
-  to 0.11 are delivered as documented in the
-  [manifest and schema reference](manifest-and-schemas.md). Schema 0.1 remains
-  the default for `init` and the adapters. The comparability verdict command
-  remains experimental.
+- **Schemas 0.1 to 0.11 supported.** Manifest schemas 0.1 through 0.11 are
+  frozen, byte-pinned and supported, and schemas 0.2 to 0.11 are delivered as
+  documented in the [manifest and schema reference](manifest-and-schemas.md).
+  Schema 0.2 is stable. `init` without an adapter writes schema 0.1. Adapter
+  defaults differ: generic, hydra and mlflow write schema 0.1; sacred and wandb
+  write schema 0.3; keras and lightning write schema 0.4; tensorboard writes
+  schema 0.5 by default, with its documented flags selecting schemas 0.6 to
+  0.11. The comparability verdict command remains experimental.
 - **Derived SQLite cache.** `db-export`, `db-check`, `db-query` and
   `db-import` work over a derived read-only query cache. JSON and workspace
   documents remain the sole authority; there is no cutover, dual-write or
@@ -125,12 +129,22 @@ The main bounds are:
   comparison.
 - Writer coordination uses POSIX directory `flock`. Windows keeps the unlocked
   writer behavior with byte-level stale-write checks.
-- Keras, Lightning, Sacred and W&B adapters refuse on Windows; directory
-  artifacts are bounded to Linux and fail closed elsewhere.
+- Keras, Lightning, Sacred and W&B adapters refuse on Windows. Directory
+  artifacts support read-only `validate` and `inspect` on Linux only, and
+  guarded authoring on Linux/ext4 only; other filesystems fail closed and
+  Windows is not claimed.
 - Memory and file caps are documented, including bounded readers. Exceeding a
   cap refuses instead of returning a partial result.
-- Python 3.11 and 3.13 are not directly verified, macOS is verified on Python
-  3.12 only, and the comparability verdict CLI remains experimental.
+- **Integer digit limit.** Python's configurable integer digit limit applies
+  to JSON numbers. A longer number makes a manifest `manifest-unreadable`, and
+  makes a locator-backed result `result-unverifiable` (a warning) on schemas
+  0.1/0.2 or `locator-unreadable` on schema 0.3 and later, where integers over
+  512 digits are refused. Whether the schema accepts very large integers as
+  result values on every supported Pydantic version has not been separately
+  verified. See [Limits and platform behaviour](limits-and-platform.md).
+- Python 3.14 with the pinned minimum dependencies, Python 3.11 and Python 3.13
+  are not directly verified. macOS is verified on Python 3.12 only, and the
+  comparability verdict CLI remains experimental.
 
 **Intact bytes do not prove scientific truth or a fair comparison.**
 

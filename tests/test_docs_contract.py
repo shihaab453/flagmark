@@ -338,6 +338,8 @@ def test_public_markdown_relative_links_and_anchors_resolve():
         REPO / "docs" / "limits-and-platform.md",
         REPO / "docs" / "adapters.md",
         REPO / "docs" / "qualification.md",
+        REPO / "docs" / "release-notes-0.2.0a1.md",
+        REPO / "docs" / "migration-to-flagmark.md",
     ]
     heading_cache: dict[Path, set[str]] = {}
     problems: list[str] = []
