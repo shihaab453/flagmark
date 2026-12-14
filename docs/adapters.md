@@ -266,13 +266,16 @@ pip install ./packages/runevidence-mlflow
 
 MLflow is not needed to read a store, but the process that writes one runs it.
 MLflow 3.18.1 refuses to create or open a local file store unless its own
-environment sets `MLFLOW_ALLOW_FILE_STORE=true`. The flag belongs to the MLflow
-process, never to a `runevidence` command, which only reads files that already
-exist, so set it on the writer:
+environment sets `MLFLOW_ALLOW_FILE_STORE=true`, and with no `mlruns/` present
+it defaults to `sqlite:///mlflow.db`, so the flag alone writes a SQLite file.
+Set the tracking URI as well, or call `mlflow.set_tracking_uri` in the script:
 
 ```bash
-MLFLOW_ALLOW_FILE_STORE=true python train.py
+MLFLOW_ALLOW_FILE_STORE=true MLFLOW_TRACKING_URI=file:./mlruns python train.py
 ```
+
+The two variables belong to the MLflow process, never to a `runevidence`
+command, which only reads files that already exist.
 
 You can instead point `init` at a project containing `mlruns/`. Paths in the
 manifest are relative to whichever root you choose. The recognized layout is:

@@ -301,6 +301,7 @@ def test_same_length_changed_summary_still_names_both_values(tmp_path, capsys):
     root = make_manifest(tmp_path, value=0.1)
     path = root / "mlruns/1/abc/metrics/acc"
     path.write_bytes(b"1700000000000 0.9 3\n")
+    before = (root / MANIFEST_FILENAME).read_bytes()
     assert main(["validate", str(root), "--strict"]) == 1
     out = capsys.readouterr().out
     assert "hash-mismatch [f]" in out
@@ -308,4 +309,5 @@ def test_same_length_changed_summary_still_names_both_values(tmp_path, capsys):
     assert "1 error, 0 warnings" in out
     assert "Size also changed" not in out
     assert "records 0.1" in out and "contains 0.9" in out
+    assert (root / MANIFEST_FILENAME).read_bytes() == before
     assert path.read_bytes() == b"1700000000000 0.9 3\n"

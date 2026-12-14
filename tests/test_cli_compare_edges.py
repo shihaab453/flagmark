@@ -125,3 +125,17 @@ def test_nested_nonfinite_refusal_names_the_run_field_and_path():
         "run 'baseline' parameter 'nested' holds a non-finite number at /loss, "
         "which has no strict JSON spelling; inspect the run's recorded parameters"
     )
+
+
+def test_nested_nonfinite_refusal_escapes_a_control_key():
+    """A nested key carrying controls must not forge a line in the refusal."""
+    manifest = _manifest(
+        base_params={"nested": {"bad\nkey\x1b[31m": float("nan")}},
+        target_params={"nested": {"k": 0.5}},
+    )
+    with pytest.raises(ComparisonError) as caught:
+        compare_runs(manifest, "baseline", "target", manifest_path="synthetic")
+    message = str(caught.value)
+    assert "\x1b" not in message
+    assert "\n" not in message
+    assert 'at "/bad\\nkey\\u001b[31m"' in message

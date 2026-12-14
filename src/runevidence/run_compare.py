@@ -16,6 +16,7 @@ import math
 from fractions import Fraction
 from typing import Any
 
+from .findings import display_recorded_name
 from .histogram_display import value_display, value_to_json
 from .metric_steps import latest_names, split_step_name
 from .models import Manifest
@@ -121,8 +122,8 @@ def _refuse_nested_nonfinite(values: dict[str, Any], run_id: str, kind: str) -> 
         if path is not None:
             raise ComparisonError(
                 f"run {run_id!r} {kind} {name!r} holds a non-finite number at "
-                f"{path}, which has no strict JSON spelling; inspect the run's "
-                f"recorded {kind}s"
+                f"{display_recorded_name(path)}, which has no strict JSON "
+                f"spelling; inspect the run's recorded {kind}s"
             )
 
 
