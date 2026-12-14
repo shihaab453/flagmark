@@ -36,6 +36,7 @@ dev = ["pytest>=8", "jsonschema>=4"]
 [project.scripts]
 runevidence = "runevidence.cli:main"
 rungraph = "runevidence.rungraph_cli:main"
+flagmark = "runevidence.flagmark_cli:main"
 
 # Third-party adapters register here, e.g. in their own pyproject.toml:
 # [project.entry-points."runevidence.adapters"]

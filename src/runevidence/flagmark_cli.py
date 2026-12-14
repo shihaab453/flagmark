@@ -1,0 +1,84 @@
+"""FlagMark command-line entry point.
+
+This is a thin dispatcher over the two legacy command-line entry points. It
+does not reimplement or alter any command behaviour: the ``experiment`` scope
+calls ``runevidence.cli.main`` and the ``workspace`` scope calls
+``runevidence.rungraph_cli.main`` with the remaining arguments unchanged.
+"""
+
+from __future__ import annotations
+
+import sys
+from typing import Optional, Sequence
+
+import runevidence
+from runevidence import cli as experiment_cli
+from runevidence import rungraph_cli as workspace_cli
+
+__all__ = ["main"]
+
+EXIT_USAGE = 2
+
+TAGLINE = "Verify the evidence behind your research."
+
+HELP = f"""FlagMark: {TAGLINE}
+
+Usage:
+  flagmark experiment <args...>    Experiment evidence commands, e.g. flagmark experiment validate ./experiment
+  flagmark workspace <args...>     Workspace commands, e.g. flagmark workspace report ./study
+  flagmark --help                  Show this help
+  flagmark --version               Show the FlagMark version
+
+Scopes:
+  experiment    Delegate to the runevidence CLI, unchanged.
+  workspace     Delegate to the rungraph CLI, unchanged.
+
+Exit codes:
+  0  ok
+  1  evidence problems found, or warnings under --strict
+  2  could not check (bad manifest, bad arguments or a missing scope)
+
+The scope is always explicit: there is no combined command and no automatic
+guess between an experiment folder and a workspace.
+"""
+
+
+def _exit_code(exc: SystemExit) -> int:
+    code = exc.code
+    if code is None:
+        return 0
+    if isinstance(code, int):
+        return code
+    return 1
+
+
+def _scope_error(message: str) -> int:
+    print(f"flagmark: {message}; expected scope 'experiment' or 'workspace'", file=sys.stderr)
+    return EXIT_USAGE
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        return _scope_error("missing command scope")
+    first = args[0]
+    if first == "--version":
+        print(f"flagmark {runevidence.__version__}")
+        return 0
+    if first in ("-h", "--help"):
+        print(HELP, end="")
+        return 0
+    if first == "experiment":
+        delegate = experiment_cli.main
+    elif first == "workspace":
+        delegate = workspace_cli.main
+    else:
+        return _scope_error(f"unknown command {first!r}")
+    try:
+        return delegate(args[1:])
+    except SystemExit as exc:
+        return _exit_code(exc)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
