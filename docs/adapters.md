@@ -284,12 +284,14 @@ manifest are relative to whichever root you choose. The recognized layout is:
 mlruns/
   <experiment-id>/
     meta.yaml
+    models/m-<id>/            # MLflow 3 logged model, outside every run
     <run-id>/
       meta.yaml
       params/<parameter-name>
       metrics/<metric-name>
       tags/<tag-name>
       artifacts/<logged-files>
+      outputs/m-<id>/meta.yaml
 ```
 
 How it reads the folder:
@@ -311,7 +313,13 @@ How it reads the folder:
 - **Artifacts:** ordinary files inside the selected root are hashed,
   including metadata, params, metric histories and logged artifacts. Files
   under a recognized run belong to that run. Experiment metadata and
-  project files have no producing run.
+  project files have no producing run. MLflow 3 writes `log_model` output at
+  experiment level under `<experiment-id>/models/m-<id>/`, outside every run,
+  and writes only an `outputs/m-<id>/meta.yaml` link in the run folder, so the
+  run's own `artifacts/` folder stays empty. Those model files are therefore
+  project files: hashed with no run and no declaration kind. The link file
+  belongs to its run's artifact set, but nothing turns it into a relationship,
+  so it attributes nothing to the run that named it.
 - **Reported environment tags:** `metadata.mlflow.reported` copies up to
   three run tag files, each read whole and bounded at 1024 bytes:
   `tags/mlflow.source.git.commit` (exactly 40 or 64 lowercase hex
@@ -328,11 +336,13 @@ How it reads the folder:
   numeric id or the enum token, and no reported value feeds conditions,
   comparability or verification.
 - **Environment declarations:** `conda.yaml`, `requirements.txt` and
-  `python_env.yaml` at any depth under a run's `artifacts/` (including
-  `artifacts/<model>/` written by `log_model`) get artifact kind
-  `environment-declaration`. The same basenames under `params/`, `tags/` or
-  `metrics/`, or outside a run's `artifacts/`, keep their existing kind. The
-  files are hashed only; nothing parses, resolves or compares them.
+  `python_env.yaml` at any depth under a run's `artifacts/` get artifact kind
+  `environment-declaration`. In the MLflow 2 layout `log_model` writes those
+  files under `artifacts/<model>/`, so they are labelled there. MLflow 3
+  writes them at experiment level under `models/m-<id>/artifacts/`, outside
+  every run, so they stay unlabelled. The same basenames under `params/`,
+  `tags/` or `metrics/`, or outside a run's `artifacts/`, keep their existing
+  kind. The files are hashed only; nothing parses, resolves or compares them.
 
 Limits and edge cases:
 

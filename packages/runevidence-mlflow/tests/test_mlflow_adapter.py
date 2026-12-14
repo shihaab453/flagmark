@@ -1161,6 +1161,53 @@ def test_the_shipped_example_still_has_no_reported_values(tmp_path, capsys):
     assert main(["validate", str(dest), "--strict"]) == 0
 
 
+def test_mlflow3_logged_models_are_project_artifacts_with_no_run_or_kind(tmp_path):
+    """MLflow 3 writes a logged model at experiment level, outside every run.
+
+    The model tree is hashed like any project file, so it has no producing run
+    and no declaration kind, including its ``artifacts/conda.yaml``. The run's
+    ``outputs/`` link stays a plain metadata artifact and attributes nothing.
+    The ``artifacts/<model>/`` layout is the MLflow 2 form only."""
+    root = tmp_path / "store"
+    run_dir = make_store(root)
+    model = root / "0" / "models" / "m-1"
+    write(model / "meta.yaml", "model_id: m-1\n")
+    write(model / "artifacts" / "conda.yaml", "name: mlflow-env\n")
+    write(model / "artifacts" / "requirements.txt", "scikit-learn==1.10.0\n")
+    write(model / "artifacts" / "python_env.yaml", "python: 3.12.3\n")
+    write(model / "artifacts" / "MLmodel", "artifact_path: model\n")
+    write(model / "params" / "alpha", "0.1\n")
+    write(run_dir / "outputs" / "m-1" / "meta.yaml", "model_id: m-1\n")
+
+    manifest = extract(root)
+    artifacts = {a.path: a for a in manifest.artifacts}
+    (run,) = manifest.runs
+    model_paths = [
+        "0/models/m-1/artifacts/MLmodel",
+        "0/models/m-1/artifacts/conda.yaml",
+        "0/models/m-1/artifacts/python_env.yaml",
+        "0/models/m-1/artifacts/requirements.txt",
+        "0/models/m-1/meta.yaml",
+        "0/models/m-1/params/alpha",
+    ]
+
+    assert sorted(model_paths) == sorted(p for p in artifacts if p.startswith("0/models/"))
+    for path in model_paths:
+        assert artifacts[path].run_id is None, path
+    assert artifacts["0/models/m-1/artifacts/conda.yaml"].kind is None
+    assert artifacts["0/models/m-1/artifacts/requirements.txt"].kind is None
+    assert artifacts["0/models/m-1/artifacts/python_env.yaml"].kind is None
+    assert artifacts["0/models/m-1/artifacts/MLmodel"].kind is None
+    assert artifacts["0/models/m-1/params/alpha"].kind is None
+    assert artifacts["0/models/m-1/meta.yaml"].kind == "metadata"
+    assert not any(a.kind == "environment-declaration" for a in manifest.artifacts)
+
+    link = artifacts["0/run1/outputs/m-1/meta.yaml"]
+    assert link.run_id == run.id
+    assert link.kind == "metadata"
+    assert {a.run_id for a in manifest.artifacts if a.path.startswith("0/models/")} == {None}
+
+
 def test_init_and_validate_lifecycle_with_tags_and_a_declaration(tmp_path, capsys):
     dest = copy_example(tmp_path)
     run_a = dest / "mlruns" / "0" / RUN_A

@@ -1294,7 +1294,10 @@ stays free of tool dependencies:
   files (git commit, MLflow version when a tool wrote it, source type) under
   the marker `mlflow-run-tag`; these are client claims, not execution truth.
   `conda.yaml`, `requirements.txt` and `python_env.yaml` under a run's
-  `artifacts/` are labelled `environment-declaration` and never parsed.
+  `artifacts/` are labelled `environment-declaration` and never parsed. That
+  label follows the MLflow 2 layout. MLflow 3 writes a logged model at
+  experiment level under `<experiment>/models/m-<id>/`, so those files are
+  tracked as project artifacts with no run and no declaration kind.
 
 - **`tensorboard`** ([packages/runevidence-tensorboard](https://github.com/shihaab453/rungraph/tree/main/packages/runevidence-tensorboard)):
   reads `.tfevents` event files directly, without TensorFlow, and records

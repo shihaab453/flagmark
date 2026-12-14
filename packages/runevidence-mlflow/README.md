@@ -106,7 +106,14 @@ tags, artifacts, unrelated project files, and files under `.trash`. Files in
 `conda.yaml`, `requirements.txt` and `python_env.yaml` at any depth under a
 recognized run's `artifacts/` are labelled `environment-declaration`; the same
 names under `params/`, `tags/` or `metrics/`, or outside `artifacts/`, keep their
-existing kind. These files are only hashed, never parsed or resolved.
+existing kind. Those labels cover the MLflow 2 layout, where `log_model` writes
+under `artifacts/<model>/`. MLflow 3 writes a logged model at experiment level
+under `<experiment>/models/m-<id>/` and writes only an
+`outputs/m-<id>/meta.yaml` link in the run folder, so the run's `artifacts/`
+folder stays empty. The model files are then hashed as project artifacts with
+no run and no declaration kind, and the link is only a hashed file: it
+attributes nothing to the run that named it. All of these files are hashed,
+never parsed or resolved.
 
 ### Metric histories
 
