@@ -62,7 +62,7 @@ The comparison is limited to recorded conditions:
   protocol, source revision and environment) are free-form `metadata`
   conventions, not enforced schema fields.
 - The command is experimental and trusted-local only. See
-  [Comparability (verdict CLI experimental)](../../README.md#comparability-verdict-cli-experimental).
+  [Comparability (verdict CLI experimental)](../../docs/cli-reference.md#comparability-verdict-cli-experimental).
 
 A dated walkthrough of this example and the existing dogfood layouts is in
 [`docs/comparability-dogfood-2026-11-11.md`](../../docs/comparability-dogfood-2026-11-11.md).

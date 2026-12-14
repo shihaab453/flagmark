@@ -21,7 +21,15 @@ from runevidence.migrate import TARGET_VERSIONS
 
 REPO = Path(__file__).resolve().parents[1]
 README = (REPO / "README.md").read_text(encoding="utf-8")
+CLI_REFERENCE = (REPO / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+MANIFEST_REFERENCE = (REPO / "docs" / "manifest-and-schemas.md").read_text(encoding="utf-8")
+LIMITS_REFERENCE = (REPO / "docs" / "limits-and-platform.md").read_text(encoding="utf-8")
 GUIDE = (REPO / "docs" / "tensorboard-guide.md").read_text(encoding="utf-8")
+
+MIGRATION_NOTE = (
+    "FlagMark was previously developed as RunEvidence / RunGraph. Existing "
+    "evidence manifests retain their original filenames and formats for compatibility."
+)
 
 # Accepted stale citations, as `doc|path|token|line` keys. An entry is an
 # exception, not a fix: adding one needs a reason and a recorded panel approval.
@@ -59,12 +67,14 @@ PAGES = {
 }
 
 
-def test_every_released_schema_has_a_page_named_in_the_readme():
+def test_every_released_schema_has_a_page_named_in_the_manifest_reference():
     for version, page in PAGES.items():
         assert (REPO / "docs" / page).exists(), f"missing page for schema {version}"
-        assert page in README, f"{page} is not linked from README.md"
+        assert page in MANIFEST_REFERENCE, f"{page} is not linked from manifest-and-schemas.md"
         assert page in GUIDE, f"{page} is not linked from the guide"
-        assert f"Schema {version}" in README, f"schema {version} is not described in README.md"
+        assert f"Schema {version}" in MANIFEST_REFERENCE, (
+            f"schema {version} is not described in manifest-and-schemas.md"
+        )
 
 
 def test_guide_names_every_init_include_flag():
@@ -78,12 +88,14 @@ def test_guide_names_every_init_include_flag():
         "--include-tf2-histograms",
     ):
         assert flag in GUIDE, f"{flag} is missing from the TensorBoard guide"
-        assert flag in README, f"{flag} is missing from README.md"
+        assert flag in MANIFEST_REFERENCE, f"{flag} is missing from manifest-and-schemas.md"
 
 
-def test_readme_names_every_migrate_target():
+def test_manifest_reference_names_every_migrate_target():
     listed = "0.2\\|0.3\\|0.4\\|0.5\\|0.6\\|0.7\\|0.8\\|0.9\\|0.10\\|0.11"
-    assert f"--to {listed}" in README, "the README migrate row is missing a target"
+    assert f"--to {listed}" in MANIFEST_REFERENCE, (
+        "the manifest-and-schemas migrate row is missing a target"
+    )
     assert TARGET_VERSIONS[-1] == "0.11"
 
 
@@ -150,11 +162,11 @@ def test_workspace_guide_impact_example_uses_generated_member_ids():
 
     assert "artifact:prov-" in guide
     assert "artifact:exp-a#test-data" not in guide
-    assert "artifact:prov-" in README
-    assert "artifact:exp-a#test-data" not in README
+    assert "artifact:prov-" in CLI_REFERENCE
+    assert "artifact:exp-a#test-data" not in CLI_REFERENCE
 
 
-def test_readme_names_every_public_cli_route():
+def test_cli_reference_names_every_public_cli_route_and_flagmark_form():
     import argparse
 
     from runevidence.cli import build_parser
@@ -162,14 +174,19 @@ def test_readme_names_every_public_cli_route():
     parser = build_parser()
     sub = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
     for route in sub.choices:
-        assert f"runevidence {route}" in README, f"runevidence {route} is missing from the README"
+        assert f"runevidence {route}" in CLI_REFERENCE, (
+            f"runevidence {route} is missing from docs/cli-reference.md"
+        )
+        assert f"flagmark experiment {route}" in CLI_REFERENCE, (
+            f"flagmark experiment {route} is missing from docs/cli-reference.md"
+        )
 
 
 def test_guide_names_the_adapter_tags_route():
     assert "runevidence adapter-tags" in GUIDE, "the guide does not name adapter-tags"
 
 
-def test_readme_names_every_workspace_route():
+def test_cli_reference_names_every_workspace_route_and_flagmark_form():
     import argparse
 
     from runevidence.rungraph_cli import build_parser
@@ -177,7 +194,12 @@ def test_readme_names_every_workspace_route():
     parser = build_parser()
     sub = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
     for route in sub.choices:
-        assert f"rungraph {route}" in README, f"rungraph {route} is missing from the README"
+        assert f"rungraph {route}" in CLI_REFERENCE, (
+            f"rungraph {route} is missing from docs/cli-reference.md"
+        )
+        assert f"flagmark workspace {route}" in CLI_REFERENCE, (
+            f"flagmark workspace {route} is missing from docs/cli-reference.md"
+        )
 
 
 def test_fingerprint_formats_page_is_linked_and_documents_both_routes():
@@ -198,16 +220,141 @@ def test_fingerprint_formats_page_is_linked_and_documents_both_routes():
         assert needle in text, f"the fingerprint formats page does not name {needle}"
 
 
+def test_readme_links_the_split_reference_pages():
+    for page in (
+        "docs/cli-reference.md",
+        "docs/manifest-and-schemas.md",
+        "docs/limits-and-platform.md",
+    ):
+        assert page in README, f"{page} is not linked from README.md"
+
+
+def test_readme_has_the_six_front_door_elements_and_migration_note():
+    # 1. Brand and the one-sentence promise.
+    assert "# FlagMark" in README
+    assert "Verify the evidence behind your research." in README
+    # 2. One concrete demonstration with captured command output.
+    assert "flagmark experiment validate" in README
+    assert "ERROR result-value-mismatch [tuned-accuracy]" in README
+    assert "ERROR claim-at-risk [claim-tuned-perfect]" in README
+    assert "FAIL: 4 errors, 0 warnings (exit 1)" in README
+    # 3. A working checkout install, prerequisite and separated alpha note.
+    assert "Python 3.10" in README
+    assert "pip install ." in README
+    assert "pip install ./packages/runevidence-mlflow" in README
+    assert "flagmark" in README and "flagmark-*" in README
+    assert "0.2.0a1" in README
+    assert "once published" in README
+    # 4. How FlagMark complements MLflow, W&B and DVC without replacing them.
+    for name in ("MLflow", "W&B", "DVC"):
+        assert name in README
+    assert "not a replacement" in README
+    # 5. How it works and links to the long-form pages.
+    assert "runevidence.json" in README and "rungraph.json" in README
+    for page in (
+        "docs/cli-reference.md",
+        "docs/manifest-and-schemas.md",
+        "docs/limits-and-platform.md",
+        "docs/adapters.md",
+        "docs/tensorboard-guide.md",
+        "docs/rungraph-workspace.md",
+        "docs/fingerprint-formats.md",
+    ):
+        assert page in README
+    # 6. Minimal experiment and workspace examples with honest output.
+    assert "flagmark experiment validate /tmp/flagmark-example" in README
+    assert "flagmark workspace validate examples/workspace-study" in README
+    assert "OK: exit 0" in README
+    # Compatibility note required by the migration.
+    assert MIGRATION_NOTE in README
+    assert MIGRATION_NOTE in MANIFEST_REFERENCE
+    assert MIGRATION_NOTE in CLI_REFERENCE
+    assert MIGRATION_NOTE in LIMITS_REFERENCE
+
+
+def _markdown_headings(text: str) -> list[str]:
+    headings: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if re.match(r"^\s*(?:```|~~~)", line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = re.match(r"^#{1,6}\s+(.*?)\s*$", line)
+        if match is not None:
+            headings.append(match.group(1))
+    return headings
+
+
+def _github_slug(heading: str) -> str:
+    text = heading.strip().lower()
+    text = re.sub(r"[^\w\s-]", "", text)
+    return re.sub(r"\s", "-", text)
+
+
+def test_public_markdown_relative_links_and_anchors_resolve():
+    pages = [
+        REPO / "README.md",
+        REPO / "docs" / "cli-reference.md",
+        REPO / "docs" / "manifest-and-schemas.md",
+        REPO / "docs" / "limits-and-platform.md",
+        REPO / "docs" / "adapters.md",
+    ]
+    heading_cache: dict[Path, set[str]] = {}
+    problems: list[str] = []
+    checked = 0
+
+    def slugs(path: Path) -> set[str]:
+        if path not in heading_cache:
+            text = path.read_text(encoding="utf-8")
+            heading_cache[path] = {
+                _github_slug(heading) for heading in _markdown_headings(text)
+            }
+        return heading_cache[path]
+
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        in_fence = False
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if re.match(r"^\s*(?:```|~~~)", line):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            visible = re.sub(r"`[^`]*`", "", line)
+            for match in re.finditer(r"\[[^\]]*\]\(([^)\s]+)\)", visible):
+                target = match.group(1)
+                if target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                if "#" not in target:
+                    continue
+                rel_path, anchor = target.split("#", 1)
+                target_path = page if rel_path == "" else (page.parent / rel_path)
+                checked += 1
+                if not target_path.is_file():
+                    problems.append(
+                        f"{page.relative_to(REPO)}:{lineno}: {target} has no target file"
+                    )
+                    continue
+                if anchor not in slugs(target_path):
+                    problems.append(
+                        f"{page.relative_to(REPO)}:{lineno}: {target} has no matching heading"
+                    )
+
+    assert checked > 0, "no relative markdown anchors were checked"
+    assert not problems, "unresolved markdown anchors:\n" + "\n".join(problems)
+
+
 def test_every_public_route_flag_is_named_in_the_reference():
     import argparse
 
     from runevidence.cli import build_parser
     from runevidence.rungraph_cli import build_parser as build_workspace_parser
 
-    workspace_guide = (REPO / "docs" / "rungraph-workspace.md").read_text(encoding="utf-8")
     for parser, document, prefix in (
-        (build_parser(), README, "runevidence"),
-        (build_workspace_parser(), workspace_guide, "rungraph"),
+        (build_parser(), CLI_REFERENCE, "runevidence"),
+        (build_workspace_parser(), CLI_REFERENCE, "rungraph"),
     ):
         sub = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
         for route, command in sub.choices.items():

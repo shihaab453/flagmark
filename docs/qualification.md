@@ -40,7 +40,7 @@ platform bounds, F3 and B6, listed under Limitations.
 ## Verification evidence
 
 <!-- counts:begin -->
-- **Full suite (POSIX with `fcntl`)**: 8,807 collected and 8,571 selected. The default
+- **Full suite (POSIX with `fcntl`)**: 8,810 collected and 8,574 selected. The default
   `-m "not scale"` clause deselects 236 `scale` nodes: 23 earlier scale nodes, 10
   discover preflight nodes, 18 declared-load nodes, 6 declared-db nodes, 19 row-route
   nodes, 54 full-set nodes, 7 single-pass nodes, 2 write-side cap nodes, 90 full-set
@@ -49,9 +49,9 @@ platform bounds, F3 and B6, listed under Limitations.
   and checkouts without every adapter extra collect a different set, so the guard skips
   there and the required Ubuntu jobs enforce this block.
 
-- **Last recorded full-suite run**: 8,402 passed, 169 skipped and 7 subtests, recorded
+- **Last recorded full-suite run**: 8,405 passed, 169 skipped and 7 subtests, recorded
   from a pytest JUnit report in the POSIX reference. This is a recorded run, not a count
-  derived from the tree; passed + skipped = 8,571 and must equal the selected total
+  derived from the tree; passed + skipped = 8,574 and must equal the selected total
   above. Refresh it after a new run with
   `python scripts/refresh_counts.py --record REPORT.xml`.
 <!-- counts:end -->
@@ -304,7 +304,7 @@ cycles, over-cap readers, malformed hooks, stale documents, refused writes and e
 | 6. Realistic multi-run, multi-tool experiment with corruption and propagation | `examples/dogfood-sklearn` (two real models), `examples/dogfood-mlp-sweep` (three-job Hydra sweep with two claims), `examples/workspace-study` (composition); the end-to-end harness corrupts a value and follows the claim-at-risk propagation |
 | 7. Clean install, packaging and platform matrix | `wheel-smoke` (clean venv, eight wheels, both console scripts); seven CI jobs on Ubuntu, Windows and macOS, Python 3.10/3.12/3.14, minimum dependencies on 3.10 |
 | 8. Evidence recorded and reproducible | this page, the exact commands below, and the full suite counts |
-| 9. Limitations distinguished | the Limitations section, the README platform section, and the experimental comparability verdict |
+| 9. Limitations distinguished | the Limitations section, the platform section in [docs/limits-and-platform.md](limits-and-platform.md), and the experimental comparability verdict |
 | 10. No blocker contradicts the statuses | no unresolved blocker is recorded; the false-clean probe is closed |
 
 ## Limitations

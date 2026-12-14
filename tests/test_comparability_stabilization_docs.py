@@ -8,13 +8,17 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def test_readme_splits_schema_stability_from_the_verdict_cli():
-    text = (REPO / "README.md").read_text(encoding="utf-8")
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    manifest = (REPO / "docs" / "manifest-and-schemas.md").read_text(encoding="utf-8")
+    cli = (REPO / "docs" / "cli-reference.md").read_text(encoding="utf-8")
 
-    assert "Schema 0.2 is stable" in text
-    assert "verdict CLI" in text and "remains experimental" in text
-    assert "read-only readiness" in text
-    assert "Schema 0.2 (experimental)" not in text
-    assert "remain evolving" not in text
+    for text in (readme, manifest):
+        assert "Schema 0.2 is stable" in text
+        assert "Schema 0.2 (experimental)" not in text
+        assert "remain evolving" not in text
+    for text in (readme, cli):
+        assert "verdict CLI" in text and "remains experimental" in text
+        assert "read-only readiness" in text
 
 
 def test_guide_marks_the_schema_stable_and_preflight_read_only():
