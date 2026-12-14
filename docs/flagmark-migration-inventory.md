@@ -17,8 +17,10 @@ formats, packages or commands.
   contain a token, case-sensitively with `git grep -l` (filenames not counted):
   `runevidence` appears in 369 files, `rungraph` in 83, `RunEvidence` in 72
   and `RunGraph` in 18. The remainder of the `runevidence` count outside the
-  table below is in top-level files such as `README.md`, `CITATION.cff` and
-  `CONTRIBUTING.md`.
+  table below is 12 tracked files: `README.md`, `CONTRIBUTING.md`,
+  `pyproject.toml`, `requirements-adapters.txt` and the 8 files under
+  `.claude/skills/verify-rungraph/`. `CITATION.cff` uses the mixed-case name
+  only.
 
 | Area | `runevidence` | `rungraph` | `RunEvidence` | `RunGraph` |
 | --- | ---: | ---: | ---: | ---: |
@@ -72,16 +74,16 @@ stay exactly as they are through the first FlagMark alpha.
 | Evidence manifest filename | `src/runevidence/models.py:95` | `runevidence.json`; backups `runevidence.json.bak`, `.bak.N` |
 | Workspace filename | `src/runevidence/workspace.py:27` | `rungraph.json`; backups as above |
 | Own-file and backup rule | `src/runevidence/models.py:111` `is_own_file` | manifest and backup names only; the workspace-document exclusion predicate is not on this baseline (it lives only on the paused W1 branch) |
+| Schema `$id` URNs | `src/runevidence/models.py:2757` and following | `urn:runevidence:manifest:<version>` for every schema version |
+| Stage, lock and ephemeral names | `src/runevidence/db_export.py:101`, `src/runevidence/directory_publication.py:93`, `src/runevidence/directory_cooperative_apply.py:63` | `.runevidence-stage-`, `.runevidence-s4-stage-`, `.cooperative-writer.lock` |
 | Frozen schemas | `schema/` (11 files) | `runevidence.schema.json`, `runevidence-0.2.schema.json` to `0.11`; byte-pinned by `tests/test_schema_freeze.py` |
 | JSON format discriminators | `src/`, `packages/` | 36 string literals of the shapes `runevidence-*-v1` and `rungraph-*` (counting quoted literals only, excluding the seven adapter distribution names), plus the dynamic `f"rungraph-{command}"` at `src/runevidence/rungraph_cli.py:787`, which produces `rungraph-claim`, `rungraph-member` and `rungraph-relationship`; examples: `runevidence-directory-v1`, `runevidence-db-*-v1`, `rungraph-workspace`, `rungraph-patch` |
-| Schema identifiers | `src/runevidence/models.py:2757` and following | `urn:runevidence:manifest:<version>` `$id` values for every schema version |
-| Stage and lock names | `src/runevidence/db_export.py:101`, `src/runevidence/directory_publication.py:93`, `src/runevidence/directory_cooperative_apply.py:63` | `.runevidence-stage-`, `.runevidence-s4-stage-` and the `.cooperative-writer.lock` suffix |
 | Python import namespace | `src/runevidence`, `packages/runevidence-*` | `runevidence`, `runevidence_<adapter>` unchanged |
 | Adapter entry-point group | adapter `pyproject.toml` files | `runevidence.adapters` unchanged; entry names `hydra`, `mlflow`, `tensorboard`, `sacred`, `keras`, `lightning`, `wandb` |
 | Console commands | root `pyproject.toml` `[project.scripts]` | `runevidence = runevidence.cli:main`, `rungraph = runevidence.rungraph_cli:main` stay |
 | Exit-code meanings and JSON contracts | `src/runevidence/cli.py`, `rungraph_cli.py`, checks | unchanged |
 | SQLite hold | database modules and docs | JSON/workspace documents remain sole authority; no cutover, dual-write or automatic migration |
-| Test-only environment variables | `.github/workflows/ci.yml`, `tests/`, adapter tests | 43 distinct `RUNEVIDENCE_*` and `RUNGRAPH_ROUTES` names, none in `src`; the four used by CI are `RUNEVIDENCE_DIFF_BASE`, `RUNEVIDENCE_DIFF_BASE_DB`, `RUNEVIDENCE_DIFF_BASE_FULL_SET` and `RUNEVIDENCE_SCALE_REQUIRED`, and the rest are test switches such as `RUNEVIDENCE_DIRECTORY_BACKEND` and `RUNEVIDENCE_DB_ROOT` |
+| Test-only environment variables | `.github/workflows/ci.yml`, `tests/`, adapter tests | 42 distinct `RUNEVIDENCE_*` names, none in `src`; CI sets five: the three base paths, `RUNEVIDENCE_SCALE_REQUIRED` (ci.yml:154) and `RUNEVIDENCE_SCALE_PRE_CAP_READ` (ci.yml:158); the rest are test switches such as `RUNEVIDENCE_DIRECTORY_BACKEND` and `RUNEVIDENCE_DB_ROOT`. `RUNGRAPH_ROUTES` is a Python tuple in the tests, not an environment variable. |
 | Directory, fingerprint, locator, patch formats | `src/`, `schema/` | unchanged |
 | Safety guarantees | scanners, checks, recovery, authoring | unchanged: symlink and hardlink refusals, stale-write guards, caps, no false-clean validation |
 
@@ -102,8 +104,10 @@ global replace.
 | Current guides | `docs/adapters.md`, `docs/platform.md`, `docs/tensorboard-guide.md`, `docs/rungraph-workspace.md`, `docs/fingerprint-formats.md`, `docs/authoring-files.md`, `docs/comparability-schema-0.2.md`, `docs/directory-artifacts-foundation.md` | present-tense RunEvidence / RunGraph instructions and cross-links | Update brand sentences only; keep commands, filenames and formats |
 | Release notes draft | `docs/alpha-release-notes-draft.md` | `# RunEvidence alpha release notes (draft)` | Reconcile for FlagMark alpha in unit 5 |
 | Examples index and READMEs | `examples/*/README.md` (13 example folders) | `runevidence validate ...`, `rungraph report ...` | Show `flagmark experiment ...` and `flagmark workspace ...` only after the wrapper exists and is tested; keep the legacy commands valid, and never rename the manifests inside the examples |
-| CI display and packaging job | `.github/workflows/ci.yml` | job names, `SPECS` at lines 229 to 238 and `ENTRY` at lines 239 to 247, core `.[dev]` installs at lines 77 and 176, adapter source installs at lines 82 and 179, wheel-smoke commands, badge URLs | Unit 3 updates the packaging tuples and smoke steps atomically; unit 4 updates badge URLs after the cutover |
+| CI display and packaging job | `.github/workflows/ci.yml` | job names, `SPECS` at lines 229 to 238 and `ENTRY` at lines 239 to 248, core `.[dev]` installs at lines 77 and 176, adapter source installs at lines 82 and 179, wheel-smoke commands, badge URLs | Unit 3 updates the packaging tuples and smoke steps atomically; unit 4 updates badge URLs after the cutover |
 | Assets and templates | `assets/icon.svg`, `.github/PULL_REQUEST_TEMPLATE.md` | icon carries no text; template has no brand | No change required for the alpha; the icon can stay |
+| Local adapter install list | `requirements-adapters.txt` | `-e ./packages/runevidence-hydra` and six sibling editable paths | Unit 3 reviews this list with the distribution rename; directories or distribution names may move together, while the Python packages stay |
+| Developer skill tooling | `.claude/skills/verify-rungraph/` (8 files) | `verify-rungraph` skill driving `runevidence` and `rungraph` CLIs | Not shipped in wheels; update brand wording only after the CLI wrapper exists, and keep the legacy command names valid |
 
 New public note required in unit 4, in the README and docs:
 
@@ -118,7 +122,10 @@ FlagMark existed then. They keep their old names, commit SHAs and URLs even
 after the repository rename, subject only to redirects.
 
 - Design RFCs under `docs/` with `-rfc.md` or design-record names: 41 `-rfc.md`
-  files plus other design records, including `docs/rungraph-workspace.md` history, `docs/mlflow-environment-rfc.md`,
+  files plus other design records. `docs/rungraph-workspace.md` is both a current
+  guide (its brand copy is category A) and a historical design record (its
+  provenance text is category C), so it appears in both lists. The records
+  include `docs/rungraph-workspace.md` history, `docs/mlflow-environment-rfc.md`,
   `docs/db-check-export-load-rfc.md`, `docs/directory-authoring-s4-rfc.md`,
   `docs/comparability-*-rfc.md`, `docs/full-set-decomposition-rfc.md`,
   `docs/row-route-streamed-load-rfc.md`, `docs/pre-cap-read-rfc.md`.
@@ -206,7 +213,7 @@ and replace.
   metadata or entry-point names.
 - `.github/workflows/ci.yml`: hard-codes the eight distribution names in
   `SPECS` at lines 229 to 238, the seven adapter source paths and entry-point
-  tuples in `ENTRY` at lines 239 to 247, installs the adapter packages from
+  tuples in `ENTRY` at lines 239 to 248, installs the adapter packages from
   source in the test job at lines 82 and 179, builds wheels in the packaging
   job, and runs the wheel smoke. All must move together in unit 3.
 - `scripts/refresh_counts.py`: rewrites the protected counts blocks in
