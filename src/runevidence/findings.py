@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from enum import Enum
 from typing import Optional
 
@@ -93,3 +94,13 @@ class Finding(BaseModel):
 
 
 _CODE_ORDER = {code: i for i, code in enumerate(Code)}
+
+
+def display_recorded_name(name: str) -> str:
+    """Show a recorded name without letting it forge an output line.
+
+    An ordinary printable name is unchanged. A name carrying a control
+    character, including a newline or an ANSI escape, is JSON-escaped as a
+    whole, the same rule the text reports already use for manifest metadata.
+    """
+    return name if name.isprintable() else json.dumps(name, ensure_ascii=True)

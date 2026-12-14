@@ -272,3 +272,40 @@ def test_changed_file_reports_the_hash_before_the_summary(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "hash-mismatch [f]" in out
     assert "result-value-mismatch" not in out
+
+
+def test_changed_summary_names_the_metric_and_both_values(tmp_path, capsys):
+    """A hash mismatch on a metric history must say which value moved.
+
+    The verdict stays the single hash-mismatch error: the note is diagnostic,
+    the summary is not accepted and no recorded value changes.
+    """
+    root = make_manifest(tmp_path, value=0.1)
+    path = root / "mlruns/1/abc/metrics/acc"
+    path.write_bytes(b"1700000000000 0.75 3\n")
+    before = (root / MANIFEST_FILENAME).read_bytes()
+    assert main(["validate", str(root), "--strict"]) == 1
+    out = capsys.readouterr().out
+    assert "hash-mismatch [f]" in out
+    assert "result-value-mismatch" not in out
+    assert "1 error, 0 warnings" in out
+    assert "Size also changed: 20 -> 21 bytes" in out
+    assert "(acc)" in out and "records 0.1" in out and "contains 0.75" in out
+    assert "The summary was not accepted and no recorded value changed." in out
+    assert (root / MANIFEST_FILENAME).read_bytes() == before
+    assert path.read_bytes() == b"1700000000000 0.75 3\n"
+
+
+def test_same_length_changed_summary_still_names_both_values(tmp_path, capsys):
+    """A one-digit edit keeps the size, so a size shortcut cannot diagnose it."""
+    root = make_manifest(tmp_path, value=0.1)
+    path = root / "mlruns/1/abc/metrics/acc"
+    path.write_bytes(b"1700000000000 0.9 3\n")
+    assert main(["validate", str(root), "--strict"]) == 1
+    out = capsys.readouterr().out
+    assert "hash-mismatch [f]" in out
+    assert "result-value-mismatch" not in out
+    assert "1 error, 0 warnings" in out
+    assert "Size also changed" not in out
+    assert "records 0.1" in out and "contains 0.9" in out
+    assert path.read_bytes() == b"1700000000000 0.9 3\n"

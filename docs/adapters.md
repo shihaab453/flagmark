@@ -264,6 +264,16 @@ pip install .
 pip install ./packages/runevidence-mlflow
 ```
 
+MLflow is not needed to read a store, but the process that writes one runs it.
+MLflow 3.18.1 refuses to create or open a local file store unless its own
+environment sets `MLFLOW_ALLOW_FILE_STORE=true`. The flag belongs to the MLflow
+process, never to a `runevidence` command, which only reads files that already
+exist, so set it on the writer:
+
+```bash
+MLFLOW_ALLOW_FILE_STORE=true python train.py
+```
+
 You can instead point `init` at a project containing `mlruns/`. Paths in the
 manifest are relative to whichever root you choose. The recognized layout is:
 

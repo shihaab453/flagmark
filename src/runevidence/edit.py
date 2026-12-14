@@ -43,12 +43,11 @@ from .checks.results import (
     _check_one_tf2_histogram,
     _locator_kind,
     _tensorboard_path_matches,
-    display_recorded_name,
     resolve_pointer,
     tensorboard_mismatch_clause,
     values_match,
 )
-from .findings import Code
+from .findings import Code, display_recorded_name
 from .hashing import sha256_file
 from .locator_profiles import compare_tensorboard, display_locator
 from .manifest import LoadedManifest, artifact_to_dict, validate_manifest

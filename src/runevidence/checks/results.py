@@ -16,7 +16,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..findings import Code, Finding, Severity
+from ..findings import Code, Finding, Severity, display_recorded_name
 from ..locator_profiles import (
     JsonlDocument,
     LocatorMismatch,
@@ -238,16 +238,6 @@ def _value_error(result, artifact_path: str, locator: Any, code: Code, reason: s
             f"{reason} in {artifact_path!r}"
         ),
     )
-
-
-def display_recorded_name(name: str) -> str:
-    """Show a recorded result name without letting it forge an output line.
-
-    An ordinary printable name is unchanged. A name carrying a control
-    character, including a newline or an ANSI escape, is JSON-escaped as a
-    whole, the same rule the text reports already use for manifest metadata.
-    """
-    return name if name.isprintable() else json.dumps(name, ensure_ascii=True)
 
 
 def tensorboard_mismatch_clause(

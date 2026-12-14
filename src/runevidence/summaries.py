@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Optional
 
 from .adapters import Adapter, summary_claimants
+from .findings import display_recorded_name
 from .models import Manifest, Result
 
 #: Schemas with no locator concept, where a locator-less result is otherwise
@@ -252,3 +253,43 @@ def read_bounded(root: Path, rel_path: str, cap: int = MAX_METRIC_BYTES) -> tupl
         return _consume(leaf, cap)
     finally:
         os.close(leaf)
+
+
+def changed_summary_note(manifest: Manifest, root: Path, result: Result) -> Optional[str]:
+    """Describe a changed summary file against one recorded result.
+
+    Diagnostic only. The caller keeps the hash mismatch as the verdict, never
+    accepts the summary and never changes a recorded value, so this returns a
+    sentence for a finding note and nothing else. ``None`` when no installed
+    adapter claims the result, the file cannot be read, or its summary is not
+    usable, because the hash mismatch is then the whole message.
+    """
+    owner, _ = summary_owner(manifest, result)
+    if owner is None:
+        return None
+    artifact = next(
+        (item for item in manifest.artifacts if item.id == result.artifact_id), None
+    )
+    if artifact is None:
+        return None
+    data, _ = read_bounded(root, artifact.path)
+    if data is None:
+        return None
+    try:
+        summary = owner.read_summary(data)
+    except Exception:
+        return None
+    if summary is None:
+        return None
+    actual = checked_summary(summary)
+    if actual is None:
+        return None
+    metadata = result.metadata if isinstance(result.metadata, dict) else {}
+    return (
+        f"The changed file backs recorded result {result.id!r} "
+        f"({display_recorded_name(result.name)}): it "
+        f"records {result.value!r} at step {metadata.get('step')!r}, timestamp_ms "
+        f"{metadata.get('timestamp_ms')!r}; the file now contains {actual[0]!r} at "
+        f"step {actual[1]}, timestamp_ms {actual[2]}. The summary was not accepted "
+        "and no recorded value changed."
+    )
