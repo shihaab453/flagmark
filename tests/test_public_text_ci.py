@@ -2,18 +2,20 @@
 
 `scripts/check_public_text.py` exits 0 on a clean file and 2 on a flagged one,
 but nothing invokes it, so on its own it cannot fail a review. This module pins
-the CI job that calls it on a pull request title and body, and pins the seven
+the CI job that calls it on a pull request title and body, and pins the nine
 properties that make the call trustworthy: the job is guarded to the
 `pull_request` event by one job-level key on its own exact line, the payload
 reaches the script through the two environment values and through no other
-expression anywhere in the job, both `run` bodies are pinned as whole programs,
-the trigger stays the bare `pull_request:` with no filter under it, neither the
+expression anywhere in the job, the two action steps are pinned as whole
+mappings with no extra key, both `run` bodies are pinned as whole programs, the
+trigger stays the bare `pull_request:` with no filter under it, neither the
 workflow nor the job declares a `defaults` block that could replace the shell of
-a step which does not name one, the workflow declares no `env` block at all, and
-no environment mapping anywhere in the workflow carries an entry that would
+a step which does not name one, the check step names `shell: bash` and nothing in
+the job may set `continue-on-error`, the workflow declares no `env` block at all,
+and no environment mapping anywhere in the workflow carries an entry that would
 change what the shell or the interpreter does before the check runs.
 
-The last two properties are the ones a shape pin cannot see. A workflow-level
+The environment is the shape the piecewise pins cannot see. A workflow-level
 `env` block sits outside the job, so every key, step and expression assertion
 below reads the job as unchanged while the environment reaches every step in it.
 A `BASH_ENV` value makes bash source a file before the check runs, and a
@@ -22,6 +24,12 @@ the check calls, so the check can be turned into a no-op while this module stays
 green. The environment pin therefore refuses a workflow-level `env` outright,
 which covers every name it could carry, and refuses the named shell and
 interpreter variables in every `env` mapping below that level.
+
+The two action steps get the treatment the two steps below them already had:
+they are pinned as whole mappings, so a `with`, `env`, `if` or any other extra
+key cannot point checkout at another repository or ref, hand either step an
+environment block in a spelling the bare `env:` line count cannot see, or skip
+the step outright.
 
 The job runs the objective rules only: an em dash, an HTML comment and a
 co-author trailer. No name list is passed, so no private vocabulary is involved.
@@ -100,6 +108,22 @@ PAYLOAD_VALUES = (
 WRITE_STEP = "Write the pull request title and body to files"
 CHECK_STEP = "Check the title and body for objective hazards"
 
+# The two action steps, pinned whole. `.get("uses")` alone let a `with` entry
+# point checkout at another repository or ref, which fetches a different
+# `scripts/check_public_text.py` that exits 0 on a flagged body while every node
+# stayed green. An `env` entry in flow style or under a quoted key, and an `if`
+# under a quoted key, never appears as a bare `env:` or `if:` line either, so the
+# line count and the guard line check cannot see them. Exact equality refuses
+# every added key, including `working-directory` and `continue-on-error`.
+CHECKOUT_STEP = {
+    "uses": "actions/checkout@v7",
+    "with": {"persist-credentials": False},
+}
+SETUP_PYTHON_STEP = {
+    "uses": "actions/setup-python@v7",
+    "with": {"python-version": "3.12"},
+}
+
 # Every key the reviewed job carries, and no other. A key such as `defaults`
 # with a rewritten shell, or a second condition, would sit outside the text
 # pins while changing what GitHub runs. `env` is absent on purpose: a job-level
@@ -129,7 +153,7 @@ SHELL_ALTERING_PREFIXES = ("BASH_FUNC_",)
 # One message per pin, used by the mutation nodes to name the pin they expect.
 PIN_GUARD = "the job is guarded to pull_request"
 PIN_DEFAULTS = "no defaults block replaces a step shell"
-PIN_PAYLOAD = "the payload arrives only through the two environment values"
+PIN_PAYLOAD = "the payload, steps and bodies match the reviewed job"
 PIN_ADVISORY = "the job is advisory and outside the required checks"
 PIN_ENVIRONMENT = "no environment block or entry changes the shell"
 
@@ -367,7 +391,7 @@ def pin_no_defaults(workflow: Path = WORKFLOW) -> None:
 
 
 def pin_payload_through_the_environment(workflow: Path = WORKFLOW) -> None:
-    """The title and body enter only as the two environment values."""
+    """The title and body enter as the two environment values, and the steps are whole."""
     assert SCRIPT.is_file(), "the job must call a script that exists"
     job = parsed_job(workflow)
     block = job_block(workflow)
@@ -431,8 +455,18 @@ def pin_payload_through_the_environment(workflow: Path = WORKFLOW) -> None:
         f"the job must be checkout, setup-python and the two steps below, "
         f"found {len(steps)} steps"
     )
-    assert steps[0].get("uses") == "actions/checkout@v7", steps[0]
-    assert steps[1].get("uses") == "actions/setup-python@v7", steps[1]
+    assert steps[0] == CHECKOUT_STEP, (
+        "the checkout step must be exactly `uses: actions/checkout@v7` with "
+        "`persist-credentials: false` and no other key, so no `with`, `env`, "
+        "`if` or `working-directory` can fetch another repository or ref, or "
+        f"run a different script, found {steps[0]!r}"
+    )
+    assert steps[1] == SETUP_PYTHON_STEP, (
+        "the setup-python step must be exactly `uses: actions/setup-python@v7` "
+        'with `python-version: "3.12"` and no other key, so no `with`, `env`, '
+        "`if` or `working-directory` can point the interpreter at another tree "
+        f"or tool cache, found {steps[1]!r}"
+    )
     assert steps[2] == {
         "name": WRITE_STEP,
         "env": {"PR_TITLE": PAYLOAD_VALUES[0], "PR_BODY": PAYLOAD_VALUES[1]},
@@ -686,4 +720,95 @@ def test_a_shell_changing_entry_below_the_workflow_level_fails_only_the_environm
     assert failed_pins(path) == [PIN_ENVIRONMENT], (
         f"an env entry named {name} must fail the environment pin and no other "
         f"pin, because it runs before the command it affects"
+    )
+
+
+# One row per way a step can differ from the reviewed one. Each row names the
+# exact text it replaces inside the advisory job and the text it puts there, so
+# the mutation is the smallest edit that expresses that shape. The same two
+# actions appear in other jobs of this workflow, so the replacement is confined
+# to the advisory job's own block.
+STEP_MUTATIONS = (
+    (
+        "checkout-repository-and-ref",
+        "          persist-credentials: false\n",
+        "          persist-credentials: false\n"
+        "          repository: other/repo\n"
+        "          ref: noop\n",
+    ),
+    (
+        "checkout-flow-env-path",
+        "      - uses: actions/checkout@v7\n",
+        "      - uses: actions/checkout@v7\n        env: {PATH: /tmp/fake-bin}\n",
+    ),
+    (
+        "setup-python-flow-env-path",
+        "      - uses: actions/setup-python@v7\n",
+        "      - uses: actions/setup-python@v7\n"
+        "        env: {PATH: /tmp/fake-bin}\n",
+    ),
+    (
+        "checkout-quoted-env-pythonhome",
+        "      - uses: actions/checkout@v7\n",
+        '      - uses: actions/checkout@v7\n        "env": {PYTHONHOME: /tmp/fake}\n',
+    ),
+    (
+        "checkout-quoted-if-false",
+        "      - uses: actions/checkout@v7\n",
+        '      - uses: actions/checkout@v7\n        "if": false\n',
+    ),
+    (
+        "setup-python-extra-with-key",
+        '          python-version: "3.12"\n',
+        '          python-version: "3.12"\n          cache: pip\n',
+    ),
+)
+
+
+def scratch_workflow_with_action_step(
+    tmp_path: Path, name: str, old: str, new: str
+) -> Path:
+    """A copy of the real workflow with one action step of the job changed.
+
+    The mutation is confined to the advisory job's own block, because the same
+    checkout and setup-python actions appear in other jobs of this workflow.
+    """
+    source = WORKFLOW.read_text(encoding="utf-8")
+    lines = source.splitlines(keepends=True)
+    start = next(
+        index for index, line in enumerate(lines) if line.strip() == JOB + ":"
+    )
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if _NEXT_TOP_LEVEL.match(lines[index]):
+            end = index
+            break
+    block = "".join(lines[start:end])
+    assert block.count(old) == 1, (
+        f"the mutation anchor {old!r} must appear once in the {JOB!r} job"
+    )
+    mutated = "".join(lines[:start]) + block.replace(old, new, 1) + "".join(
+        lines[end:]
+    )
+    path = tmp_path / f"{name}.yml"
+    path.write_text(mutated, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "name, old, new",
+    STEP_MUTATIONS,
+    ids=[row[0] for row in STEP_MUTATIONS],
+)
+def test_a_step_that_differs_from_the_reviewed_step_fails_only_the_payload_pin(
+    tmp_path: Path, name: str, old: str, new: str
+) -> None:
+    # `with`, flow-style `env`, quoted `"env"`, quoted `"if"` and an extra `with`
+    # key are the shapes a piecewise step check misses: a flowed or quoted key
+    # never appears as a bare `env:` or `if:` line, so the line count and the
+    # guard line comparison read the step as unchanged.
+    path = scratch_workflow_with_action_step(tmp_path, name, old, new)
+    assert failed_pins(path) == [PIN_PAYLOAD], (
+        f"the step mutation {name!r} must fail the payload pin and no other "
+        f"pin, because the two action steps are pinned whole"
     )
