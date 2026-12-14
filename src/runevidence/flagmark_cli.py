@@ -8,6 +8,7 @@ calls ``runevidence.cli.main`` and the ``workspace`` scope calls
 
 from __future__ import annotations
 
+import os
 import signal
 import sys
 from typing import Optional, Sequence
@@ -44,10 +45,35 @@ guess between an experiment folder and a workspace.
 """
 
 
+def _broken_pipe() -> int:
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+    except (OSError, ValueError):
+        pass
+    try:
+        sys.stdout.close()
+    except (OSError, ValueError):
+        pass
+    return 1
+
+
+def _print_stdout(text: str, *, end: str = "\n") -> int:
+    try:
+        print(text, end=end)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        return _broken_pipe()
+    return 0
+
+
 def _exit_code(exc: SystemExit) -> int:
     code = exc.code
     if code is None:
         return 0
+    if isinstance(code, bool):
+        return int(code)
     if isinstance(code, int):
         return code
     print(code, file=sys.stderr)
@@ -70,11 +96,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _scope_error("missing command scope")
     first = args[0]
     if first == "--version":
-        print(f"flagmark {runevidence.__version__}")
-        return 0
+        return _print_stdout(f"flagmark {runevidence.__version__}")
     if first in ("-h", "--help"):
-        print(HELP, end="")
-        return 0
+        return _print_stdout(HELP, end="")
     if first == "experiment":
         module = experiment_cli
     elif first == "workspace":

@@ -153,6 +153,7 @@ EXPERIMENT_CASES = [
         lambda root: ["validate", str(root)],
         0,
         "OK:",
+        False,
     ),
     (
         "clean-json",
@@ -160,6 +161,7 @@ EXPERIMENT_CASES = [
         lambda root: ["validate", str(root), "--json"],
         0,
         '"ok": true',
+        True,
     ),
     (
         "warning-strict",
@@ -167,6 +169,7 @@ EXPERIMENT_CASES = [
         lambda root: ["validate", str(root), "--strict"],
         1,
         "no-digest",
+        False,
     ),
     (
         "invalid-usage",
@@ -174,6 +177,7 @@ EXPERIMENT_CASES = [
         lambda root: ["validate", "--not-an-option", str(root)],
         2,
         "",
+        False,
     ),
     (
         "missing-evidence",
@@ -181,6 +185,7 @@ EXPERIMENT_CASES = [
         lambda root: ["validate", str(root)],
         2,
         "manifest-not-found",
+        False,
     ),
     (
         "missing-evidence-json",
@@ -188,17 +193,18 @@ EXPERIMENT_CASES = [
         lambda root: ["validate", str(root), "--json"],
         2,
         '"manifest-not-found"',
+        True,
     ),
 ]
 
 
 @pytest.mark.parametrize(
-    "setup,args_fn,expected_code,expected_stdout",
+    "setup,args_fn,expected_code,expected_stdout,expect_json",
     [case[1:] for case in EXPERIMENT_CASES],
     ids=[case[0] for case in EXPERIMENT_CASES],
 )
 def test_flagmark_experiment_delegates_equivalently(
-    tmp_path, capsys, setup, args_fn, expected_code, expected_stdout
+    tmp_path, capsys, setup, args_fn, expected_code, expected_stdout, expect_json
 ):
     code, out, err, _before, _after = _assert_equivalent(
         tmp_path, capsys, setup, args_fn, experiment_main, "experiment"
@@ -206,9 +212,7 @@ def test_flagmark_experiment_delegates_equivalently(
     assert code == expected_code
     if expected_stdout:
         assert expected_stdout in out
-    if args_fn(tmp_path / "subject")[-1] == "--json" or "missing-evidence" in args_fn(
-        tmp_path / "subject"
-    ):
+    if expect_json:
         assert json.loads(out)["exit_code"] == expected_code
     if expected_code == 2 and not out:
         assert "error:" in err
@@ -221,6 +225,7 @@ WORKSPACE_CASES = [
         lambda root: ["validate", str(root), "--strict"],
         0,
         "OK: exit 0",
+        False,
     ),
     (
         "clean-json",
@@ -228,6 +233,7 @@ WORKSPACE_CASES = [
         lambda root: ["report", str(root), "--json"],
         0,
         '"format": "rungraph-report"',
+        True,
     ),
     (
         "warning-strict",
@@ -235,6 +241,7 @@ WORKSPACE_CASES = [
         lambda root: ["validate", str(root), "--strict"],
         1,
         "FAIL: exit 1",
+        False,
     ),
     (
         "invalid-usage",
@@ -242,6 +249,7 @@ WORKSPACE_CASES = [
         lambda root: ["validate", "--not-an-option", str(root)],
         2,
         "",
+        False,
     ),
     (
         "missing-evidence",
@@ -249,6 +257,7 @@ WORKSPACE_CASES = [
         lambda root: ["validate", str(root)],
         2,
         "rungraph-error",
+        True,
     ),
     (
         "missing-evidence-json",
@@ -256,17 +265,18 @@ WORKSPACE_CASES = [
         lambda root: ["report", str(root), "--json"],
         2,
         '"exit_code": 2',
+        True,
     ),
 ]
 
 
 @pytest.mark.parametrize(
-    "setup,args_fn,expected_code,expected_stdout",
+    "setup,args_fn,expected_code,expected_stdout,expect_json",
     [case[1:] for case in WORKSPACE_CASES],
     ids=[case[0] for case in WORKSPACE_CASES],
 )
 def test_flagmark_workspace_delegates_equivalently(
-    tmp_path, capsys, setup, args_fn, expected_code, expected_stdout
+    tmp_path, capsys, setup, args_fn, expected_code, expected_stdout, expect_json
 ):
     code, out, err, _before, _after = _assert_equivalent(
         tmp_path, capsys, setup, args_fn, workspace_main, "workspace"
@@ -274,9 +284,7 @@ def test_flagmark_workspace_delegates_equivalently(
     assert code == expected_code
     if expected_stdout:
         assert expected_stdout in out
-    if args_fn(tmp_path / "subject")[-1] == "--json" or "missing-evidence" in args_fn(
-        tmp_path / "subject"
-    ):
+    if expect_json:
         assert json.loads(out)["exit_code"] == expected_code
     if expected_code == 2 and not out:
         assert "error:" in err
@@ -400,6 +408,14 @@ def test_scope_help_delegates_unchanged(capsys, scope, legacy_main, legacy_argv)
     "flag_args,legacy_args",
     [
         (
+            ["-m", "runevidence.flagmark_cli", "--help"],
+            ["-m", "runevidence.cli", "--help"],
+        ),
+        (
+            ["-m", "runevidence.flagmark_cli", "--version"],
+            ["-m", "runevidence.cli", "--version"],
+        ),
+        (
             ["-m", "runevidence.flagmark_cli", "experiment", "--help"],
             ["-m", "runevidence.cli", "--help"],
         ),
@@ -437,6 +453,8 @@ def test_scope_help_delegates_unchanged(capsys, scope, legacy_main, legacy_argv)
         ),
     ],
     ids=[
+        "wrapper-help",
+        "wrapper-version",
         "experiment-help",
         "experiment-validate-json",
         "workspace-help",
@@ -474,6 +492,31 @@ def test_string_system_exit_prints_message_and_returns_one(
     assert code == 1
     assert out == ""
     assert err == "delegate refused\n"
+
+
+@pytest.mark.parametrize(
+    "exit_value,expected_code,expected_err",
+    [
+        (True, 1, ""),
+        (False, 0, ""),
+        ({"reason": "refused"}, 1, "{'reason': 'refused'}\n"),
+    ],
+    ids=["true", "false", "object"],
+)
+def test_system_exit_bool_and_non_int_codes(
+    capsys, monkeypatch, exit_value, expected_code, expected_err
+):
+    def fake_main(argv):
+        raise SystemExit(exit_value)
+
+    monkeypatch.setattr("runevidence.cli.main", fake_main)
+
+    code, out, err = _invoke_flagmark(["experiment", "validate", "somewhere"], capsys)
+
+    assert type(code) is int
+    assert code == expected_code
+    assert out == ""
+    assert err == expected_err
 
 
 def test_legacy_commands_behaviour_is_unchanged(experiment, capsys):
