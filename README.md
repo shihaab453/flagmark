@@ -35,7 +35,7 @@ Change the tuned run's recorded accuracy from `1.0` to `0.75`, then rerun the
 same command:
 
 ```bash
-sed -i 's/"accuracy": 1.0/"accuracy": 0.75/' /tmp/flagmark-demo/runs/tuned/metrics.json
+python -c 'from pathlib import Path; p = Path("/tmp/flagmark-demo/runs/tuned/metrics.json"); p.write_text(p.read_text().replace("\"accuracy\": 1.0", "\"accuracy\": 0.75"))'
 flagmark experiment validate /tmp/flagmark-demo
 ```
 
