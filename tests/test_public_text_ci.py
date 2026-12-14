@@ -740,7 +740,7 @@ def test_a_workflow_level_bash_function_override_fails_only_the_environment_pin(
     )
 
 
-def test_a_workflow_level_defaults_shell_fails_only_the_defaults_pin(
+def test_a_workflow_level_defaults_shell_fails_only_the_job_shape_pin(
     tmp_path: Path,
 ) -> None:
     path = scratch_workflow(
@@ -749,9 +749,9 @@ def test_a_workflow_level_defaults_shell_fails_only_the_defaults_pin(
         'defaults:\n  run:\n    shell: bash -c "{0} || true"',
     )
     assert failed_pins(path) == [PIN_SHAPE], (
-        "a workflow-level defaults.run.shell must fail the defaults pin and no "
-        "other pin, because every text pin still reads the two run bodies as "
-        "written"
+        "a workflow-level defaults.run.shell must fail the job-shape pin and "
+        "no other pin, because every text pin still reads the two run bodies "
+        "as written"
     )
 
 
@@ -815,7 +815,7 @@ def scratch_workflow_with_root_text(
     PERMISSION_MUTATIONS,
     ids=[row[0] for row in PERMISSION_MUTATIONS],
 )
-def test_job_permissions_wider_than_read_fail_only_the_defaults_pin(
+def test_job_permissions_wider_than_read_fail_only_the_job_shape_pin(
     tmp_path: Path, name: str, old: str, new: str
 ) -> None:
     # The key set says `permissions` is there; only the value says how much it
@@ -823,8 +823,8 @@ def test_job_permissions_wider_than_read_fail_only_the_defaults_pin(
     # text pin green, so the value is its own assertion.
     path = scratch_workflow_with_permissions(tmp_path, name, old, new)
     assert failed_pins(path) == [PIN_SHAPE], (
-        f"the permissions mutation {name!r} must fail the defaults and key-set "
-        f"pin and no other pin, because the job must grant only contents: read"
+        f"the permissions mutation {name!r} must fail the job-shape pin and no "
+        f"other pin, because the job must grant only contents: read"
     )
 
 
@@ -854,16 +854,15 @@ ROOT_PERMISSION_MUTATIONS = (
     ROOT_PERMISSION_MUTATIONS,
     ids=[row[0] for row in ROOT_PERMISSION_MUTATIONS],
 )
-def test_workflow_root_permissions_wider_than_read_fail_only_the_defaults_pin(
+def test_workflow_root_permissions_wider_than_read_fail_only_the_job_shape_pin(
     tmp_path: Path, name: str, old: str, new: str
 ) -> None:
     # A wider root token reaches every job that does not name its own, so the
     # header's no-write claim rests on this value.
     path = scratch_workflow_with_root_text(tmp_path, name, old, new)
     assert failed_pins(path) == [PIN_SHAPE], (
-        f"the root permissions mutation {name!r} must fail the defaults and "
-        f"key-set pin and no other pin, because the root must grant only "
-        f"contents: read"
+        f"the root permissions mutation {name!r} must fail the job-shape pin and "
+        f"no other pin, because the root must grant only contents: read"
     )
 
 
