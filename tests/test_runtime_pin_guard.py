@@ -16,7 +16,9 @@ report.
 
 from __future__ import annotations
 
+import _thread
 import ast
+import json
 import os
 import re
 import statistics
@@ -56,8 +58,8 @@ purge. Changes after the measured commits touch only the start-failure
 path, the worker-thread call path, the raw-start wrap and the chained
 previous-tracer local; the sixty pins are single-threaded, install no
 previous tracer and start no thread, so the module row stands (design
-section 11). The qualification counts were refreshed to 8,419 collected and
-8,183 selected, and this record, its meta-test and that refresh were added
+section 11). The qualification counts were refreshed to 8,428 collected and
+8,192 selected, and this record, its meta-test and that refresh were added
 after the runs.
 
 Commands, run from the arm root with the Python 3.14 venv interpreter:
@@ -1278,6 +1280,43 @@ def test_previous_tracer_gets_worker_call_events_before_and_after_the_phase(tmp_
 # --- raw thread starts and the failed-start purge -------------------------
 
 
+def _threading_raw_start_name() -> str:
+    """The name ``threading`` launches a raw worker through on this runtime.
+
+    3.13 replaced ``_start_new_thread`` with ``_start_joinable_thread``, so the
+    planted sources and their expected labels follow the running interpreter
+    instead of assuming one name exists.
+    """
+    for name in ("_start_new_thread", "_start_joinable_thread"):
+        if getattr(threading, name, None) is not None:
+            return name
+    raise AssertionError("this runtime has no threading raw-start attribute")
+
+
+THREADING_RAW_START = _threading_raw_start_name()
+THREADING_RAW_LABEL = f"threading.{THREADING_RAW_START}"
+
+
+def _raw_start_call(
+    name: str, module: str = "threading", target: str = "worker"
+) -> str:
+    """Planted source lines that launch ``target`` through ``module.name``.
+
+    Only the joinable form takes a handle, and only 3.13 and later expose one,
+    so the shape follows the runtime rather than a version number. A stand-in
+    for the joinable name on an older runtime accepts the same three arguments.
+    """
+    if name.endswith("joinable_thread"):
+        if getattr(_thread, "_ThreadHandle", None) is None:
+            return f"    {module}.{name}({target}, None, True)\n"
+        return (
+            "    handle = _thread._ThreadHandle()\n"
+            f"    {module}.{name}({target}, handle, True)\n"
+            "    handle.join()\n"
+        )
+    return f"    {module}.{name}({target}, ())\n"
+
+
 RAW_START_SOURCE = SWALLOW + '''
 def test_raw_thread_start():
     import _thread
@@ -1294,14 +1333,15 @@ def test_raw_thread_start():
 
 RAW_START_VIA_THREADING_SOURCE = SWALLOW + '''
 def test_raw_thread_start():
+    import _thread
+
     done = threading.Event()
 
     def worker():
         _swallow("raw-start")
         done.set()
 
-    threading._start_new_thread(worker, ())
-    done.wait(5)
+''' + _raw_start_call(THREADING_RAW_START) + '''    done.wait(5)
 '''
 
 RAW_START_INSIDE_START_SOURCE = SWALLOW + '''
@@ -1334,7 +1374,7 @@ def test_raw_thread_inside_start():
         (RAW_START_SOURCE, "_thread.start_new_thread", "test_raw_thread_start"),
         (
             RAW_START_VIA_THREADING_SOURCE,
-            "threading._start_new_thread",
+            THREADING_RAW_LABEL,
             "test_raw_thread_start",
         ),
         (
@@ -1352,6 +1392,203 @@ def test_raw_thread_start_swallow_fails_the_node(tmp_path, source, label, name):
     assert "trace integrity: tampered" in proc.stdout
     assert f"a worker was started with {label}, which no tracer reaches" in proc.stdout
     assert "swallowed AssertionError: 0" in proc.stdout
+
+
+# Every raw-start name the guard wraps, written out rather than read from the
+# guard so the collected count is the same on every runtime. An arm this
+# runtime lacks skips with the name it lacks; the reload node below drives the
+# absent names, so both shapes are covered wherever the suite runs.
+RAW_START_SITES = (
+    ("_thread", "start_new_thread"),
+    ("_thread", "start_new"),
+    ("_thread", "start_joinable_thread"),
+    ("threading", "_start_new_thread"),
+    ("threading", "_start_joinable_thread"),
+)
+
+RAW_START_SITE_SOURCE = SWALLOW + '''
+def test_raw_start_site():
+    import _thread
+
+    done = threading.Event()
+
+    def worker():
+        _swallow("raw-start-site")
+        done.set()
+
+%s    done.wait(5)
+'''
+
+
+@pytest.mark.parametrize(
+    "module,name",
+    RAW_START_SITES,
+    ids=[f"{module}.{name}" for module, name in RAW_START_SITES],
+)
+def test_every_wrapped_raw_start_is_recorded(tmp_path, module, name):
+    """A swallow in a worker started through any wrapped name fails the node.
+
+    ``_thread.start_new`` is a deprecated alias that is a distinct function
+    from ``_thread.start_new_thread``, and the joinable form is what 3.13's
+    ``Thread.start`` calls, so a guard that wrapped one name left the others as
+    a live evasion: the worker receives no tracer, the swallow leaves no event,
+    and the node stayed green with a tamper count of zero.
+    """
+    owner = {"_thread": _thread, "threading": threading}[module]
+    if getattr(owner, name, None) is None:
+        pytest.skip(f"this runtime has no {module}.{name}")
+    source = RAW_START_SITE_SOURCE % _raw_start_call(name, module)
+    proc = _run_tree(tmp_path, ["test_plant.py::test_raw_start_site"], source)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "trace integrity: tampered" in proc.stdout
+    assert (
+        f"a worker was started with {module}.{name}, which no tracer reaches"
+        in proc.stdout
+    )
+    assert "swallowed AssertionError: 0" in proc.stdout
+
+
+# A guard imported from a runtime that lacks a private name. 3.13 removed
+# ``threading._start_new_thread`` and the import read it directly, so every run
+# there died with an ``AttributeError`` before a node was collected.
+RELOAD_ABSENT_SOURCE = SWALLOW + '''
+import json
+
+
+def _record_attributes():
+    import _thread
+
+    with open("attributes.json", "w", encoding="utf-8") as handle:
+        json.dump(
+            {
+                "threading": sorted(dir(threading)),
+                "thread": sorted(dir(_thread)),
+            },
+            handle,
+        )
+
+
+def test_after_the_reload_swallow():
+    _record_attributes()
+    _swallow("reload-main")
+
+
+def test_after_the_reload_raw_start():
+    import _thread
+
+    done = threading.Event()
+
+    def worker():
+        done.set()
+
+%s
+    done.wait(5)
+    _record_attributes()
+'''
+
+RELOAD_ABSENT_CASES = {
+    "threading-legacy-absent": {
+        "setup": (
+            "    import _thread\n"
+            "    import importlib\n"
+            "    if hasattr(threading, '_start_new_thread'):\n"
+            "        del threading._start_new_thread\n"
+            "    threading._start_joinable_thread = lambda function, "
+            "handle=None, daemon=True: "
+            "_thread.start_new_thread(function, ())\n"
+            "    importlib.reload(guard)\n"
+        ),
+        "absent": (("threading", "_start_new_thread"),),
+        "raw": ("threading", "_start_joinable_thread"),
+    },
+    "threading-joinable-absent": {
+        "setup": (
+            "    import importlib\n"
+            "    if hasattr(threading, '_start_joinable_thread'):\n"
+            "        del threading._start_joinable_thread\n"
+            "    importlib.reload(guard)\n"
+        ),
+        "absent": (("threading", "_start_joinable_thread"),),
+        "raw": ("_thread", "start_new_thread"),
+    },
+    "thread-aliases-absent": {
+        "setup": (
+            "    import _thread\n"
+            "    import importlib\n"
+            "    for _absent in ('start_new', 'start_joinable_thread'):\n"
+            "        if hasattr(_thread, _absent):\n"
+            "            delattr(_thread, _absent)\n"
+            "    importlib.reload(guard)\n"
+        ),
+        "absent": (
+            ("thread", "start_new"),
+            ("thread", "start_joinable_thread"),
+        ),
+        "raw": ("_thread", "start_new_thread"),
+    },
+    "every-optional-absent": {
+        "setup": (
+            "    import _thread\n"
+            "    import importlib\n"
+            "    for _absent in ('start_new', 'start_joinable_thread'):\n"
+            "        if hasattr(_thread, _absent):\n"
+            "            delattr(_thread, _absent)\n"
+            "    for _absent in ('_start_new_thread', "
+            "'_start_joinable_thread'):\n"
+            "        if hasattr(threading, _absent):\n"
+            "            delattr(threading, _absent)\n"
+            "    importlib.reload(guard)\n"
+        ),
+        "absent": (
+            ("threading", "_start_new_thread"),
+            ("threading", "_start_joinable_thread"),
+            ("thread", "start_new"),
+            ("thread", "start_joinable_thread"),
+        ),
+        "raw": ("_thread", "start_new_thread"),
+    },
+}
+
+
+@pytest.mark.parametrize("case", sorted(RELOAD_ABSENT_CASES))
+def test_the_guard_imports_and_guards_with_a_private_start_name_absent(
+    tmp_path, case
+):
+    """A missing private name is read with ``getattr``, never imported or made.
+
+    Each case deletes one or more names, reloads the guard and runs two planted
+    nodes: the first swallows on the main thread, the second starts a worker
+    through a name the case keeps. A nonzero exit with a swallowed count of one
+    proves the reloaded guard still guards, the tamper label proves the
+    replacement name is wrapped, and the recorded attribute list proves the
+    deleted name was not created again by the phase. The two nodes are separate
+    because a tamper report is the failure it is shown with, so it masks a
+    swallow recorded in the same phase.
+    """
+    spec = RELOAD_ABSENT_CASES[case]
+    module, name = spec["raw"]
+    source = RELOAD_ABSENT_SOURCE % _raw_start_call(name, module)
+    proc = _run_tree(
+        tmp_path,
+        [
+            "test_plant.py::test_after_the_reload_swallow",
+            "test_plant.py::test_after_the_reload_raw_start",
+        ],
+        source,
+        extra_conftest=spec["setup"],
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "swallowed AssertionError: 1" in proc.stdout
+    assert (
+        f"a worker was started with {module}.{name}, which no tracer reaches"
+        in proc.stdout
+    )
+    assert "trace integrity: tampered" in proc.stdout
+    attributes = json.loads(
+        (tmp_path / "attributes.json").read_text(encoding="utf-8")
+    )
+    for owner, absent in spec["absent"]:
+        assert absent not in attributes[owner], (case, absent)
 
 
 MAIN_PURGE_SOURCE = SWALLOW + '''
@@ -1860,9 +2097,9 @@ def test_raw_start_rebind():
     ),
     "threading-raw-start-rebind": (
         "test_threading_raw_start_rebind",
-        '''
+        f'''
 def test_threading_raw_start_rebind():
-    threading._start_new_thread = None
+    threading.{THREADING_RAW_START} = None
 ''',
     ),
 }

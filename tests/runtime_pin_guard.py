@@ -40,12 +40,17 @@ Limits are recorded with the design and are not closed here:
   the guard is absent with no error. The meta-test's subprocess summary-line
   assertion is the only enforcement until a CI log check is approved;
 * a worker started with ``_thread.start_new_thread`` receives no tracer of its
-  own. The phase wraps that module attribute, and the same attribute on
-  ``threading``, so the call is recorded as a tamper and the node fails; nothing
-  executed inside that worker is attributed to the node. A saved alias taken
-  before the phase, such as ``from _thread import start_new_thread``, is not the
-  wrapped attribute, so a start through one is the one surviving raw-start
-  evasion and is recorded nowhere: that child is untraced and unproven;
+  own. The phase wraps every raw-start module attribute this runtime has: that
+  one, the deprecated ``_thread.start_new`` alias, the
+  ``_thread.start_joinable_thread`` underlying launch, and
+  ``threading._start_new_thread`` or, from 3.13, the
+  ``threading._start_joinable_thread`` that replaced it. A call through a
+  wrapped name is recorded as a tamper and the node fails; nothing executed
+  inside that worker is attributed to the node. A saved alias taken before the
+  phase, such as ``from _thread import start_new_thread``, is not the wrapped
+  attribute, so a start through one is the one surviving raw-start evasion and
+  is recorded nowhere: the child is untraced, no event from it reaches the
+  guard, and the unproven count does not move;
 * a thread start that raises after the operating system launched the thread but
   before the child's first trace event leaves the child unbound, because the
   guard decides "did it run" from its own first-event record. Its later
@@ -206,10 +211,8 @@ class _PhaseState:
     saved_thread_settrace: object
     saved_thread_start: object = None
     before_threads: set = field(default_factory=set)
-    saved_start_new_thread: object = None
-    saved_threading_start_new_thread: object = None
-    start_new_thread_wrapper: object = None
-    threading_start_new_thread_wrapper: object = None
+    saved_raw_starts: tuple = ()
+    raw_start_wrappers: tuple = ()
 
 
 _LOCK = threading.RLock()
@@ -249,13 +252,41 @@ _ORIGINAL_THREAD_START = threading.Thread.start
 # The code object of the real ``Thread.start``: the only launch of a raw thread
 # that a phase treats as its own coverage rather than an evasion.
 _ORIGINAL_THREAD_START_CODE = _ORIGINAL_THREAD_START.__code__
-_ORIGINAL_START_NEW_THREAD = _thread.start_new_thread
-# ``threading.Thread.start`` resolves this module attribute when it launches, so
-# a patched attribute is what a raw start through ``threading`` meets. A saved
-# alias of either function is not, and the docstring records that limit.
-_ORIGINAL_THREADING_START_NEW_THREAD = threading._start_new_thread
-_TRACE_BUSY = threading.local()
 _MISSING = object()
+# Every module attribute that launches a raw thread, with the ``_thread`` names
+# first. Each is read with ``getattr`` because a runtime may not have it: 3.13
+# replaced ``threading._start_new_thread`` with
+# ``threading._start_joinable_thread``, and the ``_thread`` joinable form does
+# not exist before 3.13. ``_thread.start_new`` is a deprecated alias that is a
+# distinct function from ``_thread.start_new_thread``, and each name launches a
+# worker with no tracer, so every present name is wrapped on its own. A saved
+# alias of one is not, and the docstring records that limit.
+_RAW_START_NAMES = (
+    (_thread, ("start_new_thread", "start_new", "start_joinable_thread")),
+    (threading, ("_start_new_thread", "_start_joinable_thread")),
+)
+
+
+def _present_raw_starts() -> tuple[tuple[object, str, object], ...]:
+    """The raw-start attributes this runtime has, as (module, name, function).
+
+    A name the runtime lacks is skipped, never imported and never created, so
+    the module imports on every runtime the suite runs on. Only an absent
+    attribute is skipped: a name a runtime has is wrapped whatever it holds, so
+    a value rebound outside a phase still fails closed. A phase reads the set
+    again when it starts, so it saves and restores what the attributes hold then
+    rather than a value captured at import.
+    """
+    sites: list[tuple[object, str, object]] = []
+    for owner, names in _RAW_START_NAMES:
+        for name in names:
+            function = getattr(owner, name, _MISSING)
+            if function is not _MISSING:
+                sites.append((owner, name, function))
+    return tuple(sites)
+
+
+_TRACE_BUSY = threading.local()
 
 
 def _scope_of(filename: str) -> bool:
@@ -612,16 +643,19 @@ def _start_new_thread_wrapper(label: str, original):
     rather than changing what the code under test does. Nothing executed inside
     that worker can be attributed to the node, so this record is the whole of
     the guard's answer to it.
+
+    Arguments are forwarded unchanged, because the wrapped names do not share a
+    signature: ``start_new_thread`` and ``start_new`` take a function and an
+    argument tuple with an optional keyword mapping, while the joinable form
+    takes a function, a thread handle and a daemon flag.
     """
 
-    def wrapper(function, args, kwargs=_MISSING):
+    def wrapper(*args, **kwargs):
         if sys._getframe(1).f_code is not _ORIGINAL_THREAD_START_CODE:
             _record_tamper(
                 f"a worker was started with {label}, which no tracer reaches"
             )
-        if kwargs is _MISSING:
-            return original(function, args)
-        return original(function, args, kwargs)
+        return original(*args, **kwargs)
 
     return wrapper
 
@@ -750,14 +784,10 @@ class _Phase:
         )
         state.sys_wrapper = _sys_settrace_wrapper(state)
         state.thread_wrapper = _thread_settrace_wrapper(state)
-        state.saved_start_new_thread = _thread.start_new_thread
-        state.saved_threading_start_new_thread = threading._start_new_thread
-        state.start_new_thread_wrapper = _start_new_thread_wrapper(
-            "_thread.start_new_thread", state.saved_start_new_thread
-        )
-        state.threading_start_new_thread_wrapper = _start_new_thread_wrapper(
-            "threading._start_new_thread",
-            state.saved_threading_start_new_thread,
+        state.saved_raw_starts = _present_raw_starts()
+        state.raw_start_wrappers = tuple(
+            _start_new_thread_wrapper(f"{owner.__name__}.{name}", function)
+            for owner, name, function in state.saved_raw_starts
         )
         _CURRENT["nodeid"] = nodeid
         _CURRENT["phase"] = self.phase
@@ -774,8 +804,10 @@ class _Phase:
         sys.settrace = state.sys_wrapper
         threading.settrace = state.thread_wrapper
         threading.Thread.start = _thread_start_wrapper(state)
-        _thread.start_new_thread = state.start_new_thread_wrapper
-        threading._start_new_thread = state.threading_start_new_thread_wrapper
+        for (owner, name, _function), wrapper in zip(
+            state.saved_raw_starts, state.raw_start_wrappers
+        ):
+            setattr(owner, name, wrapper)
         self.state = state
         return state
 
@@ -788,17 +820,13 @@ class _Phase:
             _record_tamper("the sys.settrace module attribute was rebound")
         if threading.settrace is not state.thread_wrapper:
             _record_tamper("the threading.settrace module attribute was rebound")
-        if _thread.start_new_thread is not state.start_new_thread_wrapper:
-            _record_tamper(
-                "the _thread.start_new_thread module attribute was rebound"
-            )
-        if (
-            threading._start_new_thread
-            is not state.threading_start_new_thread_wrapper
+        for (owner, name, _function), wrapper in zip(
+            state.saved_raw_starts, state.raw_start_wrappers
         ):
-            _record_tamper(
-                "the threading._start_new_thread module attribute was rebound"
-            )
+            if getattr(owner, name, None) is not wrapper:
+                _record_tamper(
+                    f"the {owner.__name__}.{name} module attribute was rebound"
+                )
         if sys.gettrace() is not state.dispatcher:
             _record_tamper("the main thread tracer is not the guard dispatcher")
         after_threads = set(threading.enumerate())
@@ -838,8 +866,10 @@ class _Phase:
         sys.settrace = state.saved_sys_settrace
         threading.settrace = state.saved_thread_settrace
         threading.Thread.start = state.saved_thread_start
-        _thread.start_new_thread = state.saved_start_new_thread
-        threading._start_new_thread = state.saved_threading_start_new_thread
+        for (owner, name, function), _wrapper in zip(
+            state.saved_raw_starts, state.raw_start_wrappers
+        ):
+            setattr(owner, name, function)
         _ORIGINAL_SYS_SETTRACE(state.previous_main)
         _ORIGINAL_THREAD_SETTRACE(state.previous_thread)
         _CURRENT["nodeid"] = None
