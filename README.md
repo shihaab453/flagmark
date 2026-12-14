@@ -135,6 +135,8 @@ verdict CLI remains experimental, with a read-only readiness preflight.
 Documentation:
 
 - [Full CLI reference, routes, flags and exit codes](docs/cli-reference.md)
+- [Release notes for 0.2.0a1](docs/release-notes-0.2.0a1.md)
+- [Migrating to FlagMark](docs/migration-to-flagmark.md)
 - [Manifest and schema reference, schemas 0.1 to 0.11](docs/manifest-and-schemas.md)
 - [Limits, platform behaviour, machine-readable output and non-goals](docs/limits-and-platform.md)
 - [Adapters and how to write one](docs/adapters.md)
