@@ -1521,7 +1521,13 @@ def test_the_core_is_private_and_not_re_exported():
     assert hasattr(workspace_module, "_load_workspace_core")
     assert workspace_module._load_workspace_core.__name__.startswith("_")
     assert not hasattr(runevidence, "_load_workspace_core")
-    for relative in ("README.md", "docs/rungraph-workspace.md"):
+    for relative in (
+        "README.md",
+        "docs/rungraph-workspace.md",
+        "docs/cli-reference.md",
+        "docs/manifest-and-schemas.md",
+        "docs/limits-and-platform.md",
+    ):
         text = (REPO / relative).read_text(encoding="utf-8")
         assert "_load_workspace_core" not in text
         assert "manifests=False" not in text

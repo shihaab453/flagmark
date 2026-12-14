@@ -706,7 +706,7 @@ step fails, `init` exits 2 and the existing manifest is left as it was; a
 partly written backup is removed. Backups at the experiment root are never
 tracked as artifacts or reported as untracked files. To restore one, copy
 it over `runevidence.json`. `migrate` uses the same backup generation and reuse
-scheme; see [Migrating a manifest to 0.2](#migrating-a-manifest-to-02).
+scheme; see [Migrating a manifest to 0.2](manifest-and-schemas.md#migrating-a-manifest-to-02).
 
 
 ## What it checks

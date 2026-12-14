@@ -272,6 +272,80 @@ def test_readme_has_the_six_front_door_elements_and_migration_note():
     assert MIGRATION_NOTE in LIMITS_REFERENCE
 
 
+def _markdown_headings(text: str) -> list[str]:
+    headings: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if re.match(r"^\s*(?:```|~~~)", line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = re.match(r"^#{1,6}\s+(.*?)\s*$", line)
+        if match is not None:
+            headings.append(match.group(1))
+    return headings
+
+
+def _github_slug(heading: str) -> str:
+    text = heading.strip().lower()
+    text = re.sub(r"[^\w\s-]", "", text)
+    return re.sub(r"\s", "-", text)
+
+
+def test_public_markdown_relative_links_and_anchors_resolve():
+    pages = [
+        REPO / "README.md",
+        REPO / "docs" / "cli-reference.md",
+        REPO / "docs" / "manifest-and-schemas.md",
+        REPO / "docs" / "limits-and-platform.md",
+        REPO / "docs" / "adapters.md",
+    ]
+    heading_cache: dict[Path, set[str]] = {}
+    problems: list[str] = []
+    checked = 0
+
+    def slugs(path: Path) -> set[str]:
+        if path not in heading_cache:
+            text = path.read_text(encoding="utf-8")
+            heading_cache[path] = {
+                _github_slug(heading) for heading in _markdown_headings(text)
+            }
+        return heading_cache[path]
+
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        in_fence = False
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if re.match(r"^\s*(?:```|~~~)", line):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            visible = re.sub(r"`[^`]*`", "", line)
+            for match in re.finditer(r"\[[^\]]*\]\(([^)\s]+)\)", visible):
+                target = match.group(1)
+                if target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                if "#" not in target:
+                    continue
+                rel_path, anchor = target.split("#", 1)
+                target_path = page if rel_path == "" else (page.parent / rel_path)
+                checked += 1
+                if not target_path.is_file():
+                    problems.append(
+                        f"{page.relative_to(REPO)}:{lineno}: {target} has no target file"
+                    )
+                    continue
+                if anchor not in slugs(target_path):
+                    problems.append(
+                        f"{page.relative_to(REPO)}:{lineno}: {target} has no matching heading"
+                    )
+
+    assert checked > 0, "no relative markdown anchors were checked"
+    assert not problems, "unresolved markdown anchors:\n" + "\n".join(problems)
+
+
 def test_every_public_route_flag_is_named_in_the_reference():
     import argparse
 
