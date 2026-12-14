@@ -12,12 +12,15 @@ Directory hashing keeps refusing only the manifest names.
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
+from runevidence.adapters.generic import GenericAdapter
 from runevidence.cli import main
 from runevidence.directory_hashing import DirectoryRecordError, check_member_path
 from runevidence.models import (
+    backup_generation,
     is_excluded_at_discovery,
     is_own_file,
     is_workspace_file,
@@ -66,6 +69,41 @@ def test_directory_hashing_still_protects_only_the_manifest_names():
         assert excinfo.value.reason == "protected-name"
     for name in (WORKSPACE, WORKSPACE + ".bak", "sub/" + WORKSPACE):
         assert check_member_path(name) == name.encode("ascii")
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        WORKSPACE + "\n",
+        WORKSPACE + ".bak\n",
+        WORKSPACE + ".bak.2\n",
+        MANIFEST + ".bak\n",
+    ],
+)
+def test_a_trailing_newline_is_not_part_of_a_root_name(rel):
+    assert is_workspace_file(rel) is False
+    assert is_own_file(rel) is False
+    assert is_excluded_at_discovery(rel) is False
+    assert backup_generation(rel) is None
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows forbids control characters in file names"
+)
+def test_generic_records_files_whose_names_end_in_a_newline(tmp_path):
+    root = tmp_path / "experiment"
+    root.mkdir()
+    (root / "data.csv").write_text("loss\n0.5\n", encoding="utf-8")
+    names = (WORKSPACE + "\n", WORKSPACE + ".bak\n", MANIFEST + ".bak\n")
+    for name in names:
+        (root / name).write_text("literal\n", encoding="utf-8")
+
+    adapter = GenericAdapter()
+    discovery = adapter.discover(root)
+    assert set(discovery.files) == {"data.csv", *names}
+
+    manifest = adapter.extract(root, discovery, project_id="p", project_name="P")
+    assert {artifact.path for artifact in manifest.artifacts} == set(discovery.files)
 
 
 def test_generic_init_and_inspect_omit_the_workspace_document(tmp_path, capsys):

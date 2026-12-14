@@ -97,7 +97,7 @@ BACKUP_FILENAME = MANIFEST_FILENAME + ".bak"  # written by `init --force`
 # `init --force` never overwrites an earlier backup. The first one is
 # runevidence.json.bak (generation 1); later ones are runevidence.json.bak.2,
 # runevidence.json.bak.3, and so on. Nothing is ever deleted automatically.
-_BACKUP_RE = re.compile(r"^" + re.escape(BACKUP_FILENAME) + r"(?:\.([1-9][0-9]*))?$")
+_BACKUP_RE = re.compile(r"^" + re.escape(BACKUP_FILENAME) + r"(?:\.([1-9][0-9]*))?\Z")
 
 
 def backup_generation(name: str) -> Optional[int]:
@@ -120,7 +120,7 @@ def is_own_file(rel: str) -> bool:
 # rungraph.json.bak.N. The value is shared with the workspace layer.
 WORKSPACE_FILENAME = "rungraph.json"
 _WORKSPACE_BACKUP_RE = re.compile(
-    r"^" + re.escape(WORKSPACE_FILENAME) + r"(?:\.bak(?:\.[1-9][0-9]*)?)?$"
+    r"^" + re.escape(WORKSPACE_FILENAME) + r"(?:\.bak(?:\.[1-9][0-9]*)?)?\Z"
 )
 
 
