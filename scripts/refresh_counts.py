@@ -55,9 +55,15 @@ records. That exclusion is for a report the checkout does not track yet: a
 report path the checkout does track must be unmodified, because a tracked
 change would otherwise exempt itself from the dirty rule by being named as the
 report, and a modified file could stand in for the run the line describes. That
-name is asked for as a literal path, ``:(literal)``, so a report called
-``:report.xml`` is found by its own name instead of being read as git pathspec
-magic and matching nothing.
+name is asked for as a bare path with ``GIT_LITERAL_PATHSPECS=1`` forced in the
+environment of that one ``git status`` call, so a report called ``:report.xml``
+is found by its own name instead of being read as git pathspec magic and
+matching nothing, under any setting the caller already has. That force is what
+makes it hold under every setting: with ``GIT_LITERAL_PATHSPECS=1`` already set,
+git does not read a ``:(literal)`` prefix as magic at all, so a bare path is the
+only form that stays literal either way. An incompatible global setting beside
+it, such as ``GIT_GLOB_PATHSPECS=1``, makes git fail the call and that failure
+refuses the record by name.
 Ignored paths are read with
 ``git ls-files --others --ignored --exclude-standard``, which recurses into an
 ignored directory; ``git status --ignored=matching`` reports such a directory
@@ -525,7 +531,8 @@ def _declared_encoding(path: Path) -> str | None:
     message is carried either way.
     """
     try:
-        head = path.open("rb").read(512)
+        with path.open("rb") as handle:
+            head = handle.read(512)
     except OSError:
         return None
     match = _DECLARED_ENCODING.search(head)
@@ -824,18 +831,39 @@ class TreeStatus:
     modified_reports: list[str] = dataclasses.field(default_factory=list)
 
 
+def _literal_pathspec_env() -> dict[str, str]:
+    """The caller's environment with git's pathspec globbing turned off.
+
+    The report name is handed to git as a bare path, so git has to read every
+    character of it as the path itself: a name starting with a colon would
+    otherwise be read as pathspec magic, and a name carrying ``*``, ``?`` or
+    ``[`` as a pattern. Setting ``GIT_LITERAL_PATHSPECS`` for this one call
+    makes that true whatever the caller's environment says. The other way
+    round does not work: when the caller already sets
+    ``GIT_LITERAL_PATHSPECS=1``, git stops reading the ``:(literal)`` prefix as
+    magic and looks for a file whose name starts with ``:(literal)``, so a bare
+    path is the only form that stays literal under both settings. An
+    incompatible global setting, such as ``GIT_GLOB_PATHSPECS=1`` beside the
+    forced ``GIT_LITERAL_PATHSPECS=1``, makes git refuse the call outright;
+    that refusal is surfaced as the named error and never as an acceptance.
+    """
+    env = dict(os.environ)
+    env["GIT_LITERAL_PATHSPECS"] = "1"
+    return env
+
+
 def _tracked_change(top: Path, relative: str) -> bool:
     """Whether git reports a tracked change at ``relative`` in the checkout.
 
     Untracked files are left out, so this asks only about the file the checkout
     records. A rename is reported against both names, so a report path that is
     the destination of a rename is found here as well. The name is passed as a
-    literal pathspec, ``:(literal)``, so git reads every character of it as the
-    path itself: a name starting with a colon would otherwise be read as
-    pathspec magic, and a name carrying ``*``, ``?`` or ``[`` as a pattern, so a
-    report called ``:report.xml`` would match nothing, look unmodified, and
-    exempt its own change. A failed ``git status`` refuses the record instead of
-    passing it.
+    bare path under an environment that forces ``GIT_LITERAL_PATHSPECS=1``, so
+    git reads every character of it as the path itself, and it does so whatever
+    the caller's environment sets; see ``_literal_pathspec_env`` for why the
+    environment and not the ``:(literal)`` prefix carries that rule. A failed
+    ``git status``, including one an incompatible global pathspec setting
+    causes, refuses the record instead of passing it.
     """
     completed = subprocess.run(
         [
@@ -847,10 +875,11 @@ def _tracked_change(top: Path, relative: str) -> bool:
             "-z",
             "--untracked-files=no",
             "--",
-            f":(literal){relative}",
+            relative,
         ],
         capture_output=True,
         check=False,
+        env=_literal_pathspec_env(),
     )
     if completed.returncode != 0:
         raise CountError(

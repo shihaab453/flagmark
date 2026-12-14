@@ -19,7 +19,10 @@ link inside ``.venv``, a root pytest.ini, a change outside the ``--root``
 directory, a second record at a subdirectory root over already-edited count
 pages, the allowed paths, a report the checkout tracks and has not changed, the
 refused report the checkout tracks and has changed, a refused tracked report
-whose own name is git pathspec magic, and a green record on a clean tree. The
+whose own name is git pathspec magic, both of those refusals when the caller
+already forces literal pathspecs, a named refusal when a caller's global glob
+pathspec setting is incompatible with the forced literal one, and a green
+record on a clean tree. The
 tree rule runs in the CLI entry point, so every node drives the tool as a child
 process and checks that no page byte changed on a refusal.
 """
@@ -174,13 +177,17 @@ def _load(name: str, path: Path):
     return module
 
 
-def _env() -> dict[str, str]:
+def _env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
     env["GIT_NO_LAZY_FETCH"] = "1"
+    if extra is not None:
+        env.update(extra)
     return env
 
 
-def _run(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+def _run(
+    root: Path, *arguments: str, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(REFRESH_COUNTS), "--root", str(root), *arguments],
         cwd=root,
@@ -188,7 +195,7 @@ def _run(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
         text=True,
         timeout=300,
         check=False,
-        env=_env(),
+        env=_env(extra_env),
     )
 
 
@@ -423,26 +430,27 @@ def test_one_suite_cannot_hide_a_negative_subtest_total(tmp_path):
     assert _pages(root) == before
 
 
-# Every declared encoding this reader cannot use, with the parser's own reason.
-# The kinds differ: an unknown name raises LookupError, a multi-byte encoding
-# the parser cannot produce through this reader raises ValueError, and a codec
-# that is not a text decoding raises UnicodeError. All three are refusals.
+# Every declared encoding this reader cannot use. The kinds differ: an unknown
+# name raises LookupError, a multi-byte encoding the parser cannot produce
+# through this reader raises ValueError, and a codec that is not a text decoding
+# raises UnicodeError. All three are refusals. The parser's own wording is not
+# pinned, because it names internals that differ between Python versions and
+# between codecs; only the named refusal, a non-empty reason after it, and the
+# rule sentence that follows are stable.
 UNUSABLE_ENCODINGS = [
-    ("latin-9", "unknown encoding: latin-9"),
-    ("utf-32", "multi-byte encodings are not supported"),
-    ("big5", "multi-byte encodings are not supported"),
-    ("shift_jis", "multi-byte encodings are not supported"),
-    ("utf-7", "multi-byte encodings are not supported"),
-    ("undefined", "undefined encoding"),
-    ("idna", "Unsupported error handling replace"),
-    ("punycode", "can't decode byte"),
+    "latin-9",
+    "utf-32",
+    "big5",
+    "shift_jis",
+    "utf-7",
+    "undefined",
+    "idna",
+    "punycode",
 ]
 
 
-@pytest.mark.parametrize(("encoding", "reason"), UNUSABLE_ENCODINGS)
-def test_a_report_with_an_unusable_encoding_is_refused_by_name(
-    tmp_path, encoding, reason
-):
+@pytest.mark.parametrize("encoding", UNUSABLE_ENCODINGS)
+def test_a_report_with_an_unusable_encoding_is_refused_by_name(tmp_path, encoding):
     """Every unusable declared encoding is a named refusal, never a traceback."""
     root = tmp_path / "repo"
     root.mkdir()
@@ -453,15 +461,21 @@ def test_a_report_with_an_unusable_encoding_is_refused_by_name(
     result = _run(root, "--record", str(report))
 
     assert result.returncode == 2
-    assert (
+    prefix = (
         f"its XML declaration names the encoding {encoding}, which this reader "
-        f"cannot use" in result.stdout
+        f"cannot use ("
     )
-    assert reason in result.stdout
+    assert prefix in result.stdout
+    # A non-empty parser reason sits in the parentheses. Its wording belongs to
+    # the running Python, so only its presence is checked.
+    reason = result.stdout.split(prefix, 1)[1].split(")", 1)[0]
+    assert reason.strip()
+    assert "a report is read only when Python and its XML parser" in result.stdout
     assert "write it with UTF-8 or without an encoding declaration" in result.stdout
     assert "Traceback" not in result.stdout
     assert "Traceback" not in result.stderr
     assert _pages(root) == before
+
 
 
 def test_a_report_whose_declaration_is_supported_still_records(tmp_path):
@@ -1122,6 +1136,86 @@ def test_a_modified_tracked_report_named_with_pathspec_magic_is_refused(tmp_path
     assert result.returncode == 2
     assert "the report path is a tracked file with uncommitted changes" in result.stdout
     assert ":report.xml" in result.stdout
+    assert _pages(root) == before
+
+
+def test_a_modified_tracked_report_is_refused_under_a_literal_pathspec_environment(
+    tmp_path,
+):
+    """A caller's GIT_LITERAL_PATHSPECS=1 cannot hide a modified tracked report."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(root, GREEN_REPORT, "report.xml")
+    _commit(root, "report")
+    report.write_text(GREEN_REPORT + "\n", encoding="utf-8")
+    before = _pages(root)
+
+    result = _run(
+        root,
+        "--record",
+        str(report),
+        extra_env={"GIT_LITERAL_PATHSPECS": "1"},
+    )
+
+    assert result.returncode == 2
+    assert "the report path is a tracked file with uncommitted changes" in result.stdout
+    assert "report.xml" in result.stdout
+    assert _pages(root) == before
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="a leading colon is a reserved Windows file name"
+)
+def test_a_modified_tracked_report_named_with_pathspec_magic_is_refused_under_a_literal_pathspec_environment(
+    tmp_path,
+):
+    """A literal-pathspec environment cannot hide a report named ``:report.xml``."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(root, GREEN_REPORT, ":report.xml")
+    _commit(root, "report")
+    report.write_text(GREEN_REPORT + "\n", encoding="utf-8")
+    before = _pages(root)
+
+    result = _run(
+        root,
+        "--record",
+        str(report),
+        extra_env={"GIT_LITERAL_PATHSPECS": "1"},
+    )
+
+    assert result.returncode == 2
+    assert "the report path is a tracked file with uncommitted changes" in result.stdout
+    assert ":report.xml" in result.stdout
+    assert _pages(root) == before
+
+
+def test_an_incompatible_glob_pathspec_setting_refuses_the_record_by_name(tmp_path):
+    """An incompatible global pathspec setting is a named refusal, not a record."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(root, GREEN_REPORT, "report.xml")
+    _commit(root, "report")
+    report.write_text(GREEN_REPORT + "\n", encoding="utf-8")
+    before = _pages(root)
+
+    result = _run(
+        root,
+        "--record",
+        str(report),
+        extra_env={"GIT_LITERAL_PATHSPECS": "1", "GIT_GLOB_PATHSPECS": "1"},
+    )
+
+    assert result.returncode == 2
+    assert "cannot read git status for report.xml" in result.stdout
+    # git's own reason is carried through, whatever wording that version uses.
+    assert "pathspec" in result.stdout
+    assert "1 passed, 0 skipped" not in result.stdout
+    assert "Traceback" not in result.stdout
+    assert "Traceback" not in result.stderr
     assert _pages(root) == before
 
 
