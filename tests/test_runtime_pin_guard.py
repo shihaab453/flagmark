@@ -24,6 +24,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -52,10 +53,11 @@ alternate: pair 1 untraced then traced, pair 2 traced then untraced,
 and so on. Suite and scale rows were measured at b5c7e3dd; the
 decomposition row was re-measured at 3fc30f7e after the start-failure
 purge. Changes after the measured commits touch only the start-failure
-path and worker-thread call events; the sixty pins are single-threaded
-and execute neither, so the module row stands (design section 11). The
-qualification counts were refreshed to 8,406 collected and 8,170
-selected, and this record, its meta-test and that refresh were added
+path, the worker-thread call path, the raw-start wrap and the chained
+previous-tracer local; the sixty pins are single-threaded, install no
+previous tracer and start no thread, so the module row stands (design
+section 11). The qualification counts were refreshed to 8,419 collected and
+8,183 selected, and this record, its meta-test and that refresh were added
 after the runs.
 
 Commands, run from the arm root with the Python 3.14 venv interpreter:
@@ -1273,6 +1275,352 @@ def test_previous_tracer_gets_worker_call_events_before_and_after_the_phase(tmp_
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
+# --- raw thread starts and the failed-start purge -------------------------
+
+
+RAW_START_SOURCE = SWALLOW + '''
+def test_raw_thread_start():
+    import _thread
+
+    done = threading.Event()
+
+    def worker():
+        _swallow("raw-start")
+        done.set()
+
+    _thread.start_new_thread(worker, ())
+    done.wait(5)
+'''
+
+RAW_START_VIA_THREADING_SOURCE = SWALLOW + '''
+def test_raw_thread_start():
+    done = threading.Event()
+
+    def worker():
+        _swallow("raw-start")
+        done.set()
+
+    threading._start_new_thread(worker, ())
+    done.wait(5)
+'''
+
+RAW_START_INSIDE_START_SOURCE = SWALLOW + '''
+class RawStarting(threading.Event):
+    def is_set(self):
+        import _thread
+
+        done = threading.Event()
+
+        def worker():
+            _swallow("raw-inside-start")
+            done.set()
+
+        _thread.start_new_thread(worker, ())
+        done.wait(5)
+        return super().is_set()
+
+
+def test_raw_thread_inside_start():
+    thread = threading.Thread(target=lambda: time.sleep(0.05))
+    thread._started = RawStarting()
+    thread.start()
+    thread.join(5)
+'''
+
+
+@pytest.mark.parametrize(
+    "source,label,name",
+    [
+        (RAW_START_SOURCE, "_thread.start_new_thread", "test_raw_thread_start"),
+        (
+            RAW_START_VIA_THREADING_SOURCE,
+            "threading._start_new_thread",
+            "test_raw_thread_start",
+        ),
+        (
+            RAW_START_INSIDE_START_SOURCE,
+            "_thread.start_new_thread",
+            "test_raw_thread_inside_start",
+        ),
+    ],
+    ids=["thread-module", "threading-module", "inside-start"],
+)
+def test_raw_thread_start_swallow_fails_the_node(tmp_path, source, label, name):
+    pin = [f"test_plant.py::{name}"]
+    proc = _run_tree(tmp_path, pin, source)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "trace integrity: tampered" in proc.stdout
+    assert f"a worker was started with {label}, which no tracer reaches" in proc.stdout
+    assert "swallowed AssertionError: 0" in proc.stdout
+
+
+MAIN_PURGE_SOURCE = SWALLOW + '''
+def test_main_thread_failed_start():
+    _swallow("main-purge")
+    with pytest.raises(RuntimeError):
+        threading.current_thread().start()
+    assert True
+'''
+
+
+def test_main_thread_failed_start_does_not_erase_a_swallow(tmp_path):
+    pin = ["test_plant.py::test_main_thread_failed_start"]
+    proc = _run_tree(tmp_path, pin, MAIN_PURGE_SOURCE)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "swallowed AssertionError: 1" in proc.stdout
+    assert "exception: AssertionError('main-purge" in proc.stdout
+    assert "unproven: 0" in proc.stdout
+
+
+# --- a detached previous local is cleared ---------------------------------
+
+
+DETACHED_COUNTER = '''
+STATE = {"armed": False, "seen": [], "repeat": []}
+
+
+def tracer(frame, event, arg):
+    return local
+
+
+def local(frame, event, arg):
+    if not STATE["armed"]:
+        return local
+    if not frame.f_code.co_filename.endswith("test_plant.py"):
+        return local
+    if frame in STATE["seen"]:
+        STATE["repeat"].append([frame.f_code.co_name, event])
+        return None
+    STATE["seen"].append(frame)
+    return None
+'''
+
+DETACHED_SOURCE = '''
+import counter
+
+
+def _reset():
+    counter.STATE["armed"] = False
+    counter.STATE["seen"].clear()
+    counter.STATE["repeat"].clear()
+
+
+def _nested_call():
+    return 1
+
+
+def test_previous_local_detaches():
+    _reset()
+    counter.STATE["armed"] = True
+    _nested_call()
+    counter.STATE["armed"] = False
+    assert counter.STATE["seen"], "the previous tracer never saw a frame"
+    assert counter.STATE["repeat"] == [], "the previous tracer was called again"
+'''
+
+DETACHED_WORKER_SOURCE = '''
+import counter
+
+
+def _reset():
+    counter.STATE["armed"] = False
+    counter.STATE["seen"].clear()
+    counter.STATE["repeat"].clear()
+
+
+def _worker_nested():
+    return 1
+
+
+def _worker():
+    counter.STATE["armed"] = True
+    _worker_nested()
+    counter.STATE["armed"] = False
+
+
+def test_worker_previous_local_detaches():
+    _reset()
+    thread = threading.Thread(target=_worker)
+    thread.start()
+    thread.join(5)
+    assert counter.STATE["seen"], "the previous tracer never saw a frame"
+    assert counter.STATE["repeat"] == [], "the previous tracer was called again"
+'''
+
+DETACHED_CONFTEST = (
+    "    import counter\n"
+    "    sys.settrace(counter.tracer)\n"
+    "    threading.settrace(counter.tracer)\n"
+)
+
+
+def test_previous_local_is_cleared_when_it_returns_none(tmp_path):
+    (tmp_path / "counter.py").write_text(DETACHED_COUNTER, encoding="utf-8")
+    pin = ["test_plant.py::test_previous_local_detaches"]
+    proc = _run_tree(
+        tmp_path, pin, DETACHED_SOURCE, extra_conftest=DETACHED_CONFTEST
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "unproven: 0" in proc.stdout
+
+
+def test_worker_previous_local_is_cleared_when_it_returns_none(tmp_path):
+    (tmp_path / "counter.py").write_text(DETACHED_COUNTER, encoding="utf-8")
+    pin = ["test_plant.py::test_worker_previous_local_detaches"]
+    proc = _run_tree(
+        tmp_path, pin, DETACHED_WORKER_SOURCE, extra_conftest=DETACHED_CONFTEST
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "unproven: 0" in proc.stdout
+
+
+# --- removal proofs for the two bypasses and the clearing -----------------
+
+RAW_RECORD_OLD = '''        if sys._getframe(1).f_code is not _ORIGINAL_THREAD_START_CODE:
+            _record_tamper(
+                f"a worker was started with {label}, which no tracer reaches"
+            )
+'''
+MAIN_PURGE_OLD = '''        if thread is threading.main_thread():
+            # The main thread is not a worker: every phase's main-thread events
+            # are bound to it directly, and a start call on it can only raise.
+            # Binding it here would put the main thread's own evidence in reach
+            # of the failed-start purge below, which is how a caught
+            # ``RuntimeError`` from ``threading.current_thread().start()`` used
+            # to delete a swallow the node had already raised.
+            return _ORIGINAL_THREAD_START(thread, *args, **kwargs)
+'''
+MAIN_PURGE_NEW = '''        if False:
+            return _ORIGINAL_THREAD_START(thread, *args, **kwargs)
+'''
+SEEN_PURGE_OLD = '''                started = thread in _THREAD_SEEN
+'''
+SEEN_PURGE_NEW = '''                started = False
+'''
+CHAINED_CLEAR_OLD = '''                # A None local means the previous tracer has stopped tracing
+                # this frame. Keep calling it and every later event in the
+                # frame reaches a tracer that already detached, which is not
+                # the contract the previous tracer signed up for.
+                state["previous"] = None
+'''
+CHAINED_CLEAR_NEW = '''                pass
+'''
+WORKER_CLEAR_OLD = '''            if result is None:
+                # Same contract as ``_chained``: a None local has detached from
+                # this frame, so it is cleared rather than called again.
+                state["previous"] = None
+'''
+WORKER_CLEAR_NEW = '''            if result is None:
+                pass
+'''
+
+
+@dataclass(frozen=True)
+class _Removal:
+    source: str
+    pin: tuple[str, ...]
+    old: str
+    new: str
+    code: int
+    contains: tuple[str, ...]
+
+
+REMOVALS = [
+    pytest.param(
+        _Removal(
+            RAW_START_SOURCE,
+            ("test_plant.py::test_raw_thread_start",),
+            RAW_RECORD_OLD,
+            "",
+            0,
+            ("swallowed AssertionError: 0", "tamper: 0", "unproven: 0"),
+        ),
+        id="raw-start-record",
+    ),
+    pytest.param(
+        _Removal(
+            MAIN_PURGE_SOURCE,
+            ("test_plant.py::test_main_thread_failed_start",),
+            MAIN_PURGE_OLD,
+            MAIN_PURGE_NEW,
+            0,
+            ("swallowed AssertionError: 0", "event from a thread whose start failed"),
+        ),
+        id="main-thread-purge",
+    ),
+    pytest.param(
+        _Removal(
+            WAIT_RAISES_SOURCE,
+            ("test_plant.py::test_start_that_fails_while_running",),
+            SEEN_PURGE_OLD,
+            SEEN_PURGE_NEW,
+            0,
+            ("swallowed AssertionError: 0", "event from a thread whose start failed"),
+        ),
+        id="seen-thread-purge",
+    ),
+    pytest.param(
+        _Removal(
+            DETACHED_SOURCE,
+            ("test_plant.py::test_previous_local_detaches",),
+            CHAINED_CLEAR_OLD,
+            CHAINED_CLEAR_NEW,
+            1,
+            ("the previous tracer was called again",),
+        ),
+        id="chained-local-clear",
+    ),
+    pytest.param(
+        _Removal(
+            DETACHED_WORKER_SOURCE,
+            ("test_plant.py::test_worker_previous_local_detaches",),
+            WORKER_CLEAR_OLD,
+            WORKER_CLEAR_NEW,
+            1,
+            ("the previous tracer was called again",),
+        ),
+        id="worker-local-clear",
+    ),
+]
+
+
+@pytest.mark.parametrize("removal", REMOVALS)
+def test_removing_the_handling_reproduces_the_earlier_result(tmp_path, removal):
+    """Each node above fails when the handling it relies on is removed.
+
+    The child imports a copy of the guard with the one block deleted, so the
+    earlier behaviour is what runs. A raw start, a main-thread failed start and
+    a seen-thread failed start each go back to a false pass, and a detached
+    previous local is called again.
+    """
+    (tmp_path / "counter.py").write_text(DETACHED_COUNTER, encoding="utf-8")
+    source = Path(guard.__file__).read_text(encoding="utf-8")
+    assert source.count(removal.old) == 1, (
+        f"the removal anchor occurs {source.count(removal.old)} times: "
+        f"{removal.old!r}"
+    )
+    (tmp_path / "runtime_pin_guard.py").write_text(
+        source.replace(removal.old, removal.new), encoding="utf-8"
+    )
+    _write_tree(
+        tmp_path,
+        removal.source,
+        list(removal.pin),
+        extra_conftest=DETACHED_CONFTEST,
+    )
+    env = {
+        "PYTHONPATH": os.pathsep.join(
+            [str(tmp_path), str(REPO / "src"), str(TESTS)]
+        )
+    }
+    proc = _run(
+        ["-q", "-p", "no:cacheprovider", "-o", "addopts="], cwd=tmp_path, env=env
+    )
+    assert proc.returncode == removal.code, proc.stdout + proc.stderr
+    for text in removal.contains:
+        assert text in proc.stdout, (text, proc.stdout)
+
+
 # --- exemptions and the loud control --------------------------------------
 
 
@@ -1502,6 +1850,21 @@ def test_previous_tracer():
     sys.settrace(lambda *args: None)
 ''',
     ),
+    "raw-start-rebind": (
+        "test_raw_start_rebind",
+        '''
+def test_raw_start_rebind():
+    import _thread
+    _thread.start_new_thread = None
+''',
+    ),
+    "threading-raw-start-rebind": (
+        "test_threading_raw_start_rebind",
+        '''
+def test_threading_raw_start_rebind():
+    threading._start_new_thread = None
+''',
+    ),
 }
 
 
@@ -1523,6 +1886,10 @@ def test_named_limits_are_recorded():
         "frame.f_trace = None",
         "C-level ``PyEval_SetTrace``",
         "--noconftest",
+        "never changes the exit status on its own",
+        "``_thread.start_new_thread`` receives no tracer of its",
+        "This window is not exotic",
+        "A failed start never removes evidence",
     ):
         assert phrase in text
 

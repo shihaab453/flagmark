@@ -1,9 +1,22 @@
 """Runtime swallowed-pin guard for the row 8 pin nodes.
 
 This is a test-only pytest plugin. It records ``AssertionError`` exception
-events raised while a registered pin node runs and fails a node whose assertion
-was swallowed. It reads the exact 65 collected node ids of the two row 8 pin
-functions and nothing else, and it changes no product behavior.
+events raised while a registered pin node runs and fails a node whose traced and
+bound assertion was swallowed. It reads the exact 65 collected node ids of the
+two row 8 pin functions and nothing else, and it changes no product behavior.
+
+Two results are kept apart, and the difference is part of the claim:
+
+* ``swallowed`` and ``tamper`` evidence fails the node that produced it, and the
+  run exits nonzero even when the node was skipped or xfailed afterwards.
+* ``unproven`` evidence is reported per node and in the summary line, and it
+  never changes the exit status on its own. A node with unproven evidence can
+  still pass. Every limit below produces unproven evidence rather than a
+  failure.
+
+So the promise is scoped and stated exactly: an ``AssertionError`` the guard can
+trace and bind to a node cannot leave that node passing, and an assertion the
+guard cannot bind is recorded as unproven instead of being reported proven.
 
 The static reader in ``tests/test_repo_hygiene.py`` owns what can be decided
 from source: reachability, never-raises pins, catcher shapes and pins that no
@@ -26,11 +39,26 @@ Limits are recorded with the design and are not closed here:
 * ``--noconftest`` and ``PYTEST_ADDOPTS=--noconftest`` skip the conftest, so
   the guard is absent with no error. The meta-test's subprocess summary-line
   assertion is the only enforcement until a CI log check is approved;
-* a signal or interruption that raises from ``Thread.start`` after the operating
-  system launched the thread but before its first trace event leaves that child
-  untracked, so its assertions are unproven and never fail a node. Reaching this
-  window needs a caught interruption inside ``start``, or a concurrent
-  ``start`` on one ``Thread``, which is already a race in the interpreter.
+* a worker started with ``_thread.start_new_thread`` receives no tracer of its
+  own. The phase wraps that module attribute, and the same attribute on
+  ``threading``, so the call is recorded as a tamper and the node fails; nothing
+  executed inside that worker is attributed to the node. A saved alias taken
+  before the phase, such as ``from _thread import start_new_thread``, is not the
+  wrapped attribute, so a start through one is the one surviving raw-start
+  evasion and is recorded nowhere: that child is untraced and unproven;
+* a thread start that raises after the operating system launched the thread but
+  before the child's first trace event leaves the child unbound, because the
+  guard decides "did it run" from its own first-event record. Its later
+  assertions are reported ``AssertionError from an untracked thread``, unproven
+  and never a failure. This window is not exotic: ``Thread.start`` launches the
+  thread and then waits on the thread's started event, so any exception a caller
+  catches from ``start`` during that wait reaches it, which includes a signal
+  raised into the wait, an overridden ``start`` that raises after
+  ``super().start()``, and a second ``start`` on a thread that has not produced a
+  trace event yet. A failed start never removes evidence: the main thread, which
+  carries every phase's main-thread events, and any thread the dispatcher has
+  already seen keep their events and tampers, and the purge that drops a
+  never-seen binding cannot reach them.
 
 The runtime rebind limit is the behavioral backstop for the static reader's
 binding analysis: a module name rebound at runtime through ``global``,
@@ -40,6 +68,7 @@ catches a swallow that the rebound binding causes inside a guarded node.
 
 from __future__ import annotations
 
+import _thread
 import os
 import re
 import sys
@@ -177,6 +206,10 @@ class _PhaseState:
     saved_thread_settrace: object
     saved_thread_start: object = None
     before_threads: set = field(default_factory=set)
+    saved_start_new_thread: object = None
+    saved_threading_start_new_thread: object = None
+    start_new_thread_wrapper: object = None
+    threading_start_new_thread_wrapper: object = None
 
 
 _LOCK = threading.RLock()
@@ -213,6 +246,14 @@ _TAMPER_TOTAL = 0
 _ORIGINAL_SYS_SETTRACE = sys.settrace
 _ORIGINAL_THREAD_SETTRACE = threading.settrace
 _ORIGINAL_THREAD_START = threading.Thread.start
+# The code object of the real ``Thread.start``: the only launch of a raw thread
+# that a phase treats as its own coverage rather than an evasion.
+_ORIGINAL_THREAD_START_CODE = _ORIGINAL_THREAD_START.__code__
+_ORIGINAL_START_NEW_THREAD = _thread.start_new_thread
+# ``threading.Thread.start`` resolves this module attribute when it launches, so
+# a patched attribute is what a raw start through ``threading`` meets. A saved
+# alias of either function is not, and the docstring records that limit.
+_ORIGINAL_THREADING_START_NEW_THREAD = threading._start_new_thread
 _TRACE_BUSY = threading.local()
 _MISSING = object()
 
@@ -412,19 +453,25 @@ def _chained(previous_local):
             if isinstance(exc_type, type) and issubclass(exc_type, AssertionError):
                 _record_exception(frame, arg[1])
         callback = state["previous"]
-        try:
-            result = callback(frame, event, arg)
-        except BaseException as exc:  # noqa: BLE001 - a chained tracer must not vanish
-            _record_tamper(
-                f"previous tracer raised {type(exc).__name__}: {exc}"
-            )
-            return local
-        if result is None:
-            return local
-        if not callable(result):
-            _record_tamper("previous tracer returned a non-callable local tracer")
-            return local
-        state["previous"] = result
+        if callable(callback):
+            try:
+                result = callback(frame, event, arg)
+            except BaseException as exc:  # noqa: BLE001 - a chained tracer must not vanish
+                _record_tamper(
+                    f"previous tracer raised {type(exc).__name__}: {exc}"
+                )
+                return local
+            if result is None:
+                # A None local means the previous tracer has stopped tracing
+                # this frame. Keep calling it and every later event in the
+                # frame reaches a tracer that already detached, which is not
+                # the contract the previous tracer signed up for.
+                state["previous"] = None
+                return local
+            if not callable(result):
+                _record_tamper("previous tracer returned a non-callable local tracer")
+                return local
+            state["previous"] = result
         return local
 
     return local
@@ -474,7 +521,9 @@ def _worker_frame_local(thread, previous_local):
                 )
                 return local
             if result is None:
-                pass
+                # Same contract as ``_chained``: a None local has detached from
+                # this frame, so it is cleared rather than called again.
+                state["previous"] = None
             elif not callable(result):
                 _record_tamper(
                     "previous tracer returned a non-callable local tracer", thread
@@ -551,6 +600,32 @@ def _thread_settrace_wrapper(state: _PhaseState):
     return wrapper
 
 
+def _start_new_thread_wrapper(label: str, original):
+    """Record a raw start, which creates a worker no per-thread tracer reaches.
+
+    The one launch that is not an evasion is the call made by ``Thread.start``
+    itself, which is the frame the phase's start wrapper calls into. It is
+    recognised by its code object rather than by a flag, so a raw start from any
+    other frame, including an overridden ``start`` or a custom started-event
+    callback running inside ``Thread.start``, is still recorded. The wrapper
+    launches the thread anyway: the guard reports the evasion and fails the node
+    rather than changing what the code under test does. Nothing executed inside
+    that worker can be attributed to the node, so this record is the whole of
+    the guard's answer to it.
+    """
+
+    def wrapper(function, args, kwargs=_MISSING):
+        if sys._getframe(1).f_code is not _ORIGINAL_THREAD_START_CODE:
+            _record_tamper(
+                f"a worker was started with {label}, which no tracer reaches"
+            )
+        if kwargs is _MISSING:
+            return original(function, args)
+        return original(function, args, kwargs)
+
+    return wrapper
+
+
 def _thread_start_wrapper(state: _PhaseState):
     """Associate a thread with the phase that owns its starter.
 
@@ -564,6 +639,14 @@ def _thread_start_wrapper(state: _PhaseState):
 
     def wrapper(thread, *args, **kwargs):
         global _TAMPER_TOTAL
+        if thread is threading.main_thread():
+            # The main thread is not a worker: every phase's main-thread events
+            # are bound to it directly, and a start call on it can only raise.
+            # Binding it here would put the main thread's own evidence in reach
+            # of the failed-start purge below, which is how a caught
+            # ``RuntimeError`` from ``threading.current_thread().start()`` used
+            # to delete a swallow the node had already raised.
+            return _ORIGINAL_THREAD_START(thread, *args, **kwargs)
         with _LOCK:
             existing_owner = _THREAD_OWNERS.get(thread)
             existing_phase = _THREAD_PHASE.get(thread)
@@ -592,10 +675,12 @@ def _thread_start_wrapper(state: _PhaseState):
             with _LOCK:
                 # Re-read the guard's own evidence after the raise. A thread
                 # object that the dispatcher has seen has produced at least one
-                # trace event, so it ran. A failed start that never got that
-                # far has no evidence and can be purged safely.
-                succeeded = thread in _THREAD_SEEN
-            if succeeded:
+                # trace event, so it ran, and its events and tampers are its
+                # only record. A failed start never removes them: "did it run"
+                # is decided from this record, not from Thread internals, and a
+                # thread that reached it is never purged.
+                started = thread in _THREAD_SEEN
+            if started:
                 raise
             with _LOCK:
                 if old_phase is _MISSING:
@@ -665,6 +750,15 @@ class _Phase:
         )
         state.sys_wrapper = _sys_settrace_wrapper(state)
         state.thread_wrapper = _thread_settrace_wrapper(state)
+        state.saved_start_new_thread = _thread.start_new_thread
+        state.saved_threading_start_new_thread = threading._start_new_thread
+        state.start_new_thread_wrapper = _start_new_thread_wrapper(
+            "_thread.start_new_thread", state.saved_start_new_thread
+        )
+        state.threading_start_new_thread_wrapper = _start_new_thread_wrapper(
+            "threading._start_new_thread",
+            state.saved_threading_start_new_thread,
+        )
         _CURRENT["nodeid"] = nodeid
         _CURRENT["phase"] = self.phase
         _CURRENT["main_ident"] = threading.get_ident()
@@ -680,6 +774,8 @@ class _Phase:
         sys.settrace = state.sys_wrapper
         threading.settrace = state.thread_wrapper
         threading.Thread.start = _thread_start_wrapper(state)
+        _thread.start_new_thread = state.start_new_thread_wrapper
+        threading._start_new_thread = state.threading_start_new_thread_wrapper
         self.state = state
         return state
 
@@ -692,6 +788,17 @@ class _Phase:
             _record_tamper("the sys.settrace module attribute was rebound")
         if threading.settrace is not state.thread_wrapper:
             _record_tamper("the threading.settrace module attribute was rebound")
+        if _thread.start_new_thread is not state.start_new_thread_wrapper:
+            _record_tamper(
+                "the _thread.start_new_thread module attribute was rebound"
+            )
+        if (
+            threading._start_new_thread
+            is not state.threading_start_new_thread_wrapper
+        ):
+            _record_tamper(
+                "the threading._start_new_thread module attribute was rebound"
+            )
         if sys.gettrace() is not state.dispatcher:
             _record_tamper("the main thread tracer is not the guard dispatcher")
         after_threads = set(threading.enumerate())
@@ -731,6 +838,8 @@ class _Phase:
         sys.settrace = state.saved_sys_settrace
         threading.settrace = state.saved_thread_settrace
         threading.Thread.start = state.saved_thread_start
+        _thread.start_new_thread = state.saved_start_new_thread
+        threading._start_new_thread = state.saved_threading_start_new_thread
         _ORIGINAL_SYS_SETTRACE(state.previous_main)
         _ORIGINAL_THREAD_SETTRACE(state.previous_thread)
         _CURRENT["nodeid"] = None
@@ -1017,6 +1126,10 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     terminalreporter.write_line(f"exemptions: {counts['exemptions']}")
     terminalreporter.write_line(f"unverified exemptions: {counts['unverified']}")
     terminalreporter.write_line(f"unproven: {counts['unproven']}")
+    terminalreporter.write_line(
+        "unproven evidence is reported, not failed: it does not change the "
+        "exit status"
+    )
     for line in _FIXTURE_OUTSIDE:
         terminalreporter.write_line(line)
     for line in _UNVERIFIED:
