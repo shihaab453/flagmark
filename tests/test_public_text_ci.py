@@ -396,11 +396,15 @@ def pin_job_shape(workflow: Path = WORKFLOW) -> None:
     # workflow header says every job only reads the repository, so a value of
     # `write-all` or `contents: write` would contradict a written guarantee
     # while every key, step and text pin stayed green.
+    # The per-job loop below allows an omitted `permissions`, and an empty
+    # `permissions:` parses as None, so that is the one shape only this
+    # assertion refuses: the advisory job must set the reviewed value, not
+    # inherit it and not leave it empty.
     assert job.get("permissions") == {"contents": "read"}, (
         f"the {JOB!r} job in {relative} must grant exactly "
-        f"{{'contents': 'read'}}, found {job.get('permissions')!r}; a wider "
-        f"value contradicts the workflow header, which says the workflow only "
-        f"reads the repository"
+        f"{{'contents': 'read'}}, found {job.get('permissions')!r}; a missing "
+        f"or empty block contradicts the workflow header, which says the "
+        f"workflow only reads the repository"
     )
     # The workflow root is the default every job without its own permissions
     # block inherits, so the test job's token is this value, not the advisory
@@ -860,6 +864,24 @@ def test_workflow_root_permissions_wider_than_read_fail_only_the_defaults_pin(
         f"the root permissions mutation {name!r} must fail the defaults and "
         f"key-set pin and no other pin, because the root must grant only "
         f"contents: read"
+    )
+
+
+def test_an_empty_permissions_block_on_the_advisory_job_fails_the_job_shape_pin(
+    tmp_path: Path,
+) -> None:
+    # An empty `permissions:` parses as None, and the per-job loop treats None as
+    # omitted, so this is the one shape only the advisory job's own value
+    # assertion refuses: the job must set the reviewed value.
+    path = scratch_workflow_with_permissions(
+        tmp_path,
+        "empty-permissions",
+        "    permissions:\n      contents: read\n",
+        "    permissions:\n",
+    )
+    assert failed_pins(path) == [PIN_SHAPE], (
+        "an empty permissions block on the advisory job must fail the job-shape "
+        "pin and no other pin, because the job must set contents: read"
     )
 
 
