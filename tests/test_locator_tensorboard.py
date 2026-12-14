@@ -377,9 +377,83 @@ def test_value_mismatch_uses_the_shared_text(tmp_path):
     report = _report(tmp_path)
     assert _codes(report) == ["result-value-mismatch"]
     assert _finding(report, "result-value-mismatch").message == (
-        "result 'r1' locator tensorboard:step=40,occurrence=0 does not match "
-        f"the recorded value in {EVENT_PATH!r}"
+        "result 'r1' (metric) locator tensorboard:step=40,occurrence=0 records "
+        f"0.75 but {EVENT_PATH!r} contains 0.5"
     )
+
+
+def test_value_mismatch_names_the_recorded_result_and_both_values(tmp_path, capsys):
+    """A changed scalar must be identifiable without opening the manifest.
+
+    The adapter names a result ``<tag> @ <step>``, so the recorded name carries
+    the tag that ``display_locator`` deliberately omits, and the finding
+    follows the JSON-located wording by naming the recorded and actual values.
+    An opaque ``tb-res`` id plus a tag-less positional locator names neither.
+    """
+    _write(
+        tmp_path,
+        [_result(value=1.0, locator=_tb(tag="loss", step=1), name="loss @ 1")],
+    )
+    (tmp_path / EVENT_PATH).write_bytes(
+        tb.records(
+            tb.event(
+                step=1,
+                summary_bytes=tb.summary(tb.value(tag=b"loss", simple_value=1.5)),
+            )
+        )
+    )
+    message = (
+        "result 'r1' (loss @ 1) locator tensorboard:step=1,occurrence=0 records "
+        f"1.0 but {EVENT_PATH!r} contains 1.5"
+    )
+    report = _report(tmp_path)
+    assert _finding(report, "result-value-mismatch").message == message
+
+    assert main(["validate", str(tmp_path)]) == 1
+    output = capsys.readouterr().out
+    assert "result-value-mismatch" in output and message in output
+
+    assert main(["rehash", str(tmp_path), "a", "--refresh-locators"]) == 2
+    assert capsys.readouterr().out == (
+        "ERROR: Cannot refresh result 'r1' (loss @ 1): locator "
+        "tensorboard:step=1,occurrence=0 records 1.0 but 'events.tfevents' "
+        "contains 1.5. Record the intended value with 'runevidence result edit' "
+        "first.\nNothing was written.\n"
+    )
+
+
+def test_value_mismatch_escapes_a_recorded_name_with_controls(tmp_path, capsys):
+    """A recorded name must not forge a line or inject a terminal escape.
+
+    Names follow the same display rule as manifest metadata: an ordinary name
+    is unchanged, and one carrying a control character is JSON-escaped as a
+    whole, so a newline or an ANSI sequence reaches stdout as visible text.
+    """
+    name = "loss @ 1\nERROR forged\x1b[31m"
+    _write(
+        tmp_path,
+        [_result(value=1.0, locator=_tb(tag="loss", step=1), name=name)],
+    )
+    (tmp_path / EVENT_PATH).write_bytes(
+        tb.records(
+            tb.event(
+                step=1,
+                summary_bytes=tb.summary(tb.value(tag=b"loss", simple_value=1.5)),
+            )
+        )
+    )
+    assert main(["validate", str(tmp_path)]) == 1
+    output = capsys.readouterr().out
+    assert "result-value-mismatch" in output
+    assert "\x1b" not in output
+    assert "\nERROR forged" not in output
+    assert "\\nERROR forged" in output and "\\u001b[31m" in output
+
+    assert main(["rehash", str(tmp_path), "a", "--refresh-locators"]) == 2
+    refusal = capsys.readouterr().out
+    assert "\x1b" not in refusal
+    assert "\nERROR forged" not in refusal
+    assert "\\nERROR forged" in refusal and "\\u001b[31m" in refusal
 
 
 def test_structural_refusal_is_per_result_with_the_fixed_hint(tmp_path):

@@ -47,6 +47,18 @@ runevidence init --adapter mlflow ./mlruns
 runevidence validate --strict .
 ```
 
+The MLflow library is not needed here, but the process that writes the store
+runs it. MLflow 3.18.1 refuses to create or open a local file store unless its
+own environment sets `MLFLOW_ALLOW_FILE_STORE=true`, and with no `mlruns/`
+present it defaults to `sqlite:///mlflow.db`, so the flag alone writes a SQLite
+file. Set the tracking URI as well, or call `mlflow.set_tracking_uri`:
+
+```
+MLFLOW_ALLOW_FILE_STORE=true MLFLOW_TRACKING_URI=file:./mlruns python train.py
+```
+
+Both variables belong to the MLflow process, not to a `runevidence` command.
+
 A run is recognized only when both levels have valid metadata:
 `<experiment>/meta.yaml` and `<experiment>/<run>/meta.yaml`. The folder may be
 the store root or an `mlruns/` folder inside a project. A run folder is a run

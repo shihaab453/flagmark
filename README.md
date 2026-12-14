@@ -1274,7 +1274,12 @@ stays free of tool dependencies:
 
 - **`mlflow`** ([packages/runevidence-mlflow](https://github.com/shihaab453/rungraph/tree/main/packages/runevidence-mlflow)):
   reads local `mlruns/` file stores into experiments, runs, string params,
-  hashed artifacts and metric results. MLflow itself is not needed.
+  hashed artifacts and metric results. MLflow itself is not needed. MLflow
+  3.18.1 refuses to create or open a local file store unless the writing
+  process sets `MLFLOW_ALLOW_FILE_STORE=true`, and with no `mlruns/` present it
+  defaults to `sqlite:///mlflow.db`; set `MLFLOW_TRACKING_URI=file:./mlruns`
+  (or call `mlflow.set_tracking_uri`) as well. Both belong to the MLflow
+  process, not to `runevidence`.
 
   ```bash
   # From the repository root, install both local packages together.

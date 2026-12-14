@@ -44,9 +44,10 @@ from .checks.results import (
     _locator_kind,
     _tensorboard_path_matches,
     resolve_pointer,
+    tensorboard_mismatch_clause,
     values_match,
 )
-from .findings import Code
+from .findings import Code, display_recorded_name
 from .hashing import sha256_file
 from .locator_profiles import compare_tensorboard, display_locator
 from .manifest import LoadedManifest, artifact_to_dict, validate_manifest
@@ -762,6 +763,33 @@ def _refresh_comparison_failed(
     return failed
 
 
+def _refresh_mismatch_error(
+    kind: str, result, artifact_path: str, selection: Any
+) -> EditError:
+    """Name the recorded result, and for a scalar both values, on a refusal.
+
+    A bare result ID and a tag-less positional locator cannot tell a reader
+    which scalar to inspect or by how much it moved. A scalar reuses the
+    validator's recorded-versus-actual clause; every other kind keeps its
+    delivered phrase because its recorded and selected structured values have
+    no compact single-value display.
+    """
+    if kind == "tensorboard":
+        text = tensorboard_mismatch_clause(
+            result.locator, artifact_path, result.value, selection.value
+        )
+        return EditError(
+            f"Cannot refresh result {result.id!r} "
+            f"({display_recorded_name(result.name)}): {text}. "
+            "Record the intended value with 'runevidence result edit' first."
+        )
+    return EditError(
+        f"Cannot refresh result {result.id!r}: recorded value does not match the "
+        "current locator. Record the intended value with 'runevidence result edit' "
+        "first."
+    )
+
+
 def _refresh_error(artifact_id: str, message: str) -> EditError:
     return EditError(f"rehash cannot refresh {artifact_id!r}: {message}")
 
@@ -889,10 +917,8 @@ def plan_refresh(loaded: LoadedManifest, raw: dict, targets: list[str]) -> Rehas
                     "'runevidence result edit' first."
                 )
             if _refresh_comparison_failed(kind, result, artifact.path, selection):
-                raise EditError(
-                    f"Cannot refresh result {result.id!r}: recorded value does not match the "
-                    "current locator. Record the intended value with 'runevidence result edit' "
-                    "first."
+                raise _refresh_mismatch_error(
+                    kind, result, artifact.path, selection
                 )
             kinds[kind] = kinds.get(kind, 0) + 1
         files.append(

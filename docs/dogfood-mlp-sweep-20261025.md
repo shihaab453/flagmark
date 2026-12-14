@@ -42,8 +42,11 @@ python pipeline.py preprocess
 python pipeline.py sweep
 ```
 
-A rerun is byte-identical except for `train.log` (wall-clock timestamps), but
-lands in a new `multirun/<date>/<time>/` folder.
+On the recorded environment (Windows 11, Python 3.14.6, scikit-learn 1.9.1) a
+rerun is byte-identical except for `train.log` (wall-clock timestamps), but
+lands in a new `multirun/<date>/<time>/` folder. Pickle bytes are not stable
+across scikit-learn releases, so a rerun on another release also changes
+`best.pkl` and the checkpoints.
 
 ## How the manifest was made
 

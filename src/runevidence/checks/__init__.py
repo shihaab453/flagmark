@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..findings import Finding, Severity
+from ..findings import Code, Finding, Severity
 from ..manifest import LoadedManifest
 from ..models import (
     SCHEMA_VERSION_0_3,
@@ -29,6 +29,7 @@ from ..models import (
     TensorboardTf2AudioLocator,
     TensorboardTf2HistogramLocator,
     HistogramValue,
+    Manifest,
     Tf2HistogramValue,
     TensorboardTf2ImageLocator,
 )
@@ -272,6 +273,44 @@ class Report:
         return Counter(f.code.value for f in self.findings)
 
 
+def _annotate_changed_summaries(
+    manifest: Manifest, root: Path, findings: list[Finding]
+) -> None:
+    """Name a changed summary file's recorded and on-disk values in the note.
+
+    The hash mismatch stays the verdict, so this is additive: the existing
+    finding keeps its code, severity and exit code, and its note says which
+    recorded result the file backs and what the file now holds. Nothing is
+    accepted and no recorded value changes, so ``rehash`` stays the only route
+    that records an intended change.
+    """
+    from ..summaries import SUMMARY_SCHEMAS, changed_summary_note, summary_shape
+
+    if manifest.schema_version not in SUMMARY_SCHEMAS:
+        return
+    changed = {
+        finding.subject: index
+        for index, finding in enumerate(findings)
+        if finding.code is Code.hash_mismatch and finding.subject is not None
+    }
+    if not changed:
+        return
+    notes: dict[str, list[str]] = {}
+    for result in manifest.results:
+        if result.artifact_id not in changed or not summary_shape(manifest, result):
+            continue
+        note = changed_summary_note(manifest, root, result)
+        if note is not None:
+            notes.setdefault(result.artifact_id, []).append(note)
+    for artifact_id, items in notes.items():
+        index = changed[artifact_id]
+        finding = findings[index]
+        note = " ".join(items)
+        findings[index] = finding.model_copy(
+            update={"hint": f"{finding.hint} {note}" if finding.hint else note}
+        )
+
+
 def run_checks(
     loaded: LoadedManifest, include_untracked: bool = False, *, enable_directory_artifacts: bool = False
 ) -> Report:
@@ -336,6 +375,7 @@ def run_checks(
         on_targeted=_targeted_callback,
         tensorboard_snapshot_ids=_tensorboard_snapshot_ids(manifest),
     )
+    _annotate_changed_summaries(manifest, loaded.root, files.findings)
 
     result_findings, mismatched = check_results(
         manifest,

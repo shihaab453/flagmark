@@ -173,7 +173,7 @@ def test_changed_value_requires_result_edit_first(tmp_path: Path, capsys):
 
     assert main(["rehash", str(root), "a", "--refresh-locators"]) == 2
     out = capsys.readouterr().out
-    assert "recorded value does not match" in out
+    assert "records 0.5 but 'e.tfevents' contains 0.75" in out
     assert out.count("Nothing was written.") == 1
     assert (root / "runevidence.json").read_bytes() == before
 
@@ -741,8 +741,9 @@ def test_value_mismatch_parity_with_validate(tmp_path: Path, capsys):
     assert main(["rehash", str(root), "a", "--refresh-locators"]) == 2
     refresh_out = capsys.readouterr().out
     assert (
-        "ERROR: Cannot refresh result 'r': recorded value does not match the current "
-        "locator. Record the intended value with 'runevidence result edit' first.\n"
+        "ERROR: Cannot refresh result 'r' (loss): locator tensorboard:step=1,"
+        "occurrence=0 records 0.5 but 'e.tfevents' contains 0.75. Record the "
+        "intended value with 'runevidence result edit' first.\n"
         "Nothing was written.\n"
     ) == refresh_out
     assert "result-value-mismatch" not in refresh_out
@@ -1143,11 +1144,21 @@ def test_each_kind_refuses_a_changed_value_then_accepts_a_result_edit(
     before = (root / "runevidence.json").read_bytes()
     assert refresh(root, artifact_id) == 2
     out = capsys.readouterr().out
-    assert out == (
-        f"ERROR: Cannot refresh result {result_id!r}: recorded value does not match "
-        "the current locator. Record the intended value with 'runevidence result "
-        "edit' first.\nNothing was written.\n"
-    )
+    if kind == "tensorboard":
+        expected = (
+            f"ERROR: Cannot refresh result {result_id!r} "
+            f"({document['results'][0]['name']}): locator tensorboard:step=1,"
+            "occurrence=0 records 0.5 but 'e.tfevents' contains 0.75. Record the "
+            "intended value with 'runevidence result edit' first.\n"
+            "Nothing was written.\n"
+        )
+    else:
+        expected = (
+            f"ERROR: Cannot refresh result {result_id!r}: recorded value does not match "
+            "the current locator. Record the intended value with 'runevidence result "
+            "edit' first.\nNothing was written.\n"
+        )
+    assert out == expected
     assert (root / "runevidence.json").read_bytes() == before
 
     authored = author(tmp_path / "changed", "value", case["flags"], [case["changed"]()])
@@ -1213,7 +1224,10 @@ def test_validate_parity_for_each_kind(tmp_path: Path, capsys, kind):
         if row == "value":
             VALUE_MUTATIONS[kind](result)
             code = "result-value-mismatch"
-            phrase = "recorded value does not match the current locator"
+            if kind == "tensorboard":
+                phrase = "records 0.75 but 'e.tfevents' contains 0.5"
+            else:
+                phrase = "recorded value does not match the current locator"
         else:
             result["locator"]["tag"] = "absent-tag"
             code = "locator-mismatch"

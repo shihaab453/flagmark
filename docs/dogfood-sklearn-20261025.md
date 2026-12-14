@@ -42,7 +42,7 @@ python train.py fit forest
 
 | Scenario | Outcome | Verdict |
 | --- | --- | --- |
-| S1: rerun identical logreg training | Only `train.log` changed (timestamp); model pickle and predictions byte-identical. 1 error, exit 1. | Correct, and useful: it proves the retrain is reproducible. But volatile files fail the check (gap G1). |
+| S1: rerun identical logreg training | On the recorded environment (Windows 11, Python 3.14.6, scikit-learn 1.9.1) only `train.log` changed (timestamp), and the model pickle and predictions were byte-identical. Pickle bytes are not stable across scikit-learn releases, so a rerun on another release changes `model.pkl` too. 1 error, exit 1. | Correct, and useful: it proves the retrain is reproducible. But volatile files fail the check (gap G1). |
 | S2: retrain logreg with C=0.01 | 6 hash mismatches, accuracy 0.986 -> 0.9371 and AUC 0.9977 -> 0.9952 reported, both claims at risk. 10 errors, exit 1. | Correct. |
 | S3: delete `runs/forest/predictions.csv` | `missing-file`. | Correct after fix B2. |
 | S4: change one byte of the dataset | Dataset hash mismatch, both claims at risk via `input_to`. 3 errors, exit 1. | Correct. |
