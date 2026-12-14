@@ -46,8 +46,12 @@ here, not enforced by the checker.
 
 Text is scanned as written, apart from one leading byte order mark, which is
 dropped before scanning so that it cannot join a heading to the line below. A
-URL, a code span and a fenced code block are not treated differently from any
-other text, so a match inside one is reported like any other match.
+line ends only at a newline, so a form feed, a next-line control, a line
+separator or any other character that a general line split would break on stays
+inside its line: the reported line number is the line number of the file, and a
+paragraph is not cut where the file has none. A URL, a code span and a fenced
+code block are not treated differently from any other text, so a match inside
+one is reported like any other match.
 
 The exit status is 0 when every file is clean, 2 when any line is flagged,
 printed as ``path:line: reason``, and 1 for a usage error. Every input problem,
@@ -149,6 +153,18 @@ def _name_pattern(name: str) -> re.Pattern[str] | None:
     return re.compile(LEFT_EDGE + joined + RIGHT_EDGE, re.IGNORECASE)
 
 
+def _lines(text: str) -> list[str]:
+    """Split text into lines at a newline only.
+
+    A general line split also breaks on a form feed, a next-line control, a line
+    separator and other control characters, so one written line is read as
+    several: a reported number would not match the file, and a paragraph would
+    be cut where the file has none. Here a carriage return is normalised first
+    and only a newline splits, so a line is a line for this checker.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
 def _load_names(path: Path) -> tuple[tuple[str, re.Pattern[str]], ...]:
     """Read the private name list, one name per line, skipping blanks and notes.
 
@@ -161,7 +177,7 @@ def _load_names(path: Path) -> tuple[tuple[str, re.Pattern[str]], ...]:
     except (OSError, UnicodeDecodeError) as exc:
         raise UsageError(f"cannot read {path}: {exc}") from exc
     names = []
-    for raw in text.splitlines():
+    for raw in _lines(text):
         name = raw.strip()
         if not name or name.startswith("#"):
             continue
@@ -279,7 +295,7 @@ def _scan(
     text: str, names: tuple[tuple[str, re.Pattern[str]], ...]
 ) -> dict[int, list[str]]:
     """Return every flagged line with its reasons, in a stable order."""
-    lines = text.splitlines()
+    lines = _lines(text)
     flagged = _name_findings(lines, names)
     for number, line in enumerate(lines, 1):
         if EM_DASH in line or EM_DASH_ENTITY.search(line):
