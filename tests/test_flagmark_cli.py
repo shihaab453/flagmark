@@ -81,6 +81,20 @@ def _run_with_closed_stdout(argv):
     return code, stderr
 
 
+def _run_with_closed_stdout_fd(argv):
+    process = subprocess.Popen(
+        [sys.executable, *argv],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        preexec_fn=lambda: os.close(1),
+    )
+    assert process.stderr is not None
+    stderr = process.stderr.read()
+    process.stderr.close()
+    code = process.wait(timeout=30)
+    return code, stderr
+
+
 def _setup_experiment(root: Path) -> None:
     shutil.copytree(EXAMPLE_EXPERIMENT, root)
 
@@ -469,6 +483,34 @@ def test_closed_stdout_pipe_matches_legacy_sigpipe(flag_args, legacy_args):
     assert flag_code == legacy_code
     assert legacy_err == b""
     assert flag_err == legacy_err
+
+
+@pytest.mark.skipif(
+    os.name != "posix", reason="closing file descriptor 1 is POSIX pipe behaviour"
+)
+@pytest.mark.parametrize("flag", ["--help", "-h", "--version"])
+def test_closed_stdout_fd_falls_back_to_stderr_like_legacy(flag):
+    flag_args = ["-m", "runevidence.flagmark_cli", flag]
+    legacy_args = ["-m", "runevidence.cli", flag]
+    flag_normal = subprocess.run(
+        [sys.executable, *flag_args], capture_output=True, timeout=30
+    )
+    legacy_normal = subprocess.run(
+        [sys.executable, *legacy_args], capture_output=True, timeout=30
+    )
+    assert flag_normal.returncode == 0
+    assert flag_normal.stderr == b""
+    assert flag_normal.stdout
+    assert legacy_normal.returncode == 0
+    assert legacy_normal.stderr == b""
+    assert legacy_normal.stdout
+
+    flag_code, flag_err = _run_with_closed_stdout_fd(flag_args)
+    legacy_code, legacy_err = _run_with_closed_stdout_fd(legacy_args)
+
+    assert flag_code == legacy_code == 0
+    assert flag_err == flag_normal.stdout
+    assert legacy_err == legacy_normal.stdout
 
 
 @pytest.mark.parametrize(

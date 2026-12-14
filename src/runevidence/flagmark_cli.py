@@ -59,12 +59,30 @@ def _broken_pipe() -> int:
     return 1
 
 
-def _print_stdout(text: str, *, end: str = "\n") -> int:
+def _write_stderr(message: str) -> None:
+    stream = sys.stderr
+    if stream is None:
+        return
     try:
-        print(text, end=end)
-        sys.stdout.flush()
+        stream.write(message)
+        stream.flush()
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+def _print_stdout(text: str, *, end: str = "\n") -> int:
+    message = text + end
+    stream = sys.stdout
+    if stream is None:
+        _write_stderr(message)
+        return 0
+    try:
+        stream.write(message)
+        stream.flush()
     except BrokenPipeError:
         return _broken_pipe()
+    except (AttributeError, OSError, ValueError):
+        _write_stderr(message)
     return 0
 
 
@@ -76,12 +94,14 @@ def _exit_code(exc: SystemExit) -> int:
         return int(code)
     if isinstance(code, int):
         return code
-    print(code, file=sys.stderr)
+    _write_stderr(f"{code}\n")
     return 1
 
 
 def _scope_error(message: str) -> int:
-    print(f"flagmark: {message}; expected scope 'experiment' or 'workspace'", file=sys.stderr)
+    _write_stderr(
+        f"flagmark: {message}; expected scope 'experiment' or 'workspace'\n"
+    )
     return EXIT_USAGE
 
 
