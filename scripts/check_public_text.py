@@ -10,9 +10,10 @@ other text. The words of that phrase may be separated by whitespace, including
 a non-breaking space, an ASCII hyphen, an underscore, a non-breaking hyphen, a
 Unicode hyphen, an en dash or a middle dot. The phrase must then be followed by
 a colon, written either in its ASCII form or as the fullwidth character, and
-benign prose that does not end the phrase with a colon is clean. A letter or
-digit directly before the phrase keeps it inside a longer word; an underscore or
-any other markup before it does not hide the phrase.
+benign prose that does not end the phrase with a colon is clean. A word
+character other than the underscore directly before the phrase keeps it inside a
+longer word; an underscore or any other markup before it does not hide the
+phrase.
 
 A private name list can be supplied with ``--tokens PATH``: one name per line,
 read as UTF-8 with an optional byte order mark, with blank lines and lines
@@ -20,11 +21,15 @@ starting with ``#`` skipped. A name therefore cannot start with ``#``, because
 such a line is a comment. A file that supplies no name, whether it is empty, a
 comment only or separators only, is a usage error rather than a silent empty
 list. A name matches case-insensitively as whole words, with hyphens and
-whitespace acting as word separators, and across a hard wrap inside a paragraph.
-A list item, a quote, a table row or a heading ends a paragraph, so separate
-names on separate list items are not read as one name. An indented line that
-continues a list item stays in that item's paragraph, so a name wrapped inside
-one item is still read. The list is optional,
+whitespace acting as word separators, and across lines that a reader sees as one
+paragraph. A list marker starts a paragraph, and an indented or lazy line
+continues that item, with tabs expanded at four-column stops before indentation
+is read. Consecutive quote lines form one quote paragraph, and the quote markers
+are not part of the matched text; a non-quote line ends that paragraph. A blank
+line, a new list item including a nested one, a quote line that does not continue
+a quote, a heading, a fence, a table row, a thematic break or a setext underline
+ends a paragraph, so a name does not span those boundaries or two separate
+items. The list is optional,
 and the checker adds no vocabulary of its own: it ships objective checks only.
 Whether a later change adds a name list or a word alternation is a review
 property rather than something this file can prove, because a vocabulary can be
@@ -70,13 +75,13 @@ COMMENT_OPEN = "<!" + "--"
 
 # A co-author trailer: the phrase naming a co-author, then a colon. Any list,
 # quote or note marker before it is ordinary text, so the phrase itself is the
-# whole rule. The left edge excludes only letters and digits, so an underscore
-# or other markup before the phrase does not hide it while a phrase inside a
-# longer word stays clean. The words of the phrase may be joined by whitespace,
-# an ASCII hyphen, an underscore, a non-breaking hyphen, a Unicode hyphen, an en
-# dash or a middle dot. ``\s`` already matches the non-breaking space, so it is
-# not named a second time here. The colon may be written in its ASCII form or as
-# the fullwidth character.
+# whole rule. The left edge refuses any word character except the underscore,
+# so an underscore or other markup before the phrase does not hide it while a
+# phrase inside a longer word stays clean. The words of the phrase may be joined
+# by whitespace, an ASCII hyphen, an underscore, a non-breaking hyphen, a
+# Unicode hyphen, an en dash or a middle dot. ``\s`` already matches the
+# non-breaking space, so it is not named a second time here. The colon may be
+# written in its ASCII form or as the fullwidth character.
 _SEPARATOR = r"[\s\-_\u2010\u2011\u2013\u00b7]+"
 TRAILER = re.compile(
     r"(?i)(?<![^\W_])co" + _SEPARATOR + r"authored" + _SEPARATOR + r"by\s*[:\uff1a]"
@@ -87,17 +92,20 @@ TRAILER = re.compile(
 LEFT_EDGE = r"(?<!\w)"
 RIGHT_EDGE = r"(?!\w)"
 
-# A paragraph ends at a list item, a quote, a table row or a heading. Each of
-# these begins its own paragraph, so a name cannot span two list items. An
-# indented line at or past the item's content column continues the item, so a
-# name wrapped inside one item stays in that item's paragraph.
+# A paragraph starts at one of the block markers below. A list marker starts a
+# list item, and any indented or lazy line continues that item until a block
+# marker, a blank line or the end of the text. Consecutive quote lines form one
+# quote paragraph and their markers are stripped before matching. Tabs are
+# expanded at four-column stops before a line is read, so a tab counts as the
+# columns it occupies. A heading, a fence, a table row, a thematic break and a
+# setext underline each start a paragraph of their own.
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
-_PARAGRAPH_BREAK = re.compile(
-    r"^\s*(?:[-*+]|\d+[.)])\s+"  # a list item
-    r"|^\s*>"  # a quote marker
-    r"|^\s*\|"  # a table row
-    r"|^\s{0,3}#{1,6}(?:\s|$)"  # a heading
-)
+_QUOTE = re.compile(r"^\s*>")
+_QUOTE_PREFIX = re.compile(r"^\s*>+\s?")
+_TABLE_ROW = re.compile(r"^\s*\|")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+_FENCE = re.compile(r"^\s*(?:```|~~~)")
+_THEMATIC = re.compile(r"^\s*(?:-+|=+)\s*$")
 
 
 class UsageError(Exception):
@@ -149,44 +157,58 @@ def _load_names(path: Path) -> tuple[tuple[str, re.Pattern[str]], ...]:
 def _paragraphs(lines: list[str]) -> list[list[tuple[int, str]]]:
     """Group lines into paragraphs, keeping each line's number.
 
-    A blank line ends a paragraph. A list item, quote, table row or heading is
-    a paragraph of its own, so a list of separate names never reads as one
-    multi-word name. An indented line at or past a list item's content column
-    continues that item, so a name wrapped inside one item is read as one name.
+    A blank line ends a paragraph. A list marker starts a paragraph, and a lazy
+    or indented line continues that item until a block marker ends it. Tabs are
+    expanded at four-column stops before a line is read as a block or as an
+    indented continuation. Consecutive quote lines form one quote paragraph, and
+    their markers are stripped before matching. A heading, fence, table row,
+    thematic break or setext underline is a paragraph of its own, so a name never
+    spans two separate items or a block boundary.
     """
     groups: list[list[tuple[int, str]]] = []
     current: list[tuple[int, str]] = []
-    continuation: int | None = None
+    kind: str | None = None
 
     def close() -> None:
-        nonlocal current
+        nonlocal current, kind
         if current:
             groups.append(current)
             current = []
+        kind = None
 
     for number, line in enumerate(lines, 1):
-        if not line.strip():
+        expanded = line.expandtabs(4)
+        if not expanded.strip():
             close()
-            continuation = None
             continue
-        item = _LIST_ITEM.match(line)
-        if item is not None:
+        if _LIST_ITEM.match(expanded):
             close()
             current = [(number, line)]
-            continuation = item.end()
+            kind = "list"
             continue
-        if _PARAGRAPH_BREAK.match(line):
+        if _THEMATIC.match(expanded) or _FENCE.match(expanded):
             close()
             groups.append([(number, line)])
-            continuation = None
             continue
-        if continuation is not None and len(line) - len(line.lstrip()) >= continuation:
+        if _QUOTE.match(expanded):
+            if kind == "quote":
+                current.append((number, _QUOTE_PREFIX.sub("", line, count=1)))
+            else:
+                close()
+                current = [(number, _QUOTE_PREFIX.sub("", line, count=1))]
+                kind = "quote"
+            continue
+        if _HEADING.match(expanded) or _TABLE_ROW.match(expanded):
+            close()
+            groups.append([(number, line)])
+            continue
+        if kind == "list":
             current.append((number, line))
             continue
-        if continuation is not None:
+        if kind == "quote":
             close()
-            continuation = None
         current.append((number, line))
+        kind = "text"
     close()
     return groups
 

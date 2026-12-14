@@ -5,11 +5,14 @@ exit status. The em dash rule, the HTML comment rule and the trailer rule are
 pinned in every position each names, the optional private name list is pinned
 with and without a file, and every input failure is pinned as a clean usage
 error rather than a traceback. A byte order mark before a heading is pinned
-against joining the heading to its paragraph, an underscore before a trailer is
-pinned against hiding it, and a name wrapped inside one list item is pinned
-against being read as two paragraphs. The pull request template is pinned to its
-five fixed sections and to a fixed set of body lines, so a planted comment, note
-or heading line without a space fails.
+against joining the heading to its paragraph, and an underscore before a trailer
+is pinned against hiding it. A name wrapped inside one list item is pinned
+against being read as two paragraphs, whether the continuation is indented with
+spaces or a tab, and a lazy line is pinned as part of its item. Consecutive quote
+lines are pinned as one paragraph, while a thematic break and a nested item are
+pinned as boundaries. The pull request template is pinned to its five fixed
+sections and to a fixed set of body lines, so a planted comment, note or heading
+line without a space fails.
 
 The checker ships objective checks only and adds no vocabulary of its own.
 Whether a later change adds a name list or a word alternation is a review
@@ -458,14 +461,70 @@ def test_a_name_wrapped_inside_a_list_item_is_flagged(
 
 @pytest.mark.parametrize(
     "text",
-    ("* Acme\nWidget\n", "+ Acme\nWidget\n", "1. Acme\nWidget\n", "1) Acme\nWidget\n"),
-    ids=("star", "plus", "ordinal-dot", "ordinal-paren"),
+    ("-\tAcme\n\tWidget\n", "- Acme\n Widget\n"),
+    ids=("tab", "one-space"),
 )
-def test_a_name_after_a_non_dash_list_marker_is_a_new_paragraph(
+def test_an_indented_line_continues_a_list_item(
     tmp_path: Path, text: str
 ) -> None:
     tokens = _tokens(tmp_path, "Acme Widget\n")
     body = _body(tmp_path, text)
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert f"{body}:1:" in result.stdout
+    assert "blocked name: Acme Widget" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "text",
+    ("- Acme\nWidget\n", "1. Acme\nWidget\n"),
+    ids=("dash", "ordinal"),
+)
+def test_a_lazy_line_continues_a_list_item(tmp_path: Path, text: str) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, text)
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert f"{body}:1:" in result.stdout
+    assert "blocked name: Acme Widget" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "text",
+    ("* Acme\nWidget\n", "+ Acme\nWidget\n", "1. Acme\nWidget\n", "1) Acme\nWidget\n"),
+    ids=("star", "plus", "ordinal-dot", "ordinal-paren"),
+)
+def test_a_lazy_line_continues_a_non_dash_list_marker(
+    tmp_path: Path, text: str
+) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, text)
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert f"{body}:1:" in result.stdout
+    assert "blocked name: Acme Widget" in result.stdout
+
+
+def test_consecutive_quote_lines_are_one_paragraph(tmp_path: Path) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "> Acme\n> Widget\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 2
+    assert f"{body}:1:" in result.stdout
+    assert "blocked name: Acme Widget" in result.stdout
+
+
+def test_a_thematic_break_ends_a_list_item_paragraph(tmp_path: Path) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "- Acme\n  ---\n  Widget\n")
+    result = _run("--tokens", tokens, body)
+    assert result.returncode == 0
+    assert result.stdout == ""
+
+
+def test_a_nested_list_item_ends_the_outer_item_paragraph(tmp_path: Path) -> None:
+    tokens = _tokens(tmp_path, "Acme Widget\n")
+    body = _body(tmp_path, "- Acme\n  - Widget\n")
     result = _run("--tokens", tokens, body)
     assert result.returncode == 0
     assert result.stdout == ""
