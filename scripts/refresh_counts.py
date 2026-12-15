@@ -619,12 +619,13 @@ ALLOWED_JUNIT_ELEMENTS = frozenset(
 
 
 def _check_report_structure(root: ElementTree.Element, path: Path) -> None:
-    """Refuse a report whose element names are outside pytest's flat shape.
+    """Refuse a report whose elements are outside pytest's flat shape.
 
     A namespace-qualified or differently cased ``Failure`` element would not be
     matched by the failure scan and could make a red report look green. A root
-    wrapper could likewise hide suites from the suite list. Both are refused
-    before any counts are read.
+    wrapper, a testcase outside a testsuite or a failure outside a testcase
+    could likewise hide entries from the scans. Element names and parent
+    positions are both checked before any counts are read.
     """
     if root.tag not in {"testsuites", "testsuite"}:
         raise CountError(
@@ -656,6 +657,54 @@ def _check_report_structure(root: ElementTree.Element, path: Path) -> None:
             f"the JUnit report {path} has unexpected element(s) "
             f"{', '.join(unexpected)}; this tool reads pytest's flat report shape only"
         )
+    parents = {
+        child: parent for parent in root.iter() for child in parent
+    }
+    for element in root.iter():
+        if element is root:
+            continue
+        parent = parents.get(element)
+        parent_tag = parent.tag if parent is not None else None
+        tag = element.tag
+        if tag == "testsuites":
+            raise CountError(
+                f"the JUnit report {path} nests a testsuites element; this tool "
+                f"reads pytest's flat report shape only"
+            )
+        if tag == "testsuite" and parent_tag != "testsuites":
+            raise CountError(
+                f"the JUnit report {path} has a testsuite under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag == "testcase" and parent_tag != "testsuite":
+            raise CountError(
+                f"the JUnit report {path} has a testcase under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag in {"failure", "error", "skipped"} and parent_tag != "testcase":
+            raise CountError(
+                f"the JUnit report {path} has a {tag} under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag == "properties" and parent_tag not in {"testsuite", "testcase"}:
+            raise CountError(
+                f"the JUnit report {path} has properties under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag == "property" and parent_tag != "properties":
+            raise CountError(
+                f"the JUnit report {path} has a property under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag in {"system-out", "system-err"} and parent_tag not in {
+            "testsuites",
+            "testsuite",
+            "testcase",
+        }:
+            raise CountError(
+                f"the JUnit report {path} has {tag} under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
 
 
 def record_from_junit(path: Path) -> Record:
@@ -664,13 +713,13 @@ def record_from_junit(path: Path) -> Record:
     pytest writes one ``testcase`` element per test; ``pytest-subtests`` counts
     each subtest in the suite's ``tests`` attribute but writes no element, so
     ``tests - testcases`` is the subtest total. Only the flat report pytest
-    writes is read: the root must be ``testsuites`` or ``testsuite`` and every
-    element must use pytest's unqualified core names, so a namespace-qualified
-    or wrong-case failure element or a root wrapper cannot hide a failure; any
-    testsuite inside another testsuite, however deeply it sits, is refused rather
-    than summed twice, any testcase outside a testsuite
-    and any failure or error element outside a testcase are refused rather than
-    ignored, and a report carrying any failure or error is refused before its
+    writes is read: the root must be ``testsuites`` or ``testsuite``, every
+    element must use pytest's unqualified core names, and each element must sit
+    in its pytest parent position, so a namespace-qualified or wrong-case
+    failure element, a root wrapper, a testcase outside a testsuite or a
+    failure outside a testcase cannot hide an entry; any testsuite inside
+    another testsuite, however deeply it sits, is refused rather than summed
+    twice, and a report carrying any failure or error is refused before its
     counts are used. Every declared count is
     checked as a non-negative integer before the arithmetic, so a malformed
     report cannot write a page or raise a traceback, and each testsuite is
