@@ -273,6 +273,82 @@ JOB_NEEDS_PINS = {
     "verify-pypi": "publish-pypi",
 }
 
+# Exact execution metadata surface. The workflow and every job forbid env,
+# defaults, container and services keys; only the tag/version step has an env
+# mapping, and only run steps carry shell: bash.
+WORKFLOW_KEYS = frozenset({"name", "on", "permissions", "jobs"})
+JOB_KEYS = {
+    "build": frozenset({"name", "runs-on", "timeout-minutes", "steps"}),
+    "publish-testpypi": frozenset(
+        {
+            "name",
+            "needs",
+            "runs-on",
+            "timeout-minutes",
+            "environment",
+            "permissions",
+            "steps",
+        }
+    ),
+    "verify-testpypi": frozenset(
+        {"name", "needs", "runs-on", "timeout-minutes", "steps"}
+    ),
+    "publish-pypi": frozenset(
+        {
+            "name",
+            "needs",
+            "runs-on",
+            "timeout-minutes",
+            "environment",
+            "permissions",
+            "steps",
+        }
+    ),
+    "verify-pypi": frozenset(
+        {"name", "needs", "runs-on", "timeout-minutes", "steps"}
+    ),
+}
+STEP_ENV_PINS = {
+    ("build", VERSION_STEP_NAME): {"TAG": "${{ github.ref_name }}"},
+}
+STEP_KEYS = {
+    "build": {
+        "uses:actions/checkout": frozenset({"uses", "with"}),
+        "uses:actions/setup-python": frozenset({"uses", "with"}),
+        VERSION_STEP_NAME: frozenset({"name", "shell", "env", "run"}),
+        "Build and check all distributions": frozenset({"name", "shell", "run"}),
+        "Smoke-test the built artifacts in a fresh environment": frozenset(
+            {"name", "shell", "run"}
+        ),
+        "Upload core distributions": frozenset({"name", "uses", "with"}),
+        "Upload adapter distributions": frozenset({"name", "uses", "with"}),
+        "Upload checksum manifest": frozenset({"name", "uses", "with"}),
+    },
+    "publish-testpypi": {
+        "Download core distributions": frozenset({"name", "uses", "with"}),
+        "Download adapter distributions": frozenset({"name", "uses", "with"}),
+        "Publish core to TestPyPI": frozenset({"name", "uses", "with"}),
+        "Publish adapters to TestPyPI": frozenset({"name", "uses", "with"}),
+    },
+    "verify-testpypi": {
+        "uses:actions/setup-python": frozenset({"uses", "with"}),
+        INSTALL_TESTPYPI_STEP: frozenset({"name", "shell", "run"}),
+        VERIFY_TESTPYPI_STEP: frozenset({"name", "shell", "run"}),
+    },
+    "publish-pypi": {
+        "Download core distributions": frozenset({"name", "uses", "with"}),
+        "Download adapter distributions": frozenset({"name", "uses", "with"}),
+        "Publish core to PyPI": frozenset({"name", "uses", "with"}),
+        "Publish adapters to PyPI": frozenset({"name", "uses", "with"}),
+    },
+    "verify-pypi": {
+        "uses:actions/checkout": frozenset({"uses", "with"}),
+        "uses:actions/setup-python": frozenset({"uses", "with"}),
+        INSTALL_PYPI_STEP: frozenset({"name", "shell", "run"}),
+        VERIFY_PYPI_STEP: frozenset({"name", "shell", "run"}),
+    },
+}
+
 # The release pins resolved for each action. The version comment beside a
 # pinned action must match the version recorded here.
 EXPECTED_ACTIONS = {
@@ -1178,6 +1254,92 @@ def _check_job_step_order_and_needs(path: Path = WORKFLOW) -> None:
         )
 
 
+def _check_execution_metadata(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    assert "env" not in workflow, (
+        f"workflow mapping must not carry an env key: {workflow.get('env')!r}"
+    )
+    assert "defaults" not in workflow, (
+        f"workflow mapping must not carry a defaults key: {workflow.get('defaults')!r}"
+    )
+    workflow_keys = {"on" if key is True else key for key in workflow}
+    assert workflow_keys == WORKFLOW_KEYS, (
+        "workflow execution metadata keys changed: expected "
+        f"{sorted(WORKFLOW_KEYS)!r}, got {sorted(workflow_keys)!r}"
+    )
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    assert set(jobs) == set(JOB_KEYS), (
+        f"job execution metadata keys changed: expected {tuple(JOB_KEYS)!r}, "
+        f"got {tuple(jobs)!r}"
+    )
+    for job_name, job in jobs.items():
+        assert "env" not in job, (
+            f"{job_name} job must not carry an env key: {job.get('env')!r}"
+        )
+        assert "defaults" not in job, (
+            f"{job_name} job must not carry a defaults key: {job.get('defaults')!r}"
+        )
+        assert "container" not in job, (
+            f"{job_name} job must not carry a container key: {job.get('container')!r}"
+        )
+        assert "services" not in job, (
+            f"{job_name} job must not carry a services key: {job.get('services')!r}"
+        )
+        assert job.get("runs-on") == "ubuntu-latest", (
+            f"{job_name} runner changed: expected 'ubuntu-latest', "
+            f"got {job.get('runs-on')!r}"
+        )
+        assert set(job) == JOB_KEYS[job_name], (
+            f"{job_name} execution metadata keys changed: expected "
+            f"{sorted(JOB_KEYS[job_name])!r}, got {sorted(job)!r}"
+        )
+        expected_steps = STEP_KEYS[job_name]
+        seen_labels = set()
+        for step in _steps(job):
+            label = _step_label(step)
+            assert label not in seen_labels, f"duplicate step {job_name}:{label}"
+            seen_labels.add(label)
+            assert label in expected_steps, f"unexpected step {job_name}:{label}"
+            assert "defaults" not in step, (
+                f"step {job_name}:{label} must not carry a defaults key: "
+                f"{step.get('defaults')!r}"
+            )
+            expected_env = STEP_ENV_PINS.get((job_name, label))
+            if expected_env is None:
+                assert "env" not in step, (
+                    f"step {job_name}:{label} must not carry an env key: "
+                    f"{step.get('env')!r}"
+                )
+            else:
+                assert step.get("env") == expected_env, (
+                    f"step {job_name}:{label} env changed: expected "
+                    f"{expected_env!r}, got {step.get('env')!r}"
+                )
+            if "run" in step:
+                assert "shell" in step, (
+                    f"run step {job_name}:{label} must carry shell: bash"
+                )
+                assert step.get("shell") == "bash", (
+                    f"step {job_name}:{label} shell override changed: expected "
+                    f"'bash', got {step.get('shell')!r}"
+                )
+            else:
+                assert "shell" not in step, (
+                    f"step {job_name}:{label} must not carry a shell key: "
+                    f"{step.get('shell')!r}"
+                )
+            assert set(step) == expected_steps[label], (
+                f"step {job_name}:{label} execution metadata keys changed: "
+                f"expected {sorted(expected_steps[label])!r}, got {sorted(step)!r}"
+            )
+        assert seen_labels == set(expected_steps), (
+            f"{job_name} steps changed: missing "
+            f"{sorted(set(expected_steps) - seen_labels)!r}, extra "
+            f"{sorted(seen_labels - set(expected_steps))!r}"
+        )
+
+
 PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "trigger": _check_trigger,
     "permissions": _check_permissions,
@@ -1201,6 +1363,7 @@ PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "exact_run_scripts": _check_exact_run_scripts,
     "exact_action_steps": _check_exact_action_steps,
     "step_order_needs": _check_job_step_order_and_needs,
+    "execution_metadata": _check_execution_metadata,
 }
 
 
@@ -1290,6 +1453,10 @@ def test_release_workflow_action_steps_match_exact_uses_and_inputs():
 
 def test_release_workflow_job_step_order_and_needs_are_exact():
     _check_job_step_order_and_needs()
+
+
+def test_release_workflow_execution_metadata_is_closed():
+    _check_execution_metadata()
 
 
 def _mutate(text: str, old: str, new: str, count: int = 1) -> str:
@@ -1859,6 +2026,148 @@ BITE_MUTATIONS = [
         ),
         _check_job_step_order_and_needs,
         "verify-testpypi step order changed",
+    ),
+    (
+        "workflow-env-extra-index-added",
+        _mutate,
+        (
+            "permissions:\n  contents: read\n\njobs:\n",
+            "permissions:\n  contents: read\n"
+            "env:\n  PIP_EXTRA_INDEX_URL: \"https://pypi.org/simple/\"\n\n"
+            "jobs:\n",
+        ),
+        _check_execution_metadata,
+        "workflow mapping must not carry an env key",
+    ),
+    (
+        "workflow-defaults-shell-added",
+        _mutate,
+        (
+            "permissions:\n  contents: read\n\njobs:\n",
+            "permissions:\n  contents: read\n"
+            "defaults:\n  run:\n    shell: sh\n\n"
+            "jobs:\n",
+        ),
+        _check_execution_metadata,
+        "workflow mapping must not carry a defaults key",
+    ),
+    (
+        "job-env-extra-index-added",
+        _mutate,
+        (
+            "  verify-testpypi:\n"
+            "    name: verify TestPyPI installation\n"
+            "    needs: publish-testpypi\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 15\n"
+            "    steps:\n",
+            "  verify-testpypi:\n"
+            "    name: verify TestPyPI installation\n"
+            "    needs: publish-testpypi\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 15\n"
+            "    env:\n"
+            "      PIP_EXTRA_INDEX_URL: \"https://pypi.org/simple/\"\n"
+            "    steps:\n",
+        ),
+        _check_execution_metadata,
+        "verify-testpypi job must not carry an env key",
+    ),
+    (
+        "job-defaults-shell-added",
+        _mutate,
+        (
+            "  verify-testpypi:\n"
+            "    name: verify TestPyPI installation\n"
+            "    needs: publish-testpypi\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 15\n"
+            "    steps:\n",
+            "  verify-testpypi:\n"
+            "    name: verify TestPyPI installation\n"
+            "    needs: publish-testpypi\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 15\n"
+            "    defaults:\n"
+            "      run:\n"
+            "        shell: sh\n"
+            "    steps:\n",
+        ),
+        _check_execution_metadata,
+        "verify-testpypi job must not carry a defaults key",
+    ),
+    (
+        "testpypi-install-step-env-added",
+        _mutate,
+        (
+            "      - name: Install from TestPyPI in a fresh environment\n"
+            "        shell: bash\n"
+            "        run: |\n",
+            "      - name: Install from TestPyPI in a fresh environment\n"
+            "        shell: bash\n"
+            "        env:\n"
+            "          PIP_EXTRA_INDEX_URL: \"https://pypi.org/simple/\"\n"
+            "        run: |\n",
+        ),
+        _check_execution_metadata,
+        "step verify-testpypi:Install from TestPyPI in a fresh environment "
+        "must not carry an env key",
+    ),
+    (
+        "testpypi-verify-step-env-added",
+        _mutate,
+        (
+            "      - name: Verify the TestPyPI install\n"
+            "        shell: bash\n"
+            "        run: |\n",
+            "      - name: Verify the TestPyPI install\n"
+            "        shell: bash\n"
+            "        env:\n"
+            "          PIP_EXTRA_INDEX_URL: \"https://pypi.org/simple/\"\n"
+            "        run: |\n",
+        ),
+        _check_execution_metadata,
+        "step verify-testpypi:Verify the TestPyPI install "
+        "must not carry an env key",
+    ),
+    (
+        "tag-version-step-extra-env-key",
+        _mutate,
+        (
+            "        env:\n"
+            "          TAG: ${{ github.ref_name }}\n"
+            "        run: |\n",
+            "        env:\n"
+            "          TAG: ${{ github.ref_name }}\n"
+            "          PIP_EXTRA_INDEX_URL: \"https://pypi.org/simple/\"\n"
+            "        run: |\n",
+        ),
+        _check_execution_metadata,
+        "step build:Verify tag matches all eight package versions env changed",
+    ),
+    (
+        "tag-version-step-env-value-changed",
+        _mutate,
+        (
+            "          TAG: ${{ github.ref_name }}\n",
+            "          TAG: ${{ github.ref_name }}-wrong\n",
+        ),
+        _check_execution_metadata,
+        "step build:Verify tag matches all eight package versions env changed",
+    ),
+    (
+        "run-step-shell-bash-removed",
+        _mutate,
+        (
+            "      - name: Verify tag matches all eight package versions\n"
+            "        shell: bash\n"
+            "        env:\n",
+            "      - name: Verify tag matches all eight package versions\n"
+            "        env:\n",
+        ),
+        _check_execution_metadata,
+        "run step build:Verify tag matches all eight package versions "
+        "must carry shell: bash",
     ),
 ]
 
