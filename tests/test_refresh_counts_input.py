@@ -132,6 +132,109 @@ FOREIGN_JUNIT_REPORTS = (
 """,
         "root element 'wrapper'",
     ),
+    (
+        "testcase-under-testsuites",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testcase classname="outer" name="stray">
+    <failure message="stray failure"/>
+  </testcase>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+</testsuites>
+""",
+        "has a testcase under 'testsuites'",
+    ),
+    (
+        "failure-under-testsuite",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+    <failure message="stray failure"/>
+  </testsuite>
+</testsuites>
+""",
+        "has a failure under 'testsuite'",
+    ),
+    (
+        "testcase-inside-testcase",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="outer" name="a">
+      <testcase classname="inner" name="b">
+        <failure message="nested failure"/>
+      </testcase>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "has a testcase under 'testcase'",
+    ),
+    (
+        "failure-inside-skipped",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <skipped type="pytest.skip" message="skip">
+        <failure message="nested failure"/>
+      </skipped>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "has a failure under 'skipped'",
+    ),
+    (
+        "failure-inside-properties",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <properties>
+      <failure message="nested failure"/>
+    </properties>
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+</testsuites>
+""",
+        "has a failure under 'properties'",
+    ),
+    (
+        "testsuites-inside-testsuites",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuites>
+    <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+      <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+    </testsuite>
+  </testsuites>
+</testsuites>
+""",
+        "nests a testsuites element",
+    ),
+    (
+        "testsuites-inside-testcase",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <testsuites/>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "nests a testsuites element",
+    ),
 )
 
 SUBTEST_OUTSIDE_REPORT = """\
