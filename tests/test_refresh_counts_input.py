@@ -1536,7 +1536,7 @@ def test_an_ignored_non_source_initializer_above_the_root_is_refused(tmp_path):
     (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
     (checkout / "build" / "__init__.py").write_text("", encoding="utf-8")
     (checkout / ".gitignore").write_text(
-        "build/__init__.*\n!build/__init__.py\n", encoding="utf-8"
+        "build/__init__*\n!build/__init__.py\n", encoding="utf-8"
     )
     _git(checkout, "init", "-q")
     _commit(checkout)
@@ -1547,14 +1547,20 @@ def test_an_ignored_non_source_initializer_above_the_root_is_refused(tmp_path):
 
     foreign_suffixes = {
         ".so",
+        ".dll",
         ".pyd",
         ".abi3.so",
         ".pyc",
         ".pyo",
         ".pyw",
         ".cpython-314-x86_64-linux-gnu.so",
+        ".cpython-314d-x86_64-linux-gnu.so",
         ".cpython-313-x86_64-linux-gnu.so",
         ".cp311-win_amd64.pyd",
+        ".cp314t-win_amd64.pyd",
+        "_d.pyd",
+        "_d.dll",
+        "_d.cp314-win_amd64.pyd",
     }
     for suffix in sorted(set(all_suffixes()) | foreign_suffixes):
         if suffix == ".py":
