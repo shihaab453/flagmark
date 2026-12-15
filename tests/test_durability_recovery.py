@@ -2101,8 +2101,9 @@ def test_a_cross_pattern_bystander_survives_the_sweep(
     to every parent, so a file in the test target's parent named like the source
     target's sibling was deleted even though only the source target can have
     written it, and the reverse. Each parent now carries only the shapes of the
-    targets it holds: both own-shape siblings are removed, and both
-    cross-pattern bystanders survive byte for byte.
+    targets it holds: both own-shape siblings are removed, both cross-pattern
+    bystanders survive byte for byte, and a shared parent holding both targets
+    still sweeps both own shapes while a near miss survives.
     """
     module = _load_harness()
     root, scratch = _isolate(module, tmp_path, monkeypatch)
@@ -2165,6 +2166,22 @@ def test_a_cross_pattern_bystander_survives_the_sweep(
     assert cross_in_scripts.read_bytes() == UNTOUCHED
     assert cross_in_root.name not in output
     assert cross_in_scripts.name not in output
+
+    # Both targets can share one parent; that parent still gets both own-name
+    # shapes, while a near miss of either shape survives.
+    monkeypatch.setattr(module, "SOURCE", Path("fake_source.py"))
+    (root / "fake_source.py").write_text("class Source: pass\n", encoding="utf-8")
+    shared_own_test = root / ".fake_test.py.900-5.durability-stage.tmp"
+    shared_own_source = root / ".fake_source.py.900-6.durability-stage.tmp"
+    shared_near = root / ".fake_test.py.near-miss.durability-stage.tmp"
+    for path in (shared_own_test, shared_own_source, shared_near):
+        path.write_bytes(b"half a write")
+
+    module._sweep_stage_temporaries()
+
+    assert not shared_own_test.exists()
+    assert not shared_own_source.exists()
+    assert shared_near.read_bytes() == b"half a write"
 
 
 # A termination signal restores the active mutation in the child itself.
