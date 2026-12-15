@@ -1,9 +1,93 @@
 [
   {
-    "id": "duplicate-run-id",
-    "source": "src/runevidence/authoring.py",
-    "anchor": "    _text(entry, \"id\", \"a run\")\n    if entry[\"id\"] in _ids(raw):\n        raise AuthoringError(f\"ID {entry['id']!r} is already used\")\n",
-    "replacement": "    _text(entry, \"id\", \"a run\")\n    if False:  # mutation: the duplicate-id refusal is removed\n        raise AuthoringError(f\"ID {entry['id']!r} is already used\")\n",
-    "node": "tests/test_run_authoring.py::test_add_refuses_duplicate_and_read_detail_still_works"
+    "id": "263-red-report-refusal",
+    "source": "scripts/refresh_counts.py",
+    "anchor": "    if failures or errors or failure_elements or error_elements:\n",
+    "replacement": "    if False:\n",
+    "node": "tests/test_refresh_counts_input.py::test_a_red_junit_report_is_refused_and_no_block_is_written"
+  },
+  {
+    "id": "263-nested-testsuite-refusal",
+    "source": "scripts/refresh_counts.py",
+    "anchor": "        if suite.find(\".//testsuite\") is not None:\n",
+    "replacement": "        if False:\n",
+    "node": "tests/test_refresh_counts_input.py::test_a_nested_testsuite_is_refused_by_the_flat_report_rule"
+  },
+  {
+    "id": "263-non-negative-integer-count",
+    "source": "scripts/refresh_counts.py",
+    "anchor": "    raw = suite.get(attribute, \"0\")\n    try:\n        value = int(raw)\n    except ValueError:\n        raise CountError(\n            f\"the JUnit report {path} has a non-integer {attribute} {raw!r} on a \"\n            f\"testsuite; tests, failures, errors, skipped and the derived \"\n            f\"subtests total must each be a non-negative integer\"\n        ) from None\n    if value < 0:\n        raise CountError(\n            f\"the JUnit report {path} has a negative {attribute} {value} on a \"\n            f\"testsuite; tests, failures, errors, skipped and the derived \"\n            f\"subtests total must each be a non-negative integer\"\n        )\n    return value\n",
+    "replacement": "    return int(suite.get(attribute, \"0\"))\n",
+    "node": "tests/test_refresh_counts_input.py::test_a_non_integer_or_negative_count_is_refused"
+  },
+  {
+    "id": "263-rename-source-refusal",
+    "source": "scripts/refresh_counts.py",
+    "anchor": "        if source is not None and code[:1] == \"R\":\n            paths.append((source, False))\n",
+    "replacement": "        if source is not None and code[:1] == \"R\":\n            pass\n",
+    "node": "tests/test_refresh_counts_input.py::test_a_staged_rename_into_the_report_path_is_refused"
+  },
+  {
+    "id": "263-nested-repository-refusal",
+    "source": "scripts/refresh_counts.py",
+    "anchor": "    if relative.endswith(\"/\"):\n        return _discovery_enters(relative)\n",
+    "replacement": "    if relative.endswith(\"/\"):\n        return False\n",
+    "node": "tests/test_refresh_counts_input.py::test_an_untracked_nested_repository_hiding_a_test_is_refused"
+  },
+  {
+    "id": "260-exclusive-stage-create",
+    "source": "scripts/check_durability_mutations.py",
+    "anchor": "            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,\n            0o600,\n",
+    "replacement": "            os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW,\n            0o600,\n",
+    "node": "tests/test_durability_fault_matrix.py::test_one_failure_at_a_staged_write_call_leaves_a_clean_tree[exclusive-open]"
+  },
+  {
+    "id": "260-close-before-remove",
+    "source": "scripts/check_durability_mutations.py",
+    "anchor": "        if not close_failed and _descriptor_is_open(descriptor):\n            try:\n                os.close(descriptor)\n            except OSError:\n                pass\n        try:\n            stage.unlink(missing_ok=True)\n        except OSError:\n            pass\n",
+    "replacement": "        try:\n            stage.unlink(missing_ok=True)\n        except OSError:\n            pass\n",
+    "node": "tests/test_durability_fault_matrix.py::test_one_failure_at_a_staged_write_call_leaves_a_clean_tree[cleanup-unlink-injected]"
+  },
+  {
+    "id": "260-short-write-loop",
+    "source": "scripts/check_durability_mutations.py",
+    "anchor": "    written = 0\n    while written < len(data):\n        written += os.write(descriptor, data[written:])\n",
+    "replacement": "    written = os.write(descriptor, data)\n",
+    "node": "tests/test_durability_fault_matrix.py::test_a_short_stage_fill_is_written_to_the_last_byte"
+  },
+  {
+    "id": "260-fstat-descriptor-probe",
+    "source": "scripts/check_durability_mutations.py",
+    "anchor": "    try:\n        os.fstat(descriptor)\n    except OSError:\n        return False\n    return True\n",
+    "replacement": "    return True\n",
+    "node": "tests/test_durability_fault_matrix.py::test_a_close_that_released_the_number_is_not_closed_again"
+  },
+  {
+    "id": "262-public-text-job-guard-removed",
+    "source": ".github/workflows/ci.yml",
+    "anchor": "  public-text-advisory:\n    name: public text (advisory)\n    if: github.event_name == 'pull_request'\n",
+    "replacement": "  public-text-advisory:\n    name: public text (advisory)\n",
+    "node": "tests/test_public_text_ci.py::test_workflow_parses_as_yaml_and_keeps_the_public_text_job_guarded"
+  },
+  {
+    "id": "262-public-text-check-shell-fallback",
+    "source": ".github/workflows/ci.yml",
+    "anchor": "        run: python scripts/check_public_text.py pr-title.txt pr-body.txt\n",
+    "replacement": "        run: python scripts/check_public_text.py pr-title.txt pr-body.txt || true\n",
+    "node": "tests/test_public_text_ci.py::test_public_text_job_reads_the_event_payload_through_the_environment"
+  },
+  {
+    "id": "262-public-text-workflow-defaults",
+    "source": ".github/workflows/ci.yml",
+    "anchor": "jobs:\n",
+    "replacement": "defaults:\n  run:\n    shell: bash -c \"{0} || true\"\njobs:\n",
+    "node": "tests/test_public_text_ci.py::test_public_text_job_shape_is_the_reviewed_one"
+  },
+  {
+    "id": "262-public-text-body-inlined",
+    "source": ".github/workflows/ci.yml",
+    "anchor": "          PR_BODY: ${{ github.event.pull_request.body }}\n        shell: bash\n        run: |\n          set -euo pipefail\n          python - <<'PY'\n          import os\n          for name, path in ((\"PR_TITLE\", \"pr-title.txt\"), (\"PR_BODY\", \"pr-body.txt\")):\n              with open(path, \"w\", encoding=\"utf-8\", newline=\"\\n\") as handle:\n                  handle.write(os.environ.get(name) or \"\")\n          PY\n",
+    "replacement": "        shell: bash\n        run: |\n          set -euo pipefail\n          python - <<'PY'\n          import os\n          title = os.environ.get(\"PR_TITLE\") or \"\"\n          body = \"\"\"${{ github.event.pull_request.body }}\"\"\"\n          for name, path, value in ((\"PR_TITLE\", \"pr-title.txt\", title), (\"PR_BODY\", \"pr-body.txt\", body)):\n              with open(path, \"w\", encoding=\"utf-8\", newline=\"\\n\") as handle:\n                  handle.write(value)\n          PY\n",
+    "node": "tests/test_public_text_ci.py::test_public_text_job_reads_the_event_payload_through_the_environment"
   }
 ]
