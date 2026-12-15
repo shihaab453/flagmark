@@ -1249,6 +1249,60 @@ def test_the_expected_lines_resolver_refuses_duplicate_labels(tmp_path, monkeypa
 
 
 @POSIX_ONLY
+def test_the_expected_lines_resolver_recognises_noncanonical_test_paths(
+    tmp_path, monkeypatch
+):
+    """A test-target row spelled through '..' still uses its mutated text."""
+    module = _load_harness()
+    root, scratch = _isolate(module, tmp_path, monkeypatch)
+    (root / "tests").mkdir()
+    test_file = root / "tests" / "test_docs_contract.py"
+    test_file.write_text(
+        "assert fake_value == 1\nassert other_value == 2\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(module, "TEST", Path("tests/test_docs_contract.py"))
+    table = (
+        (
+            "noncanonical test row",
+            Path("tests/../tests/test_docs_contract.py"),
+            0,
+            "assert fake_value == 1",
+            "assert fake_value == 11",
+            "assert fake_value == 11",
+        ),
+    )
+
+    assert module._resolve_expected_lines(table) == {1: "noncanonical test row"}
+            0,
+            "assert fake_value == 1",
+            "assert fake_value == 11",
+            "assert fake_value == 11",
+        ),
+<<<<<<< HEAD
+        (
+            "same label",
+            Path("fake_test.py"),
+            0,
+            "assert other_value == 2",
+            "assert other_value == 22",
+            "assert other_value == 22",
+        ),
+    )
+
+    with pytest.raises(module.HarnessError) as raised:
+        module._resolve_expected_lines(table)
+
+    message = str(raised.value)
+    assert "duplicate mutation label 'same label'" in message
+    assert "each mutation needs its own label" in message
+=======
+    )
+
+    assert module._resolve_expected_lines(table) == {1: "noncanonical test row"}
+>>>>>>> fix/durability-test-target-path-compare
+
+
+@POSIX_ONLY
 def test_the_expected_lines_resolver_refuses_duplicate_assertion_text():
     """Pin the assertion-identity refusal the line check alone cannot see.
 
