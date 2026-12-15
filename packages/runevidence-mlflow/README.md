@@ -157,7 +157,7 @@ Run `rehash PATH ARTIFACT_ID` on the metric artifact to accept and refresh it.
 If the summary is structurally unreadable, fix or restore the metric file;
 regenerating the manifest with `init --force` is not required and would discard
 authored values. See the
-[central safe refresh procedure](https://github.com/shihaab453/flagmark/blob/main/docs/adapters.md#refreshing-mlflow-results-safely-re-10).
+[central safe refresh procedure](https://github.com/shihaab453/flagmark/blob/main/docs/adapters.md#mlflow-metric-summaries-re-10).
 
 A metric file that is empty, malformed, non-finite (for example `nan` or
 `inf`), not valid UTF-8, or uses an unsupported row shape produces no Result at
