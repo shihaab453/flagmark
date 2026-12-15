@@ -545,6 +545,42 @@ _DECLARED_ENCODING = re.compile(
 )
 
 
+def _wide_encoding(path: Path) -> str | None:
+    """Return UTF-32 or UTF-16 when a report starts with a wide encoding mark.
+
+    A byte-order mark or a NUL pattern in the first four bytes means the report
+    is not UTF-8 text, so its XML declaration is not readable as ASCII. Such a
+    report cannot be decoded through the declaration rule and needs a named
+    encoding refusal rather than a generic XML parse error.
+    """
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4)
+    except OSError:
+        return None
+    if head.startswith(b"\x00\x00\xfe\xff") or head.startswith(b"\xff\xfe\x00\x00"):
+        return "UTF-32"
+    if head.startswith(b"\xfe\xff") or head.startswith(b"\xff\xfe"):
+        return "UTF-16"
+    if len(head) == 4 and (
+        head[1:] == b"\x00\x00\x00" or head[:3] == b"\x00\x00\x00"
+    ):
+        return "UTF-32"
+    if b"\x00" in head:
+        return "UTF-16"
+    return None
+
+
+def _wide_refusal(path: Path, encoding: str) -> str:
+    return (
+        f"cannot read JUnit report {path}: the report bytes use {encoding} "
+        f"encoding (a byte-order mark or NUL pattern) that this reader cannot "
+        f"decode from its declaration; a report is read only when Python and "
+        f"its XML parser both decode the encoding it declares, so write it "
+        f"with UTF-8 or without an encoding declaration"
+    )
+
+
 def _declared_encoding(path: Path) -> str | None:
     """The encoding name in the report's XML declaration, or None.
 
@@ -586,13 +622,24 @@ def record_from_junit(path: Path) -> Record:
     ``shift_jis`` raises ``ValueError``, and an encoding that is not a text
     decoding such as ``undefined``, ``idna`` or ``punycode`` raises a
     ``UnicodeError``, which is itself a ``ValueError``. None of them may reach
-    the caller as a traceback, because a crash is not a refused record.
+    the caller as a traceback, because a crash is not a refused record. A
+    UTF-32 byte-order mark or NUL pattern is refused by name before parsing,
+    and a UTF-16 one that the parser rejects is refused by name as well.
     """
+    wide = _wide_encoding(path)
+    if wide == "UTF-32":
+        raise CountError(_wide_refusal(path, wide))
     try:
         root = ElementTree.parse(path).getroot()
-    except (OSError, ElementTree.ParseError) as error:
+    except ElementTree.ParseError as error:
+        if wide is not None:
+            raise CountError(_wide_refusal(path, wide)) from None
+        raise CountError(f"cannot read JUnit report {path}: {error}") from error
+    except OSError as error:
         raise CountError(f"cannot read JUnit report {path}: {error}") from error
     except (LookupError, ValueError) as error:
+        if wide is not None:
+            raise CountError(_wide_refusal(path, wide)) from None
         declared = _declared_encoding(path)
         subject = (
             f"its XML declaration names the encoding {declared}, which"
