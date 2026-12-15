@@ -1,6 +1,6 @@
 # flagmark-sacred
 
-A [FlagMark](../../README.md) adapter for
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for
 [Sacred](https://sacred.readthedocs.io/) `FileStorageObserver` run folders.
 
 A Sacred base directory contains one numeric folder per run:

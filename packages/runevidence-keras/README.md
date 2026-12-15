@@ -1,6 +1,6 @@
 # flagmark-keras
 
-A [FlagMark](../../README.md) adapter for a Keras training-history CSV, typically written by
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for a Keras training-history CSV, typically written by
 `pd.DataFrame(history.history).to_csv("history.csv", index_label="epoch")`.
 
 The core distribution `flagmark` and the adapter distribution `flagmark-keras`

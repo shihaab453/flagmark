@@ -257,7 +257,16 @@ def test_readme_has_the_six_front_door_elements_and_migration_note():
     assert "pip install ./packages/runevidence-mlflow" in README
     assert "flagmark" in README and "flagmark-*" in README
     assert "0.2.0a1" in README
-    assert "published" in README
+    assert "Published alpha distributions:" in README
+    assert "are published on" in README
+    lowered = README.lower()
+    for stale in (
+        "planned alpha identity",
+        "not on pypi today",
+        "no pypi install command is claimed",
+        "once published",
+    ):
+        assert stale not in lowered, f"README still carries pre-publication wording: {stale}"
     # 4. How FlagMark complements MLflow, W&B and DVC without replacing them.
     for name in ("MLflow", "W&B", "DVC"):
         assert name in README

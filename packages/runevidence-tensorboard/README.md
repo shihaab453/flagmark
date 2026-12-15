@@ -1,6 +1,6 @@
 # flagmark-tensorboard
 
-A [FlagMark](../../README.md) adapter for [TensorBoard](https://www.tensorflow.org/tensorboard)
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for [TensorBoard](https://www.tensorflow.org/tensorboard)
 event files. It turns a folder of `.tfevents` files into a schema 0.5
 `runevidence.json`: one run per directory that directly contains event files,
 one result per selected scalar, each result carrying an exact `tensorboard`

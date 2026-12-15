@@ -1,6 +1,6 @@
 # flagmark-wandb
 
-A [FlagMark](../../README.md) adapter for local Weights & Biases run folders.
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for local Weights & Biases run folders.
 
 A W&B offline/synced run directory contains:
 

@@ -1,6 +1,6 @@
 # flagmark-lightning
 
-A [FlagMark](../../README.md) adapter for PyTorch Lightning `CSVLogger` logs.
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for PyTorch Lightning `CSVLogger` logs.
 
 ```
 lightning_logs/

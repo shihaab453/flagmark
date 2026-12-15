@@ -128,10 +128,11 @@ no `all-adapters` extra: each adapter is installed with its own pin.
 Published alpha distributions: `flagmark`, `flagmark-hydra`,
 `flagmark-mlflow`, `flagmark-tensorboard`, `flagmark-sacred`,
 `flagmark-keras`, `flagmark-lightning` and `flagmark-wandb` are published on
-PyPI at `0.2.0a1`. The legacy `runevidence` distribution is local-only and is
-not published to PyPI; install it from a checkout or a local wheel. The legacy
-`runevidence` and `rungraph` commands, the checkout `pip install .` install and
-the local adapter package paths remain supported.
+PyPI at `0.2.0a1`. The legacy `runevidence` distribution is local-only and
+unpublished; it exists only in pre-rename checkouts or existing local wheels.
+The legacy `runevidence` and `rungraph` commands, the checkout `pip install .`
+(which produces `flagmark`) and the local adapter package paths remain
+supported.
 
 ## How FlagMark complements MLflow, W&B and DVC
 
@@ -164,19 +165,19 @@ verdict CLI remains experimental, with a read-only readiness preflight.
 
 Documentation:
 
-- [Full CLI reference, routes, flags and exit codes](docs/cli-reference.md)
-- [Release notes for 0.2.0a1](docs/release-notes-0.2.0a1.md)
-- [Migrating to FlagMark](docs/migration-to-flagmark.md)
-- [Manifest and schema reference, schemas 0.1 to 0.11](docs/manifest-and-schemas.md)
-- [Limits, platform behaviour, machine-readable output and non-goals](docs/limits-and-platform.md)
-- [Adapters and how to write one](docs/adapters.md)
-- [TensorBoard guide](docs/tensorboard-guide.md)
-- [Workspace guide](docs/rungraph-workspace.md)
-- [Fingerprint formats](docs/fingerprint-formats.md)
-- [Platform support](docs/platform.md)
-- [Qualification record](docs/qualification.md)
-- [Product completion contract](docs/product-completion.md)
-- [FlagMark migration inventory](docs/flagmark-migration-inventory.md)
+- [Full CLI reference, routes, flags and exit codes](https://github.com/shihaab453/flagmark/blob/main/docs/cli-reference.md)
+- [Release notes for 0.2.0a1](https://github.com/shihaab453/flagmark/blob/main/docs/release-notes-0.2.0a1.md)
+- [Migrating to FlagMark](https://github.com/shihaab453/flagmark/blob/main/docs/migration-to-flagmark.md)
+- [Manifest and schema reference, schemas 0.1 to 0.11](https://github.com/shihaab453/flagmark/blob/main/docs/manifest-and-schemas.md)
+- [Limits, platform behaviour, machine-readable output and non-goals](https://github.com/shihaab453/flagmark/blob/main/docs/limits-and-platform.md)
+- [Adapters and how to write one](https://github.com/shihaab453/flagmark/blob/main/docs/adapters.md)
+- [TensorBoard guide](https://github.com/shihaab453/flagmark/blob/main/docs/tensorboard-guide.md)
+- [Workspace guide](https://github.com/shihaab453/flagmark/blob/main/docs/rungraph-workspace.md)
+- [Fingerprint formats](https://github.com/shihaab453/flagmark/blob/main/docs/fingerprint-formats.md)
+- [Platform support](https://github.com/shihaab453/flagmark/blob/main/docs/platform.md)
+- [Qualification record](https://github.com/shihaab453/flagmark/blob/main/docs/qualification.md)
+- [Product completion contract](https://github.com/shihaab453/flagmark/blob/main/docs/product-completion.md)
+- [FlagMark migration inventory](https://github.com/shihaab453/flagmark/blob/main/docs/flagmark-migration-inventory.md)
 
 ## The two `flagmark` scopes
 
@@ -210,7 +211,7 @@ OK: exit 0
 The scope is always explicit: there is no combined `flagmark validate` or
 `flagmark report` convenience command. The legacy `runevidence` and `rungraph`
 commands remain supported and documented beside the `flagmark` forms in the
-[CLI reference](docs/cli-reference.md).
+[CLI reference](https://github.com/shihaab453/flagmark/blob/main/docs/cli-reference.md).
 
 ## Compatibility
 
@@ -218,4 +219,4 @@ FlagMark was previously developed as RunEvidence / RunGraph. Existing evidence m
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) for the full text.
+Apache-2.0. See [LICENSE](https://github.com/shihaab453/flagmark/blob/main/LICENSE) for the full text.

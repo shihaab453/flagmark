@@ -1,6 +1,6 @@
 # flagmark-hydra
 
-A [FlagMark](../../README.md) adapter for experiment folders written by
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for experiment folders written by
 [Hydra](https://hydra.cc). It turns Hydra's output folders into a starter
 `runevidence.json`, with one run per Hydra job and each job's config recorded
 as that run's params.
