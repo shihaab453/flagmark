@@ -201,6 +201,7 @@ def test_hydra_guide_names_its_chdir_default():
     for needle in (
         "hydra.job.chdir",
         "hydra.runtime.output_dir",
+        "version_base",
         "project-level",
         "run_id",
     ):
