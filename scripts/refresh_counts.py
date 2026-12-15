@@ -1202,7 +1202,8 @@ def _refuse_unusable_tree(
             + ", ".join(status.hidden_index)
             + "; git status hides their changes, so clear the flag with "
             "`git update-index --no-skip-worktree` or "
-            "`--no-assume-unchanged` before recording"
+            "`--no-assume-unchanged`, or disable sparse checkout with "
+            "`git sparse-checkout disable`, before recording"
         )
     if status.untracked_links:
         raise CountError(

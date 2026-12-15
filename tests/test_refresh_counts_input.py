@@ -1444,9 +1444,6 @@ def test_a_modified_tracked_report_path_is_refused(tmp_path):
     assert _pages(root) == before
 
 
-@pytest.mark.skipif(
-    os.name == "nt", reason="a leading colon is a reserved Windows file name"
-)
 def test_a_skip_worktree_tracked_report_is_refused(tmp_path):
     """A skip-worktree report edit is hidden from git status and still refused."""
     root = tmp_path / "repo"
@@ -1491,6 +1488,9 @@ def test_an_assume_unchanged_tracked_file_is_refused(tmp_path):
     assert _pages(root) == before
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="a leading colon is a reserved Windows file name"
+)
 def test_a_modified_tracked_report_named_with_pathspec_magic_is_refused(tmp_path):
     """A report named ``:report.xml`` is still found by its own literal path."""
     root = tmp_path / "repo"
