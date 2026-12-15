@@ -91,6 +91,49 @@ WRAPPED_NESTED_REPORT = """\
 </testsuites>
 """
 
+FOREIGN_JUNIT_REPORTS = (
+    (
+        "namespaced",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites xmlns:x="urn:test">
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <x:failure message="namespaced failure"/>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "namespace-qualified element(s)",
+    ),
+    (
+        "wrong-case",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <Failure message="wrong case"/>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "unexpected element(s) Failure",
+    ),
+    (
+        "wrapper-root",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<wrapper>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+</wrapper>
+""",
+        "root element 'wrapper'",
+    ),
+)
+
 SUBTEST_OUTSIDE_REPORT = """\
 <?xml version="1.0" encoding="utf-8"?>
 <testsuites>
@@ -309,6 +352,27 @@ def test_a_nested_testsuite_behind_a_wrapper_is_still_refused(tmp_path):
 
     assert result.returncode == 2
     assert "nests a testsuite inside a testsuite" in result.stdout
+    assert _pages(root) == before
+
+
+@pytest.mark.parametrize(
+    "name,text,expected", FOREIGN_JUNIT_REPORTS, ids=[case[0] for case in FOREIGN_JUNIT_REPORTS]
+)
+def test_a_foreign_or_wrapped_junit_element_is_refused(tmp_path, name, text, expected):
+    """Namespaced, wrong-case or wrapper-root shapes cannot hide a failure."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_fixture_tree(root)
+    report = _report(root, text)
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert expected in result.stdout
+    assert "reads pytest's flat report shape only" in result.stdout
+    assert "Traceback" not in result.stdout
+    assert "Traceback" not in result.stderr
     assert _pages(root) == before
 
 
