@@ -438,7 +438,9 @@ def _git_dir() -> Path:
     checkout root instead: that keeps the paths derived from ``REPO_ROOT`` and
     never from the temp directory, so two runs over one copied tree still meet.
     A ``.git`` that is neither a directory nor a regular ``gitdir:`` file is
-    refused rather than guessed at.
+    refused rather than guessed at. A ``gitdir:`` path containing a NUL byte is
+    refused with the same named error instead of reaching path handling, which
+    raises an uncaught ``ValueError``.
     """
     marker = REPO_ROOT / ".git"
     try:
@@ -488,6 +490,11 @@ def _git_dir() -> Path:
         raise HarnessError(
             f"the .git file at {marker} names an empty Git directory; "
             "inspect it by hand"
+        )
+    if b"\0" in payload:
+        raise HarnessError(
+            f"the .git file at {marker} names a Git directory containing a NUL "
+            "byte; inspect it by hand"
         )
     target = Path(os.fsdecode(payload))
     if not target.is_absolute():
