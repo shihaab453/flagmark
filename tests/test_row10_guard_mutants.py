@@ -111,7 +111,7 @@ SEAMS = (
     Seam(
         name="cache-sweep-symlink",
         path=Path("scripts") / "check_durability_mutations.py",
-        line=1048,
+        line=1050,
         anchor="            if not entry.is_dir() or entry.is_symlink():\n",
         mutation="            if not entry.is_dir():\n",
         node=(
@@ -122,7 +122,7 @@ SEAMS = (
     Seam(
         name="stage-sweep-symlink",
         path=Path("scripts") / "check_durability_mutations.py",
-        line=1093,
+        line=1095,
         anchor="                if not entry.is_file() or entry.is_symlink():\n",
         mutation="                if not entry.is_file():\n",
         node=(
