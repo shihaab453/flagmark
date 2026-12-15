@@ -277,6 +277,54 @@ JOB_NEEDS_PINS = {
 # defaults, container and services keys; only the tag/version step has an env
 # mapping, and only run steps carry shell: bash.
 WORKFLOW_KEYS = frozenset({"name", "on", "permissions", "jobs"})
+JOB_FIELDS = {
+    "build": {
+        "name": "build distributions",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 20,
+        "needs": None,
+        "environment": None,
+        "permissions": None,
+    },
+    "publish-testpypi": {
+        "name": "publish to TestPyPI",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 10,
+        "needs": "build",
+        "environment": {
+            "name": "testpypi",
+            "url": "https://test.pypi.org/p/flagmark",
+        },
+        "permissions": {"id-token": "write"},
+    },
+    "verify-testpypi": {
+        "name": "verify TestPyPI installation",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 15,
+        "needs": "publish-testpypi",
+        "environment": None,
+        "permissions": None,
+    },
+    "publish-pypi": {
+        "name": "publish to PyPI",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 10,
+        "needs": "verify-testpypi",
+        "environment": {
+            "name": "pypi",
+            "url": "https://pypi.org/p/flagmark",
+        },
+        "permissions": {"id-token": "write"},
+    },
+    "verify-pypi": {
+        "name": "verify PyPI installation",
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 15,
+        "needs": "publish-pypi",
+        "environment": None,
+        "permissions": None,
+    },
+}
 JOB_KEYS = {
     "build": frozenset({"name", "runs-on", "timeout-minutes", "steps"}),
     "publish-testpypi": frozenset(
@@ -1262,6 +1310,13 @@ def _check_execution_metadata(path: Path = WORKFLOW) -> None:
     assert "defaults" not in workflow, (
         f"workflow mapping must not carry a defaults key: {workflow.get('defaults')!r}"
     )
+    assert workflow.get("name") == "Release", (
+        f"workflow name changed: expected 'Release', got {workflow.get('name')!r}"
+    )
+    assert workflow.get("permissions") == {"contents": "read"}, (
+        "workflow permissions changed: expected {'contents': 'read'}, got "
+        f"{workflow.get('permissions')!r}"
+    )
     workflow_keys = {"on" if key is True else key for key in workflow}
     assert workflow_keys == WORKFLOW_KEYS, (
         "workflow execution metadata keys changed: expected "
@@ -1290,6 +1345,17 @@ def _check_execution_metadata(path: Path = WORKFLOW) -> None:
             f"{job_name} runner changed: expected 'ubuntu-latest', "
             f"got {job.get('runs-on')!r}"
         )
+        for field_name, expected_value in JOB_FIELDS[job_name].items():
+            if expected_value is None:
+                assert field_name not in job, (
+                    f"{job_name} job must not carry a {field_name} key: "
+                    f"{job.get(field_name)!r}"
+                )
+            else:
+                assert job.get(field_name) == expected_value, (
+                    f"{job_name} {field_name} changed: expected "
+                    f"{expected_value!r}, got {job.get(field_name)!r}"
+                )
         assert set(job) == JOB_KEYS[job_name], (
             f"{job_name} execution metadata keys changed: expected "
             f"{sorted(JOB_KEYS[job_name])!r}, got {sorted(job)!r}"
@@ -2168,6 +2234,148 @@ BITE_MUTATIONS = [
         _check_execution_metadata,
         "run step build:Verify tag matches all eight package versions "
         "must carry shell: bash",
+    ),
+    (
+        "publish-pypi-runs-on-self-hosted",
+        _mutate,
+        (
+            "  publish-pypi:\n"
+            "    name: publish to PyPI\n"
+            "    needs: verify-testpypi\n"
+            "    runs-on: ubuntu-latest\n",
+            "  publish-pypi:\n"
+            "    name: publish to PyPI\n"
+            "    needs: verify-testpypi\n"
+            "    runs-on: self-hosted\n",
+        ),
+        _check_execution_metadata,
+        "publish-pypi runner changed",
+    ),
+    (
+        "publish-testpypi-container-added",
+        _mutate,
+        (
+            "  publish-testpypi:\n"
+            "    name: publish to TestPyPI\n"
+            "    needs: build\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 10\n",
+            "  publish-testpypi:\n"
+            "    name: publish to TestPyPI\n"
+            "    needs: build\n"
+            "    runs-on: ubuntu-latest\n"
+            "    container: python:3.12\n"
+            "    timeout-minutes: 10\n",
+        ),
+        _check_execution_metadata,
+        "publish-testpypi job must not carry a container key",
+    ),
+    (
+        "testpypi-install-working-directory-added",
+        _mutate,
+        (
+            "      - name: Install from TestPyPI in a fresh environment\n"
+            "        shell: bash\n"
+            "        run: |\n",
+            "      - name: Install from TestPyPI in a fresh environment\n"
+            "        shell: bash\n"
+            "        working-directory: /tmp\n"
+            "        run: |\n",
+        ),
+        _check_execution_metadata,
+        "step verify-testpypi:Install from TestPyPI in a fresh environment "
+        "execution metadata keys changed",
+    ),
+    (
+        "build-timeout-minutes-changed",
+        _mutate,
+        (
+            "    timeout-minutes: 20\n",
+            "    timeout-minutes: 30\n",
+        ),
+        _check_execution_metadata,
+        "build timeout-minutes changed",
+    ),
+    (
+        "verify-testpypi-step-timeout-minutes-added",
+        _mutate,
+        (
+            "      - name: Verify the TestPyPI install\n"
+            "        shell: bash\n"
+            "        run: |\n",
+            "      - name: Verify the TestPyPI install\n"
+            "        shell: bash\n"
+            "        timeout-minutes: 5\n"
+            "        run: |\n",
+        ),
+        _check_execution_metadata,
+        "step verify-testpypi:Verify the TestPyPI install "
+        "execution metadata keys changed",
+    ),
+    (
+        "pypi-install-step-env-path-and-pip-config",
+        _mutate,
+        (
+            "      - name: Install from PyPI in a fresh environment\n"
+            "        shell: bash\n"
+            "        run: |\n",
+            "      - name: Install from PyPI in a fresh environment\n"
+            "        shell: bash\n"
+            "        env:\n"
+            "          PATH: /tmp/injected-bin\n"
+            "          PIP_CONFIG_FILE: /tmp/injected-pip.conf\n"
+            "        run: |\n",
+        ),
+        _check_execution_metadata,
+        "step verify-pypi:Install from PyPI in a fresh environment "
+        "must not carry an env key",
+    ),
+    (
+        "build-extra-job-key-added",
+        _mutate,
+        (
+            "  build:\n"
+            "    name: build distributions\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 20\n"
+            "    steps:\n",
+            "  build:\n"
+            "    name: build distributions\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 20\n"
+            "    strategy:\n"
+            "      matrix: {}\n"
+            "    steps:\n",
+        ),
+        _check_execution_metadata,
+        "build execution metadata keys changed",
+    ),
+    (
+        "publish-pypi-extra-step-key-added",
+        _mutate,
+        (
+            "      - name: Publish core to PyPI\n"
+            "        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+            " # v1.14.3\n"
+            "        with:\n",
+            "      - name: Publish core to PyPI\n"
+            "        id: injected-step-id\n"
+            "        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+            " # v1.14.3\n"
+            "        with:\n",
+        ),
+        _check_execution_metadata,
+        "step publish-pypi:Publish core to PyPI execution metadata keys changed",
+    ),
+    (
+        "workflow-extra-top-level-key-added",
+        _mutate,
+        (
+            "permissions:\n  contents: read\n\njobs:\n",
+            "permissions:\n  contents: read\nrun-name: injected\n\njobs:\n",
+        ),
+        _check_execution_metadata,
+        "workflow execution metadata keys changed",
     ),
 ]
 
