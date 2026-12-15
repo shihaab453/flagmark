@@ -198,13 +198,21 @@ def test_guide_names_the_adapter_tags_route():
 
 def test_hydra_guide_names_its_chdir_default():
     adapters = (REPO / "docs" / "adapters.md").read_text(encoding="utf-8")
+    hydra_section = " ".join(
+        adapters.split("### `hydra`", 1)[1].split("\n### ", 1)[0].split()
+    )
+    assert (
+        "Hydra 1.3 with `version_base` set to 1.2 or later defaults "
+        "`hydra.job.chdir` to false."
+    ) in hydra_section
     for needle in (
-        "hydra.job.chdir",
+        "hydra.job.chdir=True",
         "hydra.runtime.output_dir",
+        "1.1 defaults",
         "project-level",
-        "run_id",
+        "no `run_id`",
     ):
-        assert needle in adapters, (
+        assert needle in hydra_section, (
             f"the Hydra section does not explain {needle}"
         )
 
