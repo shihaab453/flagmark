@@ -1120,13 +1120,17 @@ def _read_target_text(
     regular file nor a symlink, such as a FIFO, is refused by name instead of
     blocking the read. A symlink is then followed with ``stat`` and its referent
     must be a regular file too, so a link to a FIFO or a dangling link is
-    refused by name instead of blocking on the referent read. The bytes are then
-    read once and decoded as UTF-8, and a target that does not decode is refused
-    by name instead of escaping as a ``UnicodeDecodeError`` traceback. The
-    decoded text encodes back to the same bytes, so a caller that needs the
-    original bytes, such as the recovery record, gets them exactly. A symlink to
-    a regular file passes both checks and keeps the writer guard's later
-    refusal, which runs before anything is staged.
+    refused by name instead of blocking on the referent read. The target is then
+    opened read-only without following a final symlink and with non-blocking
+    mode, its descriptor is ``fstat``ed again to require a regular file, and the
+    bytes are read through that descriptor; a target swapped after the type
+    check is refused instead of followed or blocked. The bytes are decoded as
+    UTF-8, and a target that does not decode is refused by name instead of
+    escaping as a ``UnicodeDecodeError`` traceback. The decoded text encodes
+    back to the same bytes, so a caller that needs the original bytes, such as
+    the recovery record, gets them exactly. A symlink to a regular file passes
+    both checks and keeps the writer guard's later refusal, which runs before
+    anything is staged.
 
     The recovery path keeps its own raw byte reads. Its restore recognises a
     truncated prefix of the mutated bytes, and a cut through a multi-byte
@@ -1145,6 +1149,7 @@ def _read_target_text(
             f"{prefix}the {role} {relative} is neither a regular file nor a "
             "symlink, so reading it could block or never end; inspect it by hand"
         )
+    target = path
     if stat.S_ISLNK(status.st_mode):
         try:
             referent = path.stat()
@@ -1159,7 +1164,48 @@ def _read_target_text(
                 f"{_kind_label(referent)} and is not a regular file; "
                 "inspect it by hand"
             )
-    original = path.read_bytes()
+        try:
+            target = path.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise HarnessError(
+                f"{prefix}the {role} {relative} cannot be resolved through its "
+                f"link: {error}; inspect it by hand"
+            ) from error
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(
+        os, "O_NONBLOCK", 0
+    )
+    try:
+        descriptor = os.open(target, flags)
+    except OSError as error:
+        raise HarnessError(
+            f"{prefix}the {role} {relative} cannot be opened safely: {error}; "
+            "inspect it by hand"
+        ) from error
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            raise HarnessError(
+                f"{prefix}the {role} {relative} changed to "
+                f"{_kind_label(opened)} before it could be read; inspect it by hand"
+            )
+        chunks: list[bytes] = []
+        try:
+            while True:
+                chunk = os.read(descriptor, 1024 * 1024)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        except OSError as error:
+            raise HarnessError(
+                f"{prefix}the {role} {relative} cannot be read: {error}; "
+                "inspect it by hand"
+            ) from error
+        original = b"".join(chunks)
+    finally:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
     try:
         return original.decode("utf-8")
     except UnicodeDecodeError as error:
