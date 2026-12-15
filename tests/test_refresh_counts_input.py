@@ -1,8 +1,9 @@
 """Record-time input validation for ``scripts/refresh_counts.py``.
 
 Each node names one refusal or one allowed case: a red report, a nested
-testsuite (direct or behind a wrapper), a malformed or negative count, a report
-with no test cases, an uncounted failure or error element, a report whose XML
+testsuite (direct or behind a wrapper), a testcase outside a testsuite, a
+failure or error element outside a testcase, a malformed or negative count, a
+report with no test cases, an uncounted failure or error element, a report whose XML
 declaration names an encoding the reader cannot use (an unknown name, a
 multi-byte encoding the parser cannot produce here, or a codec that is not a
 text decoding), a report whose declaration the parser does support, a suite
@@ -93,6 +94,28 @@ WRAPPED_NESTED_REPORT = """\
         <testcase classname="inner" name="b"/>
       </testsuite>
     </wrapper>
+  </testsuite>
+</testsuites>
+"""
+
+STRAY_TESTCASE_REPORT = """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testcase classname="outer" name="stray">
+    <failure message="stray failure"/>
+  </testcase>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+</testsuites>
+"""
+
+STRAY_FAILURE_REPORT = """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+    <failure message="uncounted outside testcase"/>
   </testsuite>
 </testsuites>
 """
@@ -315,6 +338,38 @@ def test_a_nested_testsuite_behind_a_wrapper_is_still_refused(tmp_path):
 
     assert result.returncode == 2
     assert "nests a testsuite inside a testsuite" in result.stdout
+    assert _pages(root) == before
+
+
+def test_a_stray_testcase_outside_a_testsuite_is_refused(tmp_path):
+    """A failed testcase directly under testsuites cannot hide from the record."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_fixture_tree(root)
+    report = _report(root, STRAY_TESTCASE_REPORT)
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "testcase element(s) outside a testsuite" in result.stdout
+    assert "reads pytest's flat report shape only" in result.stdout
+    assert _pages(root) == before
+
+
+def test_a_failure_outside_a_testcase_is_refused(tmp_path):
+    """A failure element outside any testcase cannot be read as green."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_fixture_tree(root)
+    report = _report(root, STRAY_FAILURE_REPORT)
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "failure or error element(s) outside a testcase" in result.stdout
+    assert "reads pytest's flat report shape only" in result.stdout
     assert _pages(root) == before
 
 
