@@ -1273,33 +1273,6 @@ def test_the_expected_lines_resolver_recognises_noncanonical_test_paths(
     )
 
     assert module._resolve_expected_lines(table) == {1: "noncanonical test row"}
-            0,
-            "assert fake_value == 1",
-            "assert fake_value == 11",
-            "assert fake_value == 11",
-        ),
-<<<<<<< HEAD
-        (
-            "same label",
-            Path("fake_test.py"),
-            0,
-            "assert other_value == 2",
-            "assert other_value == 22",
-            "assert other_value == 22",
-        ),
-    )
-
-    with pytest.raises(module.HarnessError) as raised:
-        module._resolve_expected_lines(table)
-
-    message = str(raised.value)
-    assert "duplicate mutation label 'same label'" in message
-    assert "each mutation needs its own label" in message
-=======
-    )
-
-    assert module._resolve_expected_lines(table) == {1: "noncanonical test row"}
->>>>>>> fix/durability-test-target-path-compare
 
 
 @POSIX_ONLY
