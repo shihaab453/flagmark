@@ -1240,13 +1240,28 @@ def test_an_ignored_non_source_initializer_above_the_root_is_refused(tmp_path):
     (root / "__init__.py").write_text("", encoding="utf-8")
     (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
     (checkout / "build" / "__init__.py").write_text("", encoding="utf-8")
-    (checkout / ".gitignore").write_text("build/__init__.*\n", encoding="utf-8")
+    (checkout / ".gitignore").write_text(
+        "build/__init__.*\n!build/__init__.py\n", encoding="utf-8"
+    )
     _git(checkout, "init", "-q")
     _commit(checkout)
+    tracked = _git(checkout, "ls-files", "build/__init__.py")
+    assert tracked.stdout.strip() == "build/__init__.py", tracked.stdout
     report = _report(tmp_path, GREEN_REPORT)
     before = _pages(root)
 
-    for suffix in all_suffixes():
+    foreign_suffixes = {
+        ".so",
+        ".pyd",
+        ".abi3.so",
+        ".pyc",
+        ".pyo",
+        ".pyw",
+        ".cpython-314-x86_64-linux-gnu.so",
+        ".cpython-313-x86_64-linux-gnu.so",
+        ".cp311-win_amd64.pyd",
+    }
+    for suffix in sorted(set(all_suffixes()) | foreign_suffixes):
         if suffix == ".py":
             continue
         path = checkout / "build" / ("__init__" + suffix)

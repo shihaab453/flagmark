@@ -41,10 +41,11 @@ loader table: ``pytest.toml``, ``.pytest.toml``, ``pytest.ini``,
 ``.pytest.ini``, ``pyproject.toml``, ``tox.ini`` and ``setup.cfg``. A
 ``pytest.toml`` or an untracked ``pyproject.toml`` sets ``testpaths`` and
 changes what the suite walks, so it is in the set. Second, every
-``conftest.py`` and every package initializer (``__init__`` plus any source,
-bytecode or extension suffix the interpreter can load): pytest can import one
-during collection, and it can walk one above the recorded root; a compiled
-initializer takes precedence over a tracked ``__init__.py``.
+``conftest.py`` and every package initializer (``__init__`` plus an optional
+dotted tag and a source, bytecode, ``.so`` or ``.pyd`` suffix, independent of
+the guard interpreter's version): pytest can import one during collection, and
+it can walk one above the recorded root; a compiled initializer takes
+precedence over a tracked ``__init__.py``.
 Third, every collectable test file (``test_*.py`` or
 ``*_test.py``) anywhere. Fourth, anything under a ``tests/`` directory. Fifth,
 a symlink entry: git lists a symlink to a directory as one ordinary file entry
@@ -103,19 +104,23 @@ root's own components are not treated as skipped. A path outside the root
 keeps the whole-checkout form, so an installed environment elsewhere in the
 checkout still records. The one exception on the ancestor chain between the
 checkout top and the root is a config file pytest discovers by name, a
-``conftest.py``, or a package initializer (``__init__`` plus any source,
-bytecode or extension suffix the interpreter can load), which are walked on that
-chain and are therefore judged without the skip list, so ``--root build/pkg``
-also refuses an ignored ``build/.pytest.ini``, ``build/conftest.py``,
-``build/__init__.py`` or a compiled build initializer. The ``conftest.py`` arm
+``conftest.py``, or a package initializer (``__init__`` plus an optional dotted
+tag and a source, bytecode, ``.so`` or ``.pyd`` suffix), which are walked on
+that chain and are therefore judged without the skip list, so
+``--root build/pkg`` also refuses an ignored ``build/.pytest.ini``,
+``build/conftest.py``, ``build/__init__.py`` or a compiled build initializer
+tagged for another Python version. The ``conftest.py`` arm
 there is conservative rather than a demonstrated load: ``confcutdir`` defaults to
 ``rootdir``, so when the root carries a config of its own an ignored
 ``build/conftest.py`` above it is never imported. The package-initializer arm is
 demonstrated when the root package and its test folders are packages, because
 pytest's package walk imports the initializer above the root; refusing it in
-every shape is conservative. A compiled extension or bytecode file can still
-shadow a non-initializer module imported by the suite; refusing that wider shape
-is outside this name rule. Because the guard sees an uncommitted tree, the
+every shape is conservative. Two compiled shapes stay outside this name rule:
+a compiled extension or bytecode file that shadows a non-initializer module
+imported by the suite, and a forged initializer bytecode cache under a
+``__pycache__`` directory whose header matches the tracked source timestamp and
+size. Refusing ``__pycache__`` would false-refuse ordinary caches, so both stay
+documented limits. Because the guard sees an uncommitted tree, the
 order is commit, run, record, amend: commit the guards and tests, run the
 suite on that clean tree, record the report, then amend the record into the
 same commit. The amend changes the commit and the page bytes, and the recorded
@@ -177,7 +182,6 @@ import sys
 import textwrap
 import time
 import xml.etree.ElementTree as ElementTree
-from importlib.machinery import all_suffixes
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -190,10 +194,14 @@ COUNT_PAGES = (DOC, SCALE_DOC, FULL_SET_RFC)
 # ``_pytest.config.findpaths.CONFIG_LOADERS_BY_NAME``. Any of them can set
 # ``testpaths``, ``norecursedirs`` or an addopts clause, so any of them can
 # change what the suite collects.
-# Python loads a compiled extension before a source module, so a package
-# initializer can be ``__init__`` plus any suffix the running interpreter can
-# load, including a compiled extension that shadows a tracked ``__init__.py``.
-INITIALIZER_NAMES = frozenset("__init__" + suffix for suffix in all_suffixes())
+# Python loads a compiled extension before a source module, and an extension
+# can be tagged for another interpreter version than the one running the guard.
+# Match the shape regardless of version: __init__ plus an optional dotted tag
+# and a source, bytecode or extension suffix. A compiled initializer such as
+# build/__init__.cpython-314-x86_64-linux-gnu.so shadows a tracked __init__.py.
+INITIALIZER_NAME = re.compile(
+    r"^__init__(?:\.[^.]+)?\.(?:so|pyd|py|pyc|pyw|pyo)$"
+)
 CONFIG_FILES = frozenset(
     {
         "pytest.toml",
@@ -727,12 +735,14 @@ def _ancestor_loaded(path: str, root_prefix: str) -> bool:
     conservative rather than a demonstrated load: ``confcutdir`` defaults to
     ``rootdir``, so when the root carries a config of its own an ignored
     ``build/conftest.py`` above it is never imported. A package initializer on
-    the chain (``__init__`` plus any loadable suffix, including a compiled
-    extension) is imported by pytest's package walk when the root package and
-    its test folders are packages, as with an ignored ``build/__init__.py``
-    above ``--root build/pkg``; it is judged the same way. A non-matching path
-    on the chain keeps the whole-checkout judgement, and a path below the root
-    keeps the ``_root_relative`` form.
+    the chain (``__init__`` plus an optional dotted tag and a source, bytecode,
+    ``.so`` or ``.pyd`` suffix, whatever interpreter version built it) is
+    imported by pytest's package walk when the root package and its test folders
+    are packages, as with an ignored ``build/__init__.py`` or
+    ``build/__init__.cpython-314-x86_64-linux-gnu.so`` above
+    ``--root build/pkg``; it is judged the same way. A non-matching path on the
+    chain keeps the whole-checkout judgement, and a path below the root keeps
+    the ``_root_relative`` form.
 
     Only a strict ancestor of the root needs this arm. A matching file at the
     root itself, or at the checkout top when the root is the checkout top, is
@@ -748,7 +758,7 @@ def _ancestor_loaded(path: str, root_prefix: str) -> bool:
     if (
         name not in CONFIG_FILES
         and name != "conftest.py"
-        and name not in INITIALIZER_NAMES
+        and INITIALIZER_NAME.fullmatch(name) is None
     ):
         return False
     parent = path.rsplit("/", 1)[0] if "/" in path else ""
@@ -803,7 +813,7 @@ def _collectable(relative: str, *, ancestor_config: bool = False) -> bool:
 
     The rule is exact: every config file pytest discovers by name (see
     ``CONFIG_FILES``) at any level, any ``conftest.py``, any package initializer
-    in ``INITIALIZER_NAMES``, any collectable test file (``test_*.py`` or
+    matching ``INITIALIZER_NAME``, any collectable test file (``test_*.py`` or
     ``*_test.py``) anywhere, and anything under a ``tests/`` directory. A directory pytest's default ``norecursedirs`` skips
     is allowed, and so is one path component inside it, so a ``pytest.ini``
     installed in a ``.venv`` and a ``.pyc`` in ``tests/__pycache__`` are both
@@ -842,7 +852,11 @@ def _collectable(relative: str, *, ancestor_config: bool = False) -> bool:
         _skipped_directory(part) for part in directories
     ):
         return False
-    if name in CONFIG_FILES or name == "conftest.py" or name in INITIALIZER_NAMES:
+    if (
+        name in CONFIG_FILES
+        or name == "conftest.py"
+        or INITIALIZER_NAME.fullmatch(name) is not None
+    ):
         return True
     return (
         (name.startswith("test_") and name.endswith(".py"))
