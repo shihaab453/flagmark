@@ -1539,7 +1539,10 @@ def _create_owned_temporary(
 
     The descriptor is closed and the name removed if the new file cannot be
     identified or claimed, so a failed stat or claim leaves neither an open
-    handle nor a file for the caller to clean up.
+    handle nor a file for the caller to clean up. That failed-create unlink is
+    by path because no identity exists yet; a hostile local racer able to swap
+    the name in the small window before the close and unlink is the same
+    accepted local-racer class recorded for ``_remove_temporary``.
     """
     descriptor = os.open(
         temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
@@ -1599,7 +1602,13 @@ def _remove_owned_temporary_by_path(
     temporary: Path,
     identity: tuple[int, int],
 ) -> None:
-    """Remove a temporary where the platform has no directory descriptors."""
+    """Remove a temporary where the platform has no directory descriptors.
+
+    On Windows the identity check and the unlink are two path operations
+    because ``dir_fd`` is unavailable there; a local racer that swaps the name
+    between the stat and the unlink is the same accepted local-racer residual
+    documented for ``_remove_temporary``.
+    """
     try:
         current = os.stat(temporary, follow_symlinks=False)
     except FileNotFoundError:
