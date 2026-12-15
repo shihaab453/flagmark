@@ -138,7 +138,9 @@ flagmark experiment validate lightning_logs/ --strict
 ### `keras` (`packages/runevidence-keras`)
 
 A Keras history CSV saved with `index_label="epoch"` holds one run's per-epoch metrics. The
-adapter records every file as a hashed artifact and every numeric metric cell as a schema 0.4
+history CSV must sit directly in the selected folder; nested run folders are not searched, so
+point `init` at each run folder separately when runs live in subfolders. The adapter records
+every file as a hashed artifact and every numeric metric cell as a schema 0.4
 result with a `csv-cell` locator; names are `<metric> @ <epoch>`. It uses the strict CSV profile
 that verification uses, so a malformed file is refused rather than partially imported. Keras'
 default `to_csv` writes an empty index header, which the strict profile cannot address; save with
