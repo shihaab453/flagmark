@@ -50,8 +50,13 @@ NEEDS = {
 PUBLISH_JOBS = ("publish-testpypi", "publish-pypi")
 
 INSTALL_TESTPYPI_STEP = "Install from TestPyPI in a fresh environment"
+INSTALL_PYPI_STEP = "Install from PyPI in a fresh environment"
 VERIFY_TESTPYPI_STEP = "Verify the TestPyPI install"
+VERIFY_PYPI_STEP = "Verify the PyPI install"
+BUILD_SMOKE_STEP = "Smoke-test the built artifacts in a fresh environment"
 VERSION_STEP_NAME = "Verify tag matches all eight package versions"
+RETRY_LOOP = "for attempt in 1 2 3 4 5 6; do"
+RETRY_SLEEP = "sleep 15"
 TWINE_COMMAND = (
     'python -m twine check --strict "$dist/flagmark/"* "$dist/adapters/"*'
 )
@@ -68,6 +73,17 @@ VERSION_ACTIVE_LINES = (
     'tag = os.environ["TAG"]',
     'if tag != f"v{version}":',
     "PY",
+)
+VERSION_AGREEMENT_LINES = (
+    "if len(unique) != 1:",
+    'raise SystemExit(f"package versions disagree: {versions}")',
+)
+METADATA_ACTIVE_LINES = (
+    '"$venv/bin/python" - <<\'PY\'',
+    "import importlib.metadata",
+    'if (dist.metadata["Name"] or "").lower().startswith("runevidence")',
+    'sys.exit(f"legacy runevidence distributions installed: {names}")',
+    'print("no runevidence distributions installed")',
 )
 TESTPYPI_INDEX = "https://test.pypi.org/simple/"
 PYPI_INDEX = "https://pypi.org/simple/"
@@ -364,6 +380,11 @@ def _check_build_job(path: Path = WORKFLOW) -> None:
         "the tag/version agreement step must not carry an if key; the build job "
         "must verify the tag equals all eight package versions"
     )
+    for expected_line in VERSION_AGREEMENT_LINES:
+        assert expected_line in version_lines, (
+            "the build job must check that the eight package versions agree: "
+            f"missing active line {expected_line!r}"
+        )
     for expected_line in VERSION_ACTIVE_LINES:
         assert expected_line in version_lines, (
             "the build job must verify the tag equals all eight package versions "
@@ -378,13 +399,239 @@ def _check_build_job(path: Path = WORKFLOW) -> None:
     ]
     assert [
         step.get("with", {}).get("name") for step in uploads
-    ] == ["dist-core", "dist-adapters"], (
-        "the build job must upload dist-core and dist-adapters in that order"
+    ] == ["dist-core", "dist-adapters", "sha256sums"], (
+        "the build job must upload dist-core and dist-adapters in that order, "
+        "then sha256sums"
     )
     for step in uploads:
         assert step["with"].get("if-no-files-found") == "error", (
             "artifact uploads must fail when no files are found"
         )
+
+
+def _check_index_propagation_retries(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    for job_name, step_name in (
+        ("verify-testpypi", INSTALL_TESTPYPI_STEP),
+        ("verify-pypi", INSTALL_PYPI_STEP),
+    ):
+        assert job_name in jobs, f"{job_name} must exist in the dependency chain"
+        steps = _steps(jobs[job_name])
+        matches = [step for step in steps if step.get("name") == step_name]
+        assert len(matches) == 1, (
+            f"{job_name} must have one install step named {step_name!r}"
+        )
+        step = matches[0]
+        assert "if" not in step, (
+            f"{job_name} install step must not carry an if key"
+        )
+        body = step.get("run")
+        assert isinstance(body, str), f"{job_name} install step must have a run body"
+        active = _active_lines(body)
+        assert not any(line.startswith("while ") for line in active), (
+            f"{job_name} install retry must be bounded, not an unbounded loop"
+        )
+        loops = [line for line in active if line.startswith("for attempt in ")]
+        assert loops == [RETRY_LOOP], (
+            f"{job_name} install must use the bounded retry of 6 attempts: {loops!r}"
+        )
+        sleeps = [line for line in active if line.startswith("sleep ")]
+        assert sleeps == [RETRY_SLEEP], (
+            f"{job_name} install retry must sleep 15 seconds between bounded attempts: "
+            f"{sleeps!r}"
+        )
+        for needle in (
+            "installed=0",
+            "installed=1",
+            "break",
+            'if [ "$installed" -ne 1 ]; then',
+            "exit 1",
+            "done",
+        ):
+            assert needle in active, (
+                f"{job_name} install must stop after the bounded retry of 6 "
+                f"attempts: missing {needle!r}"
+            )
+
+
+def _check_build_checksums(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    steps = _steps(workflow["jobs"]["build"])
+    active = [
+        line
+        for step in steps
+        if isinstance(step.get("run"), str)
+        for line in _active_lines(step["run"])
+    ]
+    generate = 'sha256sum "$dist/flagmark/"* "$dist/adapters/"* > "$dist/SHA256SUMS"'
+    assert generate in active, (
+        "the build job must generate SHA256SUMS from all 16 core and adapter "
+        "archives over the core and adapter directories"
+    )
+    assert 'cat "$dist/SHA256SUMS"' in active, (
+        "the build job must print the SHA256SUMS hashes in the job log"
+    )
+    assert 'test "$(find "$dist/flagmark" -maxdepth 1 -type f | wc -l)" -eq 2' in active, (
+        "the build job must check the two core archives before hashing"
+    )
+    assert 'test "$(find "$dist/adapters" -maxdepth 1 -type f | wc -l)" -eq 14' in active, (
+        "the build job must check the fourteen adapter archives before hashing"
+    )
+    uploads = [
+        step
+        for step in steps
+        if isinstance(step.get("uses"), str)
+        and step["uses"].startswith("actions/upload-artifact@")
+    ]
+    checksum_uploads = [
+        step for step in uploads if step.get("with", {}).get("name") == "sha256sums"
+    ]
+    assert len(checksum_uploads) == 1, (
+        "the build job must upload sha256sums as its own artifact"
+    )
+    checksum = checksum_uploads[0]
+    assert checksum.get("with", {}).get("path") == (
+        "${{ runner.temp }}/dist/SHA256SUMS"
+    ), (
+        "the sha256sums artifact must point at the generated SHA256SUMS file: "
+        f"{checksum.get('with')!r}"
+    )
+    assert checksum["with"].get("if-no-files-found") == "error", (
+        "the sha256sums artifact upload must fail when no file is found"
+    )
+
+
+def _check_build_copy_sources(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    steps = _steps(workflow["jobs"]["build"])
+    active = [
+        line
+        for step in steps
+        if isinstance(step.get("run"), str)
+        for line in _active_lines(step["run"])
+    ]
+    message = (
+        "artifact copy sources must be strict: copy only the flagmark build "
+        "directory into the core directory and only the seven adapter build "
+        "directories into the adapters directory"
+    )
+    core_copies = [
+        line
+        for line in active
+        if line.startswith("cp ") and "$dist/flagmark/" in line
+    ]
+    assert core_copies == ['cp "$dist/packages/flagmark/"* "$dist/flagmark/"'], message
+    adapter_copies = [
+        line
+        for line in active
+        if line.startswith("cp ") and "$dist/adapters/" in line
+    ]
+    assert adapter_copies == [
+        'cp "$dist/packages/$name/"* "$dist/adapters/"'
+    ], message
+    assert (
+        "for name in flagmark-hydra flagmark-mlflow flagmark-tensorboard "
+        "flagmark-sacred flagmark-keras flagmark-lightning flagmark-wandb; do"
+    ) in active, message
+
+
+def _check_build_tag_source(path: Path = WORKFLOW) -> None:
+    workflow, text = _load(path)
+    steps = _steps(workflow["jobs"]["build"])
+    matches = [step for step in steps if step.get("name") == VERSION_STEP_NAME]
+    assert len(matches) == 1, (
+        "the build job must have one tag/version agreement step"
+    )
+    step = matches[0]
+    assert step.get("env") == {"TAG": "${{ github.ref_name }}"}, (
+        "the tag must reach the version check only from github.ref_name through "
+        f"env: {step.get('env')!r}"
+    )
+    body = step.get("run")
+    assert isinstance(body, str), "the tag/version agreement step must have a run body"
+    active = _active_lines(body)
+    assert 'tag = os.environ["TAG"]' in active, (
+        "the tag must reach the version check only from github.ref_name through "
+        "env: the script must read TAG from the environment"
+    )
+    lowered = text.lower()
+    for forbidden in (
+        "github.event",
+        "head_commit",
+        "commit_message",
+        "commit-message",
+        "commit_msg",
+    ):
+        assert forbidden not in lowered, (
+            "the tag must reach the version check only from github.ref_name "
+            "through env and no commit-message input may be used: "
+            f"found {forbidden!r}"
+        )
+
+
+def _check_build_smoke_active(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    steps = _steps(workflow["jobs"]["build"])
+    matches = [step for step in steps if step.get("name") == BUILD_SMOKE_STEP]
+    assert len(matches) == 1, "the build job must have one active smoke step"
+    step = matches[0]
+    assert "if" not in step, "the build smoke step must not carry an if key"
+    body = step.get("run")
+    assert isinstance(body, str), "the build smoke step must have a run body"
+    active = _active_lines(body)
+    assert active[:4] == [
+        "set -euo pipefail",
+        'cd "$RUNNER_TEMP"',
+        'dist="$RUNNER_TEMP/dist"',
+        'venv="$RUNNER_TEMP/build-venv"',
+    ], "the build smoke step must run actively in a fresh environment"
+    assert not any(line == "exit" or line.startswith("exit ") for line in active), (
+        "the build smoke step must run actively in a fresh environment"
+    )
+    for needle in (
+        'python -m venv "$venv"',
+        '"$venv/bin/python" -m pip install "$dist/flagmark/"*.whl "$dist/adapters/"*.whl',
+        '"$venv/bin/python" -m pip check',
+        'test "$flagmark_version" = "flagmark $version"',
+        'test "$runevidence_version" = "runevidence $version"',
+        '"$venv/bin/flagmark" experiment adapters --json > "$RUNNER_TEMP/build-adapters.json"',
+        'cp -r "$GITHUB_WORKSPACE/examples/generic-experiment" "$demo"',
+        'output="$("$venv/bin/flagmark" experiment validate "$demo")"',
+        "printf '%s\\n' \"$output\" | grep -Fx \"OK: 0 errors, 0 warnings (exit 0)\"",
+    ):
+        assert needle in active, (
+            "the build smoke step must run actively in a fresh environment: "
+            f"missing active line {needle!r}"
+        )
+
+
+def _check_verify_no_runevidence_distributions(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    message = (
+        "both verify jobs must assert that no distribution whose name starts "
+        "with runevidence is installed"
+    )
+    for job_name, step_name in (
+        ("verify-testpypi", VERIFY_TESTPYPI_STEP),
+        ("verify-pypi", VERIFY_PYPI_STEP),
+    ):
+        assert job_name in jobs, f"{job_name} must exist in the dependency chain"
+        steps = _steps(jobs[job_name])
+        matches = [step for step in steps if step.get("name") == step_name]
+        assert len(matches) == 1, (
+            f"{job_name} must have one verify step named {step_name!r}"
+        )
+        step = matches[0]
+        assert "if" not in step, f"{job_name} verify step must not carry an if key"
+        body = step.get("run")
+        assert isinstance(body, str), f"{job_name} verify step must have a run body"
+        active = _active_lines(body)
+        for expected_line in METADATA_ACTIVE_LINES:
+            assert expected_line in active, message
 
 
 def _check_verify_testpypi_install(path: Path = WORKFLOW) -> None:
@@ -642,6 +889,12 @@ PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "no_credentials": _check_no_credentials,
     "no_if_keys": _check_no_if_keys,
     "build_job": _check_build_job,
+    "index_retries": _check_index_propagation_retries,
+    "build_checksums": _check_build_checksums,
+    "build_copy_sources": _check_build_copy_sources,
+    "build_tag_source": _check_build_tag_source,
+    "build_smoke": _check_build_smoke_active,
+    "verify_metadata": _check_verify_no_runevidence_distributions,
     "verify_testpypi_install": _check_verify_testpypi_install,
     "verify_testpypi_active": _check_verify_testpypi_active,
     "publish_order": _check_publish_order,
@@ -680,6 +933,30 @@ def test_release_workflow_has_no_job_or_step_if_keys():
 
 def test_release_workflow_build_runs_twine_and_tag_version_check():
     _check_build_job()
+
+
+def test_release_workflow_verify_jobs_use_bounded_index_propagation_retries():
+    _check_index_propagation_retries()
+
+
+def test_release_workflow_build_generates_prints_and_uploads_sha256sums():
+    _check_build_checksums()
+
+
+def test_release_workflow_build_copies_strict_artifact_sources():
+    _check_build_copy_sources()
+
+
+def test_release_workflow_tag_reaches_version_check_only_from_ref_name():
+    _check_build_tag_source()
+
+
+def test_release_workflow_build_smoke_step_is_active():
+    _check_build_smoke_active()
+
+
+def test_release_workflow_verify_jobs_reject_runevidence_distributions():
+    _check_verify_no_runevidence_distributions()
 
 
 def test_release_workflow_verify_testpypi_install_uses_testpypi_only():
@@ -1003,6 +1280,102 @@ BITE_MUTATIONS = [
         ("              --no-deps \\\n", ""),
         _check_verify_testpypi_install,
         "must use --no-deps",
+    ),
+    (
+        "pypi-retry-unbounded",
+        _mutate,
+        (
+            "          installed=0\n"
+            "          for attempt in 1 2 3 4 5 6; do\n"
+            '            if "$venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check \\\n'
+            "              --index-url https://pypi.org/simple/ \\\n",
+            "          installed=0\n"
+            "          while true; do\n"
+            '            if "$venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check \\\n'
+            "              --index-url https://pypi.org/simple/ \\\n",
+        ),
+        _check_index_propagation_retries,
+        "install retry must be bounded",
+    ),
+    (
+        "build-smoke-nooped",
+        _mutate,
+        (
+            "      - name: Smoke-test the built artifacts in a fresh environment\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          set -euo pipefail\n",
+            "      - name: Smoke-test the built artifacts in a fresh environment\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          set -euo pipefail\n"
+            "          exit 0\n",
+        ),
+        _check_build_smoke_active,
+        "build smoke step must run actively",
+    ),
+    (
+        "versions-must-agree-check-removed",
+        _mutate,
+        (
+            "          unique = sorted(set(versions.values()))\n"
+            "          if len(unique) != 1:\n"
+            '              raise SystemExit(f"package versions disagree: {versions}")\n'
+            "          version = unique[0]\n",
+            "          unique = sorted(set(versions.values()))\n"
+            "          version = unique[0]\n",
+        ),
+        _check_build_job,
+        "must check that the eight package versions agree",
+    ),
+    (
+        "artifact-copy-adapter-into-core",
+        _mutate,
+        (
+            'cp "$dist/packages/flagmark/"* "$dist/flagmark/"',
+            'cp "$dist/packages/flagmark/"* "$dist/flagmark/"\n'
+            '          cp "$dist/packages/flagmark-hydra/"* "$dist/flagmark/"',
+        ),
+        _check_build_copy_sources,
+        "artifact copy sources must be strict",
+    ),
+    (
+        "artifact-copy-core-into-adapters",
+        _mutate,
+        (
+            'cp "$dist/packages/$name/"* "$dist/adapters/"',
+            'cp "$dist/packages/$name/"* "$dist/adapters/"\n'
+            '            cp "$dist/packages/flagmark/"* "$dist/adapters/"',
+        ),
+        _check_build_copy_sources,
+        "artifact copy sources must be strict",
+    ),
+    (
+        "tag-from-commit-message",
+        _mutate,
+        (
+            "TAG: ${{ github.ref_name }}",
+            "TAG: ${{ github.event.head_commit.message }}",
+        ),
+        _check_build_tag_source,
+        "only from github.ref_name through env",
+    ),
+    (
+        "verify-runevidence-check-removed",
+        _mutate,
+        ("import importlib.metadata", "pass"),
+        _check_verify_no_runevidence_distributions,
+        "must assert that no distribution whose name starts with runevidence is installed",
+    ),
+    (
+        "sha256sums-generation-commented",
+        _mutate,
+        (
+            'sha256sum "$dist/flagmark/"* "$dist/adapters/"* > "$dist/SHA256SUMS"',
+            '# sha256sum "$dist/flagmark/"* "$dist/adapters/"* > "$dist/SHA256SUMS"',
+        ),
+        _check_build_checksums,
+        "generate SHA256SUMS",
     ),
 ]
 
