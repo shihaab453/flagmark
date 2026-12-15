@@ -602,14 +602,73 @@ def _declared_encoding(path: Path) -> str | None:
     return match.group(1).decode("ascii", "replace") if match else None
 
 
+ALLOWED_JUNIT_ELEMENTS = frozenset(
+    {
+        "testsuites",
+        "testsuite",
+        "properties",
+        "property",
+        "testcase",
+        "failure",
+        "error",
+        "skipped",
+        "system-out",
+        "system-err",
+    }
+)
+
+
+def _check_report_structure(root: ElementTree.Element, path: Path) -> None:
+    """Refuse a report whose element names are outside pytest's flat shape.
+
+    A namespace-qualified or differently cased ``Failure`` element would not be
+    matched by the failure scan and could make a red report look green. A root
+    wrapper could likewise hide suites from the suite list. Both are refused
+    before any counts are read.
+    """
+    if root.tag not in {"testsuites", "testsuite"}:
+        raise CountError(
+            f"the JUnit report {path} has root element {root.tag!r}; this tool "
+            f"reads pytest's flat report shape only"
+        )
+    namespaced = sorted(
+        {
+            element.tag
+            for element in root.iter()
+            if isinstance(element.tag, str) and element.tag.startswith("{")
+        }
+    )
+    if namespaced:
+        raise CountError(
+            f"the JUnit report {path} carries namespace-qualified element(s) "
+            f"{', '.join(namespaced)}; this tool reads pytest's flat report shape only"
+        )
+    unexpected = sorted(
+        {
+            element.tag
+            for element in root.iter()
+            if isinstance(element.tag, str)
+            and element.tag not in ALLOWED_JUNIT_ELEMENTS
+        }
+    )
+    if unexpected:
+        raise CountError(
+            f"the JUnit report {path} has unexpected element(s) "
+            f"{', '.join(unexpected)}; this tool reads pytest's flat report shape only"
+        )
+
+
 def record_from_junit(path: Path) -> Record:
     """Read passed, skipped and subtests from a green pytest JUnit XML report.
 
     pytest writes one ``testcase`` element per test; ``pytest-subtests`` counts
     each subtest in the suite's ``tests`` attribute but writes no element, so
     ``tests - testcases`` is the subtest total. Only the flat report pytest
-    writes is read: any testsuite inside another testsuite, however deeply it
-    sits, is refused rather than summed twice, any testcase outside a testsuite
+    writes is read: the root must be ``testsuites`` or ``testsuite`` and every
+    element must use pytest's unqualified core names, so a namespace-qualified
+    or wrong-case failure element or a root wrapper cannot hide a failure; any
+    testsuite inside another testsuite, however deeply it sits, is refused rather
+    than summed twice, any testcase outside a testsuite
     and any failure or error element outside a testcase are refused rather than
     ignored, and a report carrying any failure or error is refused before its
     counts are used. Every declared count is
@@ -664,6 +723,7 @@ def record_from_junit(path: Path) -> Record:
                 f"the JUnit report {path} nests a testsuite inside a testsuite; "
                 f"this tool reads pytest's flat report shape only"
             )
+    _check_report_structure(root, path)
     all_cases = list(root.iter("testcase"))
     direct_cases = sum(len(suite.findall("testcase")) for suite in suites)
     if len(all_cases) != direct_cases:
