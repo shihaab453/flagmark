@@ -101,7 +101,7 @@ from runevidence.models import (
     TensorboardTf2ImageLocator,
     TensorValue,
     Tf2HistogramValue,
-    is_own_file,
+    is_excluded_at_discovery,
 )
 from runevidence.tag_filter import TagFilter, TagPatternTooExpensive
 from runevidence.tensorboard_events import (
@@ -221,7 +221,7 @@ class TensorboardAdapter(Adapter):
     def discover(self, root: Path) -> Discovery:
         root = Path(root)
         try:
-            files = sorted(p for p in iter_files(root) if not is_own_file(p))
+            files = sorted(p for p in iter_files(root) if not is_excluded_at_discovery(p))
         except ScanLimitError as exc:
             raise AdapterError(f"{exc}; nothing was written") from None
         return Discovery(root=root, files=files)
@@ -507,7 +507,7 @@ class TensorboardAdapter(Adapter):
                 continue
             except (AttributeError, TypeError):
                 return _tag_inventory_refused("ADAPTER_INCOMPATIBLE")
-            if not is_own_file(rel):
+            if not is_excluded_at_discovery(rel):
                 has_file = True
             if _tensorboard_path_matches(rel):
                 seen_event_paths += 1
