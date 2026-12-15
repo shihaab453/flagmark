@@ -196,6 +196,19 @@ def test_guide_names_the_adapter_tags_route():
     )
 
 
+def test_hydra_guide_names_its_chdir_default():
+    adapters = (REPO / "docs" / "adapters.md").read_text(encoding="utf-8")
+    for needle in (
+        "hydra.job.chdir",
+        "hydra.runtime.output_dir",
+        "project-level",
+        "run_id",
+    ):
+        assert needle in adapters, (
+            f"the Hydra section does not explain {needle}"
+        )
+
+
 def test_cli_reference_names_every_workspace_route_and_flagmark_form():
     import argparse
 
