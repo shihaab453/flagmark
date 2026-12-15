@@ -42,10 +42,10 @@ loader table: ``pytest.toml``, ``.pytest.toml``, ``pytest.ini``,
 ``pytest.toml`` or an untracked ``pyproject.toml`` sets ``testpaths`` and
 changes what the suite walks, so it is in the set. Second, every
 ``conftest.py`` and every package initializer (``__init__`` plus an optional
-dotted tag and a source, bytecode, ``.so`` or ``.pyd`` suffix, independent of
-the guard interpreter's version): pytest can import one during collection, and
-it can walk one above the recorded root; a compiled initializer takes
-precedence over a tracked ``__init__.py``.
+Windows debug marker, optional dotted tag and a source, bytecode, ``.so``,
+``.dll`` or ``.pyd`` suffix, independent of the guard interpreter's version):
+pytest can import one during collection, and it can walk one above the recorded
+root; a compiled initializer takes precedence over a tracked ``__init__.py``.
 Third, every collectable test file (``test_*.py`` or
 ``*_test.py``) anywhere. Fourth, anything under a ``tests/`` directory. Fifth,
 a symlink entry: git lists a symlink to a directory as one ordinary file entry
@@ -104,12 +104,12 @@ root's own components are not treated as skipped. A path outside the root
 keeps the whole-checkout form, so an installed environment elsewhere in the
 checkout still records. The one exception on the ancestor chain between the
 checkout top and the root is a config file pytest discovers by name, a
-``conftest.py``, or a package initializer (``__init__`` plus an optional dotted
-tag and a source, bytecode, ``.so`` or ``.pyd`` suffix), which are walked on
-that chain and are therefore judged without the skip list, so
-``--root build/pkg`` also refuses an ignored ``build/.pytest.ini``,
-``build/conftest.py``, ``build/__init__.py`` or a compiled build initializer
-tagged for another Python version. The ``conftest.py`` arm
+``conftest.py``, or a package initializer (``__init__`` plus an optional
+Windows debug marker, optional dotted tag and a source, bytecode, ``.so``,
+``.dll`` or ``.pyd`` suffix), which are walked on that chain and are therefore
+judged without the skip list, so ``--root build/pkg`` also refuses an ignored
+``build/.pytest.ini``, ``build/conftest.py``, ``build/__init__.py`` or a
+compiled build initializer tagged for another Python version. The ``conftest.py`` arm
 there is conservative rather than a demonstrated load: ``confcutdir`` defaults to
 ``rootdir``, so when the root carries a config of its own an ignored
 ``build/conftest.py`` above it is never imported. The package-initializer arm is
@@ -196,11 +196,12 @@ COUNT_PAGES = (DOC, SCALE_DOC, FULL_SET_RFC)
 # change what the suite collects.
 # Python loads a compiled extension before a source module, and an extension
 # can be tagged for another interpreter version than the one running the guard.
-# Match the shape regardless of version: __init__ plus an optional dotted tag
-# and a source, bytecode or extension suffix. A compiled initializer such as
-# build/__init__.cpython-314-x86_64-linux-gnu.so shadows a tracked __init__.py.
+# Match the shape regardless of version: __init__ plus an optional Windows debug
+# marker, optional dotted tag and a source, bytecode or extension suffix. A
+# compiled initializer such as build/__init__.cpython-314-x86_64-linux-gnu.so or
+# the Windows debug build/__init___d.cp314-win_amd64.pyd shadows __init__.py.
 INITIALIZER_NAME = re.compile(
-    r"^__init__(?:\.[^.]+)?\.(?:so|pyd|py|pyc|pyw|pyo)$"
+    r"^__init__(?:_d)?(?:\.[^.]+)?\.(?:so|pyd|dll|py|pyc|pyw|pyo)$"
 )
 CONFIG_FILES = frozenset(
     {
@@ -735,14 +736,16 @@ def _ancestor_loaded(path: str, root_prefix: str) -> bool:
     conservative rather than a demonstrated load: ``confcutdir`` defaults to
     ``rootdir``, so when the root carries a config of its own an ignored
     ``build/conftest.py`` above it is never imported. A package initializer on
-    the chain (``__init__`` plus an optional dotted tag and a source, bytecode,
-    ``.so`` or ``.pyd`` suffix, whatever interpreter version built it) is
-    imported by pytest's package walk when the root package and its test folders
-    are packages, as with an ignored ``build/__init__.py`` or
-    ``build/__init__.cpython-314-x86_64-linux-gnu.so`` above
-    ``--root build/pkg``; it is judged the same way. A non-matching path on the
-    chain keeps the whole-checkout judgement, and a path below the root keeps
-    the ``_root_relative`` form.
+    the chain (``__init__`` plus an optional Windows debug marker, optional
+    dotted tag and a source, bytecode, ``.so``, ``.dll`` or ``.pyd`` suffix,
+    whatever interpreter version built it) is imported by pytest's package walk
+    when the root package and its test folders are packages, as with an ignored
+    ``build/__init__.py``,
+    ``build/__init__.cpython-314-x86_64-linux-gnu.so`` or
+    ``build/__init___d.cp314-win_amd64.pyd`` above ``--root build/pkg``; it is
+    judged the same way. A non-matching path on the chain keeps the
+    whole-checkout judgement, and a path below the root keeps the
+    ``_root_relative`` form.
 
     Only a strict ancestor of the root needs this arm. A matching file at the
     root itself, or at the checkout top when the root is the checkout top, is
