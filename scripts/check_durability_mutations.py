@@ -1171,8 +1171,11 @@ def _read_target_text(
                 f"{prefix}the {role} {relative} cannot be resolved through its "
                 f"link: {error}; inspect it by hand"
             ) from error
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(
-        os, "O_NONBLOCK", 0
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
     )
     try:
         descriptor = os.open(target, flags)
@@ -1182,7 +1185,13 @@ def _read_target_text(
             "inspect it by hand"
         ) from error
     try:
-        opened = os.fstat(descriptor)
+        try:
+            opened = os.fstat(descriptor)
+        except OSError as error:
+            raise HarnessError(
+                f"{prefix}the {role} {relative} cannot be inspected after open: "
+                f"{error}; inspect it by hand"
+            ) from error
         if not stat.S_ISREG(opened.st_mode):
             raise HarnessError(
                 f"{prefix}the {role} {relative} changed to "
