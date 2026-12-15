@@ -2,8 +2,8 @@
 
 ``scripts/check_mutation_proofs.py`` proves that each registered guard fails its
 own node once the guard is removed, and ``scripts/mutation_proofs.json`` ships
-one real entry. Nothing called the runner, so a false pin in that file could
-still merge. This module pins the advisory CI job that runs exactly those two
+the production registry. Nothing called the runner, so a false pin in that file
+could still merge. This module pins the advisory CI job that runs exactly those two
 paths on a pull request, and pins that the job is advisory: its name says so and
 its comment records that adding it to the required ruleset is an owner step.
 
