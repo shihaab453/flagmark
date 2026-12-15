@@ -21,7 +21,8 @@ ignored build file below and outside that root, an untracked config file
 above the root, an ignored config file, config link and conftest above it
 and an ignored non-config file above it allowed, a change outside the
 ``--root`` directory, a second record at a subdirectory root over
-already-edited count pages, the allowed paths, a report the checkout tracks
+already-edited count pages, the allowed paths, a tracked count page symlinked
+outside the repository root, a report the checkout tracks
 and has not changed, the refused report the checkout tracks and has changed,
 a refused tracked report whose own name is git pathspec magic, both of those
 refusals when the caller already forces literal pathspecs, a named refusal
@@ -1393,6 +1394,30 @@ def test_a_change_outside_the_root_still_refuses_the_record(tmp_path):
     assert result.returncode == 2
     assert "has changes outside the generated count pages" in result.stdout
     assert "notes.txt" in result.stdout
+    assert _pages(root) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX symlinks")
+def test_a_count_page_symlink_outside_the_root_is_refused(tmp_path):
+    """A tracked page link to a file outside the checkout is refused."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    page = root / "docs" / "qualification.md"
+    original = page.read_text(encoding="utf-8")
+    outside = tmp_path / "outside-qualification.md"
+    outside.write_text(original, encoding="utf-8")
+    page.unlink()
+    os.symlink(outside, page)
+    report = _report(tmp_path, GREEN_REPORT)
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "resolves outside the repository root" in result.stdout
+    assert page.is_symlink()
+    assert outside.read_text(encoding="utf-8") == original
     assert _pages(root) == before
 
 

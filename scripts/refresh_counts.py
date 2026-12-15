@@ -111,7 +111,9 @@ same commit. The amend changes the commit and the page bytes, and the recorded
 counts still describe the code that ran.
 
 A refresh stages every page beside its target and replaces the targets only
-after every write and fsync succeeds. A ``SIGKILL`` cannot be caught, so two
+after every write and fsync succeeds. A count page may be a symlink to another
+file inside the repository root, but a page whose target resolves outside the
+root is refused before it is read or written. A ``SIGKILL`` cannot be caught, so two
 residuals remain. A kill between page replacements leaves a mixed page set;
 the next refresh recomputes and rewrites every page, so it heals. A kill after
 several staged pages leaves one temporary per staged page, which a later run's
@@ -1262,8 +1264,30 @@ def parse_record(block: str) -> Record:
     )
 
 
+def _checked_page(root: Path, relative: Path) -> Path:
+    """Return the page path after refusing a resolved target outside root.
+
+    A count page may be a symlink to another file inside the root, as the
+    split-parent refresh test requires, but a link whose target resolves
+    outside the root is refused before reading or writing so a refresh cannot
+    follow it out of the checkout.
+    """
+    page = root / relative
+    try:
+        root_real = root.resolve()
+        real = page.resolve()
+    except (OSError, RuntimeError) as error:
+        raise CountError(f"cannot resolve {page}: {error}") from error
+    if not real.is_relative_to(root_real):
+        raise CountError(
+            f"{page} resolves outside the repository root {root_real} ({real}); "
+            f"count pages must stay inside the root"
+        )
+    return page
+
+
 def read_page(root: Path) -> str:
-    page = root / DOC
+    page = _checked_page(root, DOC)
     try:
         return page.read_text(encoding="utf-8")
     except OSError as error:
@@ -1287,7 +1311,7 @@ def replace_block(text: str, block: str) -> str:
 
 
 def _read_optional(root: Path, relative: Path) -> str | None:
-    page = root / relative
+    page = _checked_page(root, relative)
     try:
         return page.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -1890,10 +1914,12 @@ def refresh(root: Path, counts: Counts, record: Record) -> int:
     # The display path is the page as the user names it; the real path is what
     # gets replaced. Resolving first keeps a symlinked page a symlink: the old
     # `write_text` followed the link, while `os.replace` on the link would swap
-    # it for a regular file.
+    # it for a regular file. The resolved target must stay inside the root, so
+    # a link to a file outside the checkout cannot be written through.
     staged: list[tuple[Path, Path, Path]] = []
     claims: dict[Path, tuple[int, int]] = {}
     try:
+        root_real = root.resolve()
         resolved: list[tuple[Path, Path]] = []
         for relative, _ in updated_pages:
             target = root / relative
@@ -1902,6 +1928,12 @@ def refresh(root: Path, counts: Counts, record: Record) -> int:
                 exists = real.exists()
             except (OSError, RuntimeError) as error:
                 print(f"FAIL: cannot write {target}: {error}")
+                return 2
+            if not real.is_relative_to(root_real):
+                print(
+                    f"FAIL: cannot write {target}: resolves outside the repository "
+                    f"root {root_real} ({real})"
+                )
                 return 2
             if not exists:
                 print(f"FAIL: cannot write {target}: target disappeared")
