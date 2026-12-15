@@ -512,6 +512,7 @@ def _suite_arithmetic_problems(
     declared_tests: int,
     declared_skipped: int,
     cases: int,
+    skipped_elements: int,
 ) -> list[str]:
     """Check one suite's own arithmetic before any totals are summed.
 
@@ -519,9 +520,11 @@ def _suite_arithmetic_problems(
     counts are impossible can cancel against another suite's surplus and leave
     an aggregate that adds up. Each suite therefore has to hold on its own:
     its ``tests`` count includes its subtests, so it can never be smaller than
-    the testcase elements it carries, and its ``skipped`` count can never be
-    larger than those elements. The offending suite is named with its own
-    count when there is more than one.
+    the testcase elements it carries, its ``skipped`` count can never be larger
+    than those elements, and the declared skipped count must match the skipped
+    testcase elements carried, so a skipped element cannot be counted as
+    passed. The offending suite is named with its own count when there is more
+    than one.
     """
     where = _suite_where(suite, position, total)
     subtests = declared_tests - cases
@@ -539,6 +542,12 @@ def _suite_arithmetic_problems(
             f"{where} declares {declared_skipped} skipped but carries only {cases} "
             f"{_plural(cases, 'testcase element')}, so the passed total would "
             f"be {passed}"
+        )
+    if declared_skipped != skipped_elements:
+        problems.append(
+            f"{where} declares {declared_skipped} skipped but carries "
+            f"{skipped_elements} skipped "
+            f"{_plural(skipped_elements, 'testcase element')}"
         )
     return problems
 
@@ -724,7 +733,8 @@ def record_from_junit(path: Path) -> Record:
     checked as a non-negative integer before the arithmetic, so a malformed
     report cannot write a page or raise a traceback, and each testsuite is
     checked on its own before the sums are taken, so a suite whose counts are
-    impossible cannot hide behind another suite's surplus.
+    impossible cannot hide behind another suite's surplus; a suite's declared
+    skipped count must also match the skipped testcase elements it carries.
 
     The rule for a declared encoding is the narrow one the XML parser applies:
     the report is read only when Python and the parser both decode the encoding
@@ -792,11 +802,13 @@ def record_from_junit(path: Path) -> Record:
         skipped += declared_skipped
         suite_cases = suite.findall("testcase")
         cases += len(suite_cases)
+        skipped_elements = 0
         for case in suite_cases:
             if case.find("failure") is not None:
                 failure_elements += 1
             if case.find("error") is not None:
                 error_elements += 1
+            skipped_elements += len(case.findall("skipped"))
         problems.extend(
             _suite_arithmetic_problems(
                 suite,
@@ -805,6 +817,7 @@ def record_from_junit(path: Path) -> Record:
                 declared_tests,
                 declared_skipped,
                 len(suite_cases),
+                skipped_elements,
             )
         )
     all_failures = sum(1 for _ in root.iter("failure"))
