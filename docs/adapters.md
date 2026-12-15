@@ -228,6 +228,14 @@ How it reads the folder:
 
 Edge cases:
 
+- **Hydra 1.3 with `version_base` set to 1.2 or later defaults `hydra.job.chdir` to
+  false.** Scripts that write relative paths stay in the folder where Hydra was
+  launched, not in `outputs/<date>/<time>/` or a sweep job folder; a sweep overwrites
+  those project-root files on each job and FlagMark records them once as project-level
+  artifacts with no `run_id`. Set `hydra.job.chdir=True` or write through
+  `hydra.runtime.output_dir` (as `examples/hydra-sweep/train.py` does) so each run
+  records its own outputs. Omitting `version_base` makes Hydra 1.3 assume 1.1 defaults
+  with a warning.
 - **No `.hydra/` anywhere:** `init` exits 2 and writes nothing. Runs started
   with `hydra.output_subdir=null` have no `.hydra/` folder, so they cannot be
   recognized; use `--adapter generic` for those.
