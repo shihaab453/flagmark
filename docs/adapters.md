@@ -63,17 +63,17 @@ likely pointed at the wrong folder or picked the wrong adapter.
 9. **Keep tool dependencies out of core.** Anything that needs PyYAML or a
    tool's library lives in the adapter package
    (`tests/test_adapters.py::test_core_never_imports_tool_libraries`).
-10. **Skip the workspace document.** `rungraph init` writes `rungraph.json`
-    beside the manifest, so `is_excluded_at_discovery` omits the root
-    `rungraph.json`, `rungraph.json.bak` and `rungraph.json.bak.2` (and later
-    generations), exactly like the manifest and its backups. A
+10. **Skip the workspace document.** `flagmark workspace init` writes
+    `rungraph.json` beside the manifest, so `is_excluded_at_discovery` omits
+    the root `rungraph.json`, `rungraph.json.bak` and `rungraph.json.bak.2`
+    (and later generations), exactly like the manifest and its backups. A
     `rungraph.json` inside a subfolder is ordinary data and is recorded. A
     manifest that already records the root workspace document keeps that
     artifact and its digest: `validate` stays fail-closed on it when
-    `rungraph init` rewrites the file, and `rescan` preserves the recorded
-    artifact as authored rather than refusing the manifest. Remove the
-    artifact with `runevidence artifact remove PATH --id ID` to drop the
-    record.
+    `flagmark workspace init` rewrites the file, and `rescan` preserves the
+    recorded artifact as authored rather than refusing the manifest. Remove the
+    artifact with `flagmark experiment artifact remove PATH --id ID` to drop
+    the record.
 
 ## Publishing an adapter
 
