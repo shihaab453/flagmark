@@ -34,7 +34,8 @@ Python and the XML parser both decode the declared encoding, so an unknown name,
 a multi-byte encoding the parser cannot produce here and a codec that is not a
 text decoding are all the same refusal. A record is refused from
 a checkout whose tracked files are changed outside the generated count pages,
-or whose untracked or ignored files would change what the suite collects. The rule is exact: a path refuses the record,
+whose index marks tracked files skip-worktree or assume-unchanged so git hides
+their changes, or whose untracked or ignored files would change what the suite collects. The rule is exact: a path refuses the record,
 whether it is untracked or ignored, when it is one of these six. First, every
 config file pytest discovers by name at any level, which is pytest 9.2's own
 loader table: ``pytest.toml``, ``.pytest.toml``, ``pytest.ini``,
@@ -960,7 +961,9 @@ class TreeStatus:
     discovery would not enter it. ``dirty`` holds the tracked changes outside
     the excluded paths. ``modified_reports`` holds a report path the checkout
     tracks and git reports as changed, which is refused on its own rule rather
-    than allowed through the report exclusion.
+    than allowed through the report exclusion. ``hidden_index`` holds tracked
+    paths whose git index entry carries skip-worktree or assume-unchanged, so
+    git status does not report edits to them.
     """
 
     dirty: list[str]
@@ -969,6 +972,7 @@ class TreeStatus:
     ignored: list[str]
     ignored_links: list[str]
     modified_reports: list[str] = dataclasses.field(default_factory=list)
+    hidden_index: list[str] = dataclasses.field(default_factory=list)
 
 
 def _literal_pathspec_env() -> dict[str, str]:
@@ -1029,6 +1033,40 @@ def _tracked_change(top: Path, relative: str) -> bool:
     return bool(completed.stdout.strip(b"\0"))
 
 
+def _hidden_index_paths(top: Path, root: Path) -> list[str]:
+    """Tracked paths whose index flags hide worktree edits from git status.
+
+    ``git ls-files -v`` prints an uppercase tag for an ordinary cached entry,
+    ``S`` for skip-worktree, and a lowercase tag for assume-unchanged. Either
+    flag makes a modified tracked file look clean, so a report or any other
+    tracked file could change without the status check seeing it. The listing
+    is NUL separated so a path with a newline stays one entry.
+    """
+    completed = subprocess.run(
+        ["git", "-C", str(top), "ls-files", "-v", "-z"],
+        capture_output=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise CountError(
+            f"cannot read the tracked index flags in {root}: "
+            f"{completed.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    hidden: list[str] = []
+    for field in completed.stdout.split(b"\0"):
+        if not field:
+            continue
+        if len(field) < 3 or field[1:2] != b" ":
+            raise CountError(
+                f"cannot parse the tracked index listing in {root}: "
+                f"{field[:80]!r}"
+            )
+        tag = field[:1]
+        if tag == b"S" or (b"a" <= tag <= b"z"):
+            hidden.append(field[2:].decode("utf-8", "surrogateescape"))
+    return hidden
+
+
 def _status_problems(
     root: Path, report: Path, given_report: Path | None = None
 ) -> TreeStatus:
@@ -1061,7 +1099,9 @@ def _status_problems(
     inside it; see ``_root_relative``. A config file, ``conftest.py`` or package
     initializer on the root's ancestor chain is judged without the skip list,
     because pytest's config discovery and package walk read that chain; see
-    ``_ancestor_loaded``.
+    ``_ancestor_loaded``. Separately, ``git ls-files -v -z`` is read for tracked
+    entries whose skip-worktree or assume-unchanged flag hides worktree edits
+    from ``git status``.
 
     A root outside Git, or a host without ``git``, cannot run the guard; that
     is a named note on standard error, not a silent pass.
@@ -1075,6 +1115,7 @@ def _status_problems(
             file=sys.stderr,
         )
         return TreeStatus([], [], [], [], [])
+    hidden_index = _hidden_index_paths(top, root)
     completed = subprocess.run(
         [
             "git",
@@ -1135,6 +1176,7 @@ def _status_problems(
         ignored=ignored,
         ignored_links=ignored_links,
         modified_reports=modified_reports,
+        hidden_index=hidden_index,
     )
 
 
@@ -1198,6 +1240,16 @@ def _refuse_unusable_tree(
 ) -> None:
     """Refuse a record from a tree whose run would not be the recorded one."""
     status = _status_problems(root, report, given_report)
+    if status.hidden_index:
+        raise CountError(
+            "the checkout has tracked file(s) with skip-worktree or "
+            "assume-unchanged set: "
+            + ", ".join(status.hidden_index)
+            + "; git status hides their changes, so clear the flag with "
+            "`git update-index --no-skip-worktree` or "
+            "`--no-assume-unchanged`, or disable sparse checkout with "
+            "`git sparse-checkout disable`, before recording"
+        )
     if status.untracked_links:
         raise CountError(
             "the working tree has untracked symlink(s) that the record rule "
