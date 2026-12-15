@@ -1286,9 +1286,9 @@ def test_duplicate_assertion_text_stops_the_startup_before_the_baseline(
     """Pin the assertion-identity refusal through ``main``, before any run.
 
     The copied real test and source keep every anchor exact, so the reordered
-    table is the gate blocker itself: both rows name
-    ``assert expected_counts[2] == 1``, the source row resolves it at 1641 in
-    the unmutated test file and the test row at 1637 in its own mutated text.
+    table reproduces the duplicate-assertion refusal before any run: both rows
+    name ``assert expected_counts[2] == 1``, which resolves to different lines
+    in the source row's unmutated test text and the test row's mutated text.
     ``main`` must refuse the shared text before creating the cache directory or
     calling ``_run``, so no baseline and no mutation runs, both copies stay byte
     for byte, and the scratch directory stays empty. Deleting the text refusal
