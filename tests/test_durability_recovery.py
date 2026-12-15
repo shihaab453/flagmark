@@ -1198,6 +1198,33 @@ def _duplicate_text_table(module):
 
 
 @POSIX_ONLY
+def test_the_expected_lines_resolver_recognises_noncanonical_test_paths(
+    tmp_path, monkeypatch
+):
+    """A test-target row spelled through '..' still uses its mutated text."""
+    module = _load_harness()
+    root, scratch = _isolate(module, tmp_path, monkeypatch)
+    (root / "tests").mkdir()
+    test_file = root / "tests" / "test_docs_contract.py"
+    test_file.write_text(
+        "assert fake_value == 1\nassert other_value == 2\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(module, "TEST", Path("tests/test_docs_contract.py"))
+    table = (
+        (
+            "noncanonical test row",
+            Path("tests/../tests/test_docs_contract.py"),
+            0,
+            "assert fake_value == 1",
+            "assert fake_value == 11",
+            "assert fake_value == 11",
+        ),
+    )
+
+    assert module._resolve_expected_lines(table) == {1: "noncanonical test row"}
+
+
+@POSIX_ONLY
 def test_the_expected_lines_resolver_refuses_duplicate_assertion_text():
     """Pin the assertion-identity refusal the line check alone cannot see.
 
