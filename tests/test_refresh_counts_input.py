@@ -20,8 +20,9 @@ ignored root config link under a skipped directory, the allowed link and
 ignored build file below and outside that root, an untracked config file
 above the root, an ignored config file, config link, conftest and package
 initializers above it, an untracked checkout-top initializer, an ignored
-initializer link above it, an ignored initializer in a skipped directory
-allowed, and an ignored non-config file above it allowed, a change outside the
+initializer link above it, every loadable non-source initializer suffix above
+it refused, an ignored initializer in a skipped directory allowed, and an
+ignored non-config file above it allowed, a change outside the
 ``--root`` directory, a second record at a subdirectory root over
 already-edited count pages, the allowed paths, a report the checkout tracks
 and has not changed, the refused report the checkout tracks and has changed,
@@ -39,6 +40,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+from importlib.machinery import all_suffixes
 from pathlib import Path
 
 import pytest
@@ -1227,6 +1229,41 @@ def test_an_ignored_init_above_the_root_is_refused(tmp_path):
     assert "build/__init__.py" in result.stdout
     assert "Traceback" not in result.stdout + result.stderr
     assert _pages(root) == before
+
+
+def test_an_ignored_non_source_initializer_above_the_root_is_refused(tmp_path):
+    """Compiled and bytecode initializers are refused like __init__.py."""
+    checkout = tmp_path / "checkout"
+    root = checkout / "build" / "pkg"
+    root.mkdir(parents=True)
+    _write_fixture_tree(root)
+    (root / "__init__.py").write_text("", encoding="utf-8")
+    (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    (checkout / "build" / "__init__.py").write_text("", encoding="utf-8")
+    (checkout / ".gitignore").write_text("build/__init__.*\n", encoding="utf-8")
+    _git(checkout, "init", "-q")
+    _commit(checkout)
+    report = _report(tmp_path, GREEN_REPORT)
+    before = _pages(root)
+
+    for suffix in all_suffixes():
+        if suffix == ".py":
+            continue
+        path = checkout / "build" / ("__init__" + suffix)
+        path.write_text("", encoding="utf-8")
+        try:
+            status = _git(checkout, "status", "--porcelain=v1", "--ignored")
+            assert f"!! build/{path.name}" in status.stdout, (suffix, status.stdout)
+            result = _run(root, "--record", str(report))
+            assert result.returncode == 2, (suffix, result.stdout)
+            assert (
+                "ignored file(s) that would change what the suite collects"
+                in result.stdout
+            ), suffix
+            assert path.name in result.stdout, suffix
+            assert _pages(root) == before
+        finally:
+            path.unlink()
 
 
 def test_an_untracked_init_above_the_root_is_refused(tmp_path):
