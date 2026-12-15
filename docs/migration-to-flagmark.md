@@ -64,17 +64,17 @@ python -m venv .venv
 source .venv/bin/activate    # Windows: .venv\Scripts\Activate.ps1
 ```
 
-From a checkout, which works today:
+Install the published release from PyPI with explicit version pins:
 
 ```bash
-pip install .
+pip install "flagmark==0.2.0a1"
 flagmark --version
 ```
 
-Once the PyPI distributions are published, install with explicit version pins:
+Or install from a checkout, which stays supported:
 
 ```bash
-pip install flagmark==0.2.0a1
+pip install .
 flagmark --version
 ```
 
@@ -93,8 +93,22 @@ installing the new `flagmark-*` adapters.
 
 ## Installing adapters
 
-Adapters are separate packages. From a checkout, install core and one adapter
-together, for example:
+Adapters are separate packages, published on PyPI as `flagmark-<tool>` at
+`0.2.0a1`. Install each new adapter alongside the pinned core in a clean
+environment, or uninstall the old `runevidence` and `runevidence-*`
+distributions first:
+
+```bash
+pip install "flagmark==0.2.0a1" "flagmark-hydra==0.2.0a1"
+pip install "flagmark==0.2.0a1" "flagmark-mlflow==0.2.0a1"
+pip install "flagmark==0.2.0a1" "flagmark-tensorboard==0.2.0a1"
+pip install "flagmark==0.2.0a1" "flagmark-sacred==0.2.0a1"
+pip install "flagmark==0.2.0a1" "flagmark-keras==0.2.0a1"
+pip install "flagmark==0.2.0a1" "flagmark-lightning==0.2.0a1"
+pip install "flagmark==0.2.0a1" "flagmark-wandb==0.2.0a1"
+```
+
+From a checkout, install core and one adapter together, for example:
 
 ```bash
 pip install . ./packages/runevidence-mlflow
@@ -104,18 +118,6 @@ Or install core and all seven adapters with the checked-in requirements file:
 
 ```bash
 pip install -r requirements-adapters.txt
-```
-
-Once published, install each new adapter alongside the pinned core:
-
-```bash
-pip install flagmark==0.2.0a1 flagmark-hydra==0.2.0a1
-pip install flagmark==0.2.0a1 flagmark-mlflow==0.2.0a1
-pip install flagmark==0.2.0a1 flagmark-tensorboard==0.2.0a1
-pip install flagmark==0.2.0a1 flagmark-sacred==0.2.0a1
-pip install flagmark==0.2.0a1 flagmark-keras==0.2.0a1
-pip install flagmark==0.2.0a1 flagmark-lightning==0.2.0a1
-pip install flagmark==0.2.0a1 flagmark-wandb==0.2.0a1
 ```
 
 There is deliberately no `all-adapters` extra. Check discovery with

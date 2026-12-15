@@ -68,7 +68,33 @@ text edit of `runs\tuned\metrics.json` changing `1.0` to `0.75`.
 
 Prerequisite: Python 3.10 or newer and a terminal.
 
-From a checkout, which works today:
+Install the published `0.2.0a1` alpha from PyPI with an explicit pin:
+
+```bash
+pip install "flagmark==0.2.0a1"
+flagmark --version
+```
+
+Optional adapters are separate `flagmark-*` distributions at the same version.
+Install one or more alongside the pinned core, for example:
+
+```bash
+pip install "flagmark-mlflow==0.2.0a1"
+```
+
+The full list of adapter pins:
+
+```bash
+pip install "flagmark-hydra==0.2.0a1"
+pip install "flagmark-mlflow==0.2.0a1"
+pip install "flagmark-tensorboard==0.2.0a1"
+pip install "flagmark-sacred==0.2.0a1"
+pip install "flagmark-keras==0.2.0a1"
+pip install "flagmark-lightning==0.2.0a1"
+pip install "flagmark-wandb==0.2.0a1"
+```
+
+Alternatively, install from a checkout:
 
 ```bash
 git clone https://github.com/shihaab453/rungraph.git
@@ -93,15 +119,19 @@ pip install -r requirements-adapters.txt
 
 Adapters are separate packages in `packages/` (`runevidence-hydra`,
 `runevidence-mlflow`, `runevidence-tensorboard`, `runevidence-sacred`,
-`runevidence-keras`, `runevidence-lightning`, `runevidence-wandb`). There is
-deliberately no `all-adapters` extra: these packages live in this repository,
-not on a package index that could resolve them.
+`runevidence-keras`, `runevidence-lightning`, `runevidence-wandb`) and are
+published on PyPI as `flagmark-hydra`, `flagmark-mlflow`,
+`flagmark-tensorboard`, `flagmark-sacred`, `flagmark-keras`,
+`flagmark-lightning` and `flagmark-wandb` at `0.2.0a1`. There is deliberately
+no `all-adapters` extra: each adapter is installed with its own pin.
 
-Planned alpha identity: the first alpha distributions are named `flagmark` and
-`flagmark-*` at `0.2.0a1` once published. They are not on PyPI today, so use
-the checkout install above; no PyPI install command is claimed to work yet.
-The legacy `runevidence`, `rungraph` and `pip install .` commands and the
-local adapter package paths work today.
+Published alpha distributions: `flagmark`, `flagmark-hydra`,
+`flagmark-mlflow`, `flagmark-tensorboard`, `flagmark-sacred`,
+`flagmark-keras`, `flagmark-lightning` and `flagmark-wandb` are published on
+PyPI at `0.2.0a1`. The legacy `runevidence` distribution is local-only and is
+not published to PyPI; install it from a checkout or a local wheel. The legacy
+`runevidence` and `rungraph` commands, the checkout `pip install .` install and
+the local adapter package paths remain supported.
 
 ## How FlagMark complements MLflow, W&B and DVC
 

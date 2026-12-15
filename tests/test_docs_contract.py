@@ -250,13 +250,14 @@ def test_readme_has_the_six_front_door_elements_and_migration_note():
     assert "ERROR result-value-mismatch [tuned-accuracy]" in README
     assert "ERROR claim-at-risk [claim-tuned-perfect]" in README
     assert "FAIL: 4 errors, 0 warnings (exit 1)" in README
-    # 3. A working checkout install, prerequisite and separated alpha note.
+    # 3. A pinned PyPI install, checkout alternative, prerequisite and published alpha note.
     assert "Python 3.10" in README
+    assert 'pip install "flagmark==0.2.0a1"' in README
     assert "pip install ." in README
     assert "pip install ./packages/runevidence-mlflow" in README
     assert "flagmark" in README and "flagmark-*" in README
     assert "0.2.0a1" in README
-    assert "once published" in README
+    assert "published" in README
     # 4. How FlagMark complements MLflow, W&B and DVC without replacing them.
     for name in ("MLflow", "W&B", "DVC"):
         assert name in README

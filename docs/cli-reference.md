@@ -54,21 +54,28 @@ pip install "git+https://github.com/shihaab453/rungraph.git"
 ```
 
 FlagMark is licensed under [Apache-2.0](../LICENSE). Optional adapters are separate packages
-in this repository. From the repository root, install core and one adapter together:
+published on PyPI at `0.2.0a1` as `flagmark-<tool>` and also live in this repository.
+Install an adapter alongside the pinned core:
+
+```bash
+pip install "flagmark==0.2.0a1" "flagmark-mlflow==0.2.0a1"
+```
+
+From the repository root, install core and one adapter together:
 
 ```bash
 pip install -e . -e ./packages/runevidence-mlflow
 ```
 
-Or install core and every adapter with the checked-in list:
+Or install core and every adapter from the checkout with the checked-in list:
 
 ```bash
 pip install -r requirements-adapters.txt
 ```
 
 See [Adapters](#adapters) for each package and its layout. There is deliberately no
-`all-adapters` extra: these packages live in this repository, not on a package index that could
-resolve them.
+`all-adapters` extra: install each adapter distribution with its own pin, or use
+the repository package paths above.
 
 ### 2. Inspect the example experiment (1 minute)
 
