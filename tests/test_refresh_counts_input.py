@@ -18,8 +18,11 @@ the allowed caches and coverage output including a vendored repository and a
 link inside ``.venv``, a root pytest.ini, an ignored root config file and an
 ignored root config link under a skipped directory, the allowed link and
 ignored build file below and outside that root, an untracked config file
-above the root, an ignored config file, config link and conftest above it
-and an ignored non-config file above it allowed, a change outside the
+above the root, an ignored config file, config link, conftest and package
+initializers above it, an untracked checkout-top initializer, an ignored
+initializer link above it, every loadable non-source initializer suffix above
+it refused, an ignored initializer in a skipped directory allowed, and an
+ignored non-config file above it allowed, a change outside the
 ``--root`` directory, a second record at a subdirectory root over
 already-edited count pages, the allowed paths, a report the checkout tracks
 and has not changed, the refused report the checkout tracks and has changed,
@@ -37,6 +40,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+from importlib.machinery import all_suffixes
 from pathlib import Path
 
 import pytest
@@ -1186,8 +1190,253 @@ def test_an_ignored_conftest_above_the_root_is_refused(tmp_path):
     assert _pages(root) == before
 
 
+def test_an_ignored_init_above_the_root_is_refused(tmp_path):
+    """An ignored package initializer above the root executes during collection."""
+    checkout = tmp_path / "checkout"
+    root = checkout / "build" / "pkg"
+    root.mkdir(parents=True)
+    _write_fixture_tree(root)
+    (root / "__init__.py").write_text("", encoding="utf-8")
+    (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    (checkout / ".gitignore").write_text("build/__init__.py\n", encoding="utf-8")
+    _git(checkout, "init", "-q")
+    _commit(checkout)
+    imported = tmp_path / "imported"
+    (checkout / "build" / "__init__.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(imported)!r}).write_text('executed')\n",
+        encoding="utf-8",
+    )
+    report = _report(tmp_path, GREEN_REPORT)
+    before = _pages(root)
+
+    loaded = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-o", "addopts="],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        env=_env(),
+    )
+    assert loaded.returncode == 0, loaded.stdout + loaded.stderr
+    assert imported.exists(), loaded.stdout
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "ignored file(s) that would change what the suite collects" in result.stdout
+    assert "build/__init__.py" in result.stdout
+    assert "Traceback" not in result.stdout + result.stderr
+    assert _pages(root) == before
+
+
+def test_an_ignored_non_source_initializer_above_the_root_is_refused(tmp_path):
+    """Compiled and bytecode initializers are refused like __init__.py."""
+    checkout = tmp_path / "checkout"
+    root = checkout / "build" / "pkg"
+    root.mkdir(parents=True)
+    _write_fixture_tree(root)
+    (root / "__init__.py").write_text("", encoding="utf-8")
+    (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    (checkout / "build" / "__init__.py").write_text("", encoding="utf-8")
+    (checkout / ".gitignore").write_text(
+        "build/__init__*\n!build/__init__.py\n", encoding="utf-8"
+    )
+    _git(checkout, "init", "-q")
+    _commit(checkout)
+    tracked = _git(checkout, "ls-files", "build/__init__.py")
+    assert tracked.stdout.strip() == "build/__init__.py", tracked.stdout
+    report = _report(tmp_path, GREEN_REPORT)
+    before = _pages(root)
+
+    foreign_suffixes = {
+        ".so",
+        ".dll",
+        ".pyd",
+        ".abi3.so",
+        ".pyc",
+        ".pyo",
+        ".pyw",
+        ".cpython-314-x86_64-linux-gnu.so",
+        ".cpython-314d-x86_64-linux-gnu.so",
+        ".cpython-313-x86_64-linux-gnu.so",
+        ".cp311-win_amd64.pyd",
+        ".cp314t-win_amd64.pyd",
+        "_d.pyd",
+        "_d.dll",
+        "_d.cp314-win_amd64.pyd",
+    }
+    for suffix in sorted(set(all_suffixes()) | foreign_suffixes):
+        if suffix == ".py":
+            continue
+        path = checkout / "build" / ("__init__" + suffix)
+        path.write_text("", encoding="utf-8")
+        try:
+            status = _git(checkout, "status", "--porcelain=v1", "--ignored")
+            assert f"!! build/{path.name}" in status.stdout, (suffix, status.stdout)
+            result = _run(root, "--record", str(report))
+            assert result.returncode == 2, (suffix, result.stdout)
+            assert (
+                "ignored file(s) that would change what the suite collects"
+                in result.stdout
+            ), suffix
+            assert path.name in result.stdout, suffix
+            assert _pages(root) == before
+        finally:
+            path.unlink()
+
+
+def test_an_untracked_init_above_the_root_is_refused(tmp_path):
+    """An untracked package initializer above the root is refused by name."""
+    checkout = tmp_path / "checkout"
+    root = checkout / "build" / "pkg"
+    root.mkdir(parents=True)
+    _write_fixture_tree(root)
+    (root / "__init__.py").write_text("", encoding="utf-8")
+    (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    _git(checkout, "init", "-q")
+    _commit(checkout)
+    imported = tmp_path / "imported"
+    (checkout / "build" / "__init__.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(imported)!r}).write_text('executed')\n",
+        encoding="utf-8",
+    )
+    report = _report(tmp_path, GREEN_REPORT)
+    before = _pages(root)
+
+    status = _git(checkout, "status", "--porcelain=v1")
+    assert status.stdout.strip() == "?? build/__init__.py", status.stdout
+    loaded = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-o", "addopts="],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        env=_env(),
+    )
+    assert loaded.returncode == 0, loaded.stdout + loaded.stderr
+    assert imported.exists(), loaded.stdout
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "untracked file(s) that would change what the suite collects" in result.stdout
+    assert "build/__init__.py" in result.stdout
+    assert "scale node ids" not in result.stdout
+    assert "Traceback" not in result.stdout + result.stderr
+    assert _pages(root) == before
+
+
+def test_an_untracked_init_at_the_checkout_top_is_refused(tmp_path):
+    """A checkout-top package initializer is on the ancestor chain of the root."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _write_fixture_tree(checkout)
+    (checkout / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    _git(checkout, "init", "-q")
+    _commit(checkout)
+    imported = tmp_path / "imported"
+    (checkout / "__init__.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(imported)!r}).write_text('executed')\n",
+        encoding="utf-8",
+    )
+    report = _report(tmp_path, GREEN_REPORT)
+    before = _pages(checkout)
+
+    status = _git(checkout, "status", "--porcelain=v1")
+    assert status.stdout.strip() == "?? __init__.py", status.stdout
+    loaded = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-o", "addopts="],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        env=_env(),
+    )
+    assert loaded.returncode == 0, loaded.stdout + loaded.stderr
+    assert imported.exists(), loaded.stdout
+
+    result = _run(checkout, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "untracked file(s) that would change what the suite collects" in result.stdout
+    assert "__init__.py" in result.stdout
+    assert "Traceback" not in result.stdout + result.stderr
+    assert _pages(checkout) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX symlinks")
+def test_an_ignored_init_symlink_above_the_root_is_refused(tmp_path):
+    """A package-initializer link above the root refuses by its own entry."""
+    checkout = tmp_path / "checkout"
+    root = checkout / "build" / "pkg"
+    root.mkdir(parents=True)
+    _write_fixture_tree(root)
+    (root / "__init__.py").write_text("", encoding="utf-8")
+    (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    (checkout / ".gitignore").write_text("build/__init__.py\n", encoding="utf-8")
+    _git(checkout, "init", "-q")
+    _commit(checkout)
+    imported = tmp_path / "imported"
+    outside = tmp_path / "outside.py"
+    outside.write_text(
+        "from pathlib import Path\n"
+        f"Path({str(imported)!r}).write_text('executed')\n",
+        encoding="utf-8",
+    )
+    os.symlink(outside, checkout / "build" / "__init__.py")
+    report = _report(tmp_path, GREEN_REPORT)
+    before = _pages(root)
+
+    loaded = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-o", "addopts="],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        env=_env(),
+    )
+    assert loaded.returncode == 0, loaded.stdout + loaded.stderr
+    assert imported.exists(), loaded.stdout
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "ignored symlink(s) that the record rule refuses" in result.stdout
+    assert "refuses: build/__init__.py;" in result.stdout
+    assert "ignored file(s)" not in result.stdout
+    assert "Traceback" not in result.stdout + result.stderr
+    assert _pages(root) == before
+
+
+def test_an_ignored_init_inside_a_skipped_directory_is_allowed(tmp_path):
+    """The skip list still allows an initializer in .venv below the root."""
+    root = tmp_path / "checkout"
+    root.mkdir()
+    _write_fixture_tree(root)
+    (root / ".gitignore").write_text(".venv/pkg/__init__.py\n", encoding="utf-8")
+    _git(root, "init", "-q")
+    _commit(root)
+    package = root / ".venv" / "pkg"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("executed = True\n", encoding="utf-8")
+    report = _report(tmp_path, GREEN_REPORT)
+
+    allowed = _run(root, "--record", str(report))
+
+    assert allowed.returncode == 0, allowed.stdout + allowed.stderr
+    page = (root / "docs" / "qualification.md").read_text(encoding="utf-8")
+    assert "1 passed, 0 skipped" in page
+
+
 def test_an_ignored_non_config_file_above_the_root_is_allowed(tmp_path):
-    """Only config names and conftest.py lose the skip on the ancestor chain."""
+    """Only config names, conftest.py and __init__.py lose the skip above the root."""
     checkout = tmp_path / "checkout"
     root = checkout / "build" / "pkg"
     root.mkdir(parents=True)
