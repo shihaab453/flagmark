@@ -49,6 +49,39 @@ NEEDS = {
 }
 PUBLISH_JOBS = ("publish-testpypi", "publish-pypi")
 
+INSTALL_TESTPYPI_STEP = "Install from TestPyPI in a fresh environment"
+VERIFY_TESTPYPI_STEP = "Verify the TestPyPI install"
+VERSION_STEP_NAME = "Verify tag matches all eight package versions"
+TWINE_COMMAND = (
+    'python -m twine check --strict "$dist/flagmark/"* "$dist/adapters/"*'
+)
+VERSION_ACTIVE_LINES = (
+    "python - <<'PY'",
+    "import os",
+    "from pathlib import Path",
+    "import tomllib",
+    'projects = [Path("pyproject.toml"), *sorted(Path("packages").glob("*/pyproject.toml"))]',
+    "if len(projects) != 8:",
+    "unique = sorted(set(versions.values()))",
+    "if len(unique) != 1:",
+    "version = unique[0]",
+    'tag = os.environ["TAG"]',
+    'if tag != f"v{version}":',
+    "PY",
+)
+TESTPYPI_INDEX = "https://test.pypi.org/simple/"
+PYPI_INDEX = "https://pypi.org/simple/"
+TESTPYPI_PACKAGES = (
+    "flagmark",
+    "flagmark-hydra",
+    "flagmark-mlflow",
+    "flagmark-tensorboard",
+    "flagmark-sacred",
+    "flagmark-keras",
+    "flagmark-lightning",
+    "flagmark-wandb",
+)
+
 # The release pins resolved for each action. The version comment beside a
 # pinned action must match the version recorded here.
 EXPECTED_ACTIONS = {
@@ -120,6 +153,29 @@ def _mappings(node: Any):
     elif isinstance(node, list):
         for item in node:
             yield from _mappings(item)
+
+
+def _active_lines(body: str) -> list[str]:
+    return [
+        line.strip()
+        for line in body.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+def _shell_commands(body: str) -> list[str]:
+    commands: list[str] = []
+    current = ""
+    for line in _active_lines(body):
+        current = f"{current} {line}".strip() if current else line
+        if current.endswith("\\"):
+            current = current[:-1].rstrip()
+            continue
+        commands.append(current)
+        current = ""
+    if current:
+        commands.append(current)
+    return commands
 
 
 def _check_trigger(path: Path = WORKFLOW) -> None:
@@ -265,32 +321,54 @@ def _check_no_credentials(path: Path = WORKFLOW) -> None:
         )
 
 
+def _check_no_if_keys(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    for job_name, job in jobs.items():
+        assert "if" not in job, (
+            f"no job or step may carry an if key: job {job_name!r}"
+        )
+        for index, step in enumerate(_steps(job)):
+            assert "if" not in step, (
+                f"no job or step may carry an if key: {job_name} step {index}"
+            )
+    for mapping in _mappings(workflow):
+        assert "if" not in mapping, "no job or step may carry an if key"
+
+
 def _check_build_job(path: Path = WORKFLOW) -> None:
     workflow, _ = _load(path)
     job = workflow["jobs"]["build"]
     steps = _steps(job)
-    bodies = [step["run"] for step in steps if isinstance(step.get("run"), str)]
-    assert any(
-        "twine check --strict" in body
-        and "dist/flagmark" in body
-        and "dist/adapters" in body
-        for body in bodies
-    ), "the build job must run twine check --strict on the core and adapter archives"
-    version_bodies = [body for body in bodies if "tomllib" in body]
-    assert len(version_bodies) == 1, (
-        "the build job must have one version-equals-tag check step"
+    active_steps = [
+        (step, _active_lines(step["run"]))
+        for step in steps
+        if isinstance(step.get("run"), str)
+    ]
+    assert any(TWINE_COMMAND in lines for _, lines in active_steps), (
+        "the build job must run twine check --strict on the core and adapter "
+        "archives as an active uncommented command line"
     )
-    version_body = version_bodies[0]
-    for needle in (
-        'os.environ["TAG"]',
-        'Path("pyproject.toml")',
-        'Path("packages").glob("*/pyproject.toml")',
-        "if len(projects) != 8:",
-        'if tag != f"v{version}":',
-    ):
-        assert needle in version_body, (
-            "the build job must verify the tag equals all eight package versions: "
-            f"missing {needle!r}"
+    version_steps = [
+        (step, lines)
+        for step, lines in active_steps
+        if step.get("name") == VERSION_STEP_NAME
+    ]
+    assert len(version_steps) == 1, (
+        "the build job must have one tag/version agreement step that verifies "
+        "the tag equals all eight package versions"
+    )
+    version_step, version_lines = version_steps[0]
+    assert "if" not in version_step, (
+        "the tag/version agreement step must not carry an if key; the build job "
+        "must verify the tag equals all eight package versions"
+    )
+    for expected_line in VERSION_ACTIVE_LINES:
+        assert expected_line in version_lines, (
+            "the build job must verify the tag equals all eight package versions "
+            "by running the active tag/version agreement step: "
+            f"missing active line {expected_line!r}"
         )
     uploads = [
         step
@@ -306,6 +384,140 @@ def _check_build_job(path: Path = WORKFLOW) -> None:
     for step in uploads:
         assert step["with"].get("if-no-files-found") == "error", (
             "artifact uploads must fail when no files are found"
+        )
+
+
+def _check_verify_testpypi_install(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict) and "verify-testpypi" in jobs, (
+        "the verify-testpypi job must exist in the dependency chain"
+    )
+    steps = _steps(jobs["verify-testpypi"])
+    matches = [
+        step for step in steps if step.get("name") == INSTALL_TESTPYPI_STEP
+    ]
+    assert len(matches) == 1, (
+        "verify-testpypi must have one active TestPyPI install step"
+    )
+    step = matches[0]
+    assert "if" not in step, (
+        "the verify-testpypi install step must not carry an if key"
+    )
+    body = step.get("run")
+    assert isinstance(body, str), (
+        "the verify-testpypi install step must have a run body"
+    )
+    assert "--extra-index-url" not in body, (
+        "verify-testpypi install must not set --extra-index-url"
+    )
+    active = _active_lines(body)
+    assert 'version="${GITHUB_REF_NAME#v}"' in active, (
+        "verify-testpypi install must derive the version from the tag"
+    )
+    commands = _shell_commands(body)
+    release_commands = [
+        command for command in commands if "flagmark==$version" in command
+    ]
+    assert len(release_commands) == 1, (
+        "verify-testpypi must have one active release install command pinning "
+        "all eight distributions"
+    )
+    release = release_commands[0]
+    assert re.search(r"(?:^|\s)--no-deps(?:\s|$)", release), (
+        "verify-testpypi install must use --no-deps for the release distributions"
+    )
+    release_indexes = re.findall(r"--index-url\s+(\S+)", release)
+    assert release_indexes == [TESTPYPI_INDEX], (
+        "verify-testpypi release install must name only the TestPyPI index: "
+        f"{release_indexes!r}"
+    )
+    for name in TESTPYPI_PACKAGES:
+        token = f'"{name}==$version"'
+        assert token in release, (
+            "verify-testpypi must pin all eight distributions from the tag "
+            f"version: missing {token}"
+        )
+    dependency_commands = [
+        command
+        for command in commands
+        if '"pydantic>=2.6,<3"' in command and '"PyYAML>=6"' in command
+    ]
+    assert len(dependency_commands) == 1, (
+        "verify-testpypi must install pydantic and PyYAML from PyPI before the "
+        "release distributions"
+    )
+    dependency = dependency_commands[0]
+    dependency_indexes = re.findall(r"--index-url\s+(\S+)", dependency)
+    assert dependency_indexes == [PYPI_INDEX], (
+        "verify-testpypi must install runtime dependencies from PyPI: "
+        f"{dependency_indexes!r}"
+    )
+    assert commands.index(dependency) < commands.index(release), (
+        "verify-testpypi must install runtime dependencies from PyPI before the "
+        "release distributions from TestPyPI"
+    )
+
+
+def _check_verify_testpypi_active(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    assert "verify-testpypi" in jobs, (
+        "the verify-testpypi job must exist in the dependency chain"
+    )
+    job = jobs["verify-testpypi"]
+    assert job.get("needs") == "publish-testpypi", (
+        "verify-testpypi must need publish-testpypi in the dependency chain"
+    )
+    assert jobs.get("publish-pypi", {}).get("needs") == "verify-testpypi", (
+        "publish-pypi must need verify-testpypi in the dependency chain"
+    )
+    assert "if" not in job, (
+        "the verify-testpypi job must not carry an if key"
+    )
+    steps = _steps(job)
+    for step_name in (INSTALL_TESTPYPI_STEP, VERIFY_TESTPYPI_STEP):
+        matches = [
+            step for step in steps if step.get("name") == step_name
+        ]
+        assert len(matches) == 1, (
+            f"verify-testpypi must have one active step named {step_name!r}"
+        )
+        step = matches[0]
+        assert "if" not in step, (
+            "the verify-testpypi job and steps must not carry an if key"
+        )
+        body = step.get("run")
+        assert isinstance(body, str), (
+            f"verify-testpypi step {step_name!r} must have a run body"
+        )
+        active = _active_lines(body)
+        assert active and active[0] == "set -euo pipefail", (
+            f"verify-testpypi step {step_name!r} must be an active bash run step"
+        )
+    install = next(
+        step for step in steps if step.get("name") == INSTALL_TESTPYPI_STEP
+    )
+    verify = next(
+        step for step in steps if step.get("name") == VERIFY_TESTPYPI_STEP
+    )
+    install_active = _active_lines(install["run"])
+    assert 'python -m venv "$venv"' in install_active and any(
+        line.startswith('if "$venv/bin/python" -m pip install')
+        for line in install_active
+    ), "verify-testpypi job must run its install step actively"
+    verify_active = _active_lines(verify["run"])
+    for needle in (
+        '"$venv/bin/python" -m pip check',
+        '"$venv/bin/flagmark" experiment adapters --json > '
+        '"$RUNNER_TEMP/testpypi-adapters.json"',
+        '"$venv/bin/flagmark" experiment init tiny --id tiny --name tiny',
+        '"$venv/bin/flagmark" experiment validate tiny --strict',
+    ):
+        assert needle in verify_active, (
+            "verify-testpypi job must run its install and verify steps actively: "
+            f"missing active line {needle!r}"
         )
 
 
@@ -428,7 +640,10 @@ PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "pinned_actions": _check_pinned_actions,
     "checkout_credentials": _check_checkout_credentials,
     "no_credentials": _check_no_credentials,
+    "no_if_keys": _check_no_if_keys,
     "build_job": _check_build_job,
+    "verify_testpypi_install": _check_verify_testpypi_install,
+    "verify_testpypi_active": _check_verify_testpypi_active,
     "publish_order": _check_publish_order,
     "publish_action_names": _check_publish_action_names,
     "graph_hardening": _check_job_graph_and_hardening,
@@ -459,8 +674,20 @@ def test_release_workflow_has_no_password_token_or_secret_references():
     _check_no_credentials()
 
 
+def test_release_workflow_has_no_job_or_step_if_keys():
+    _check_no_if_keys()
+
+
 def test_release_workflow_build_runs_twine_and_tag_version_check():
     _check_build_job()
+
+
+def test_release_workflow_verify_testpypi_install_uses_testpypi_only():
+    _check_verify_testpypi_install()
+
+
+def test_release_workflow_verify_testpypi_steps_are_active():
+    _check_verify_testpypi_active()
 
 
 def test_release_workflow_publishes_core_before_adapters_in_both_jobs():
@@ -680,6 +907,102 @@ BITE_MUTATIONS = [
         ("set -euo pipefail", "set -e"),
         _check_job_graph_and_hardening,
         "must use bash with set -euo pipefail",
+    ),
+    (
+        "twine-check-commented",
+        _mutate,
+        (
+            TWINE_COMMAND,
+            "# " + TWINE_COMMAND,
+        ),
+        _check_build_job,
+        "twine check --strict",
+    ),
+    (
+        "version-agreement-command-commented",
+        _mutate,
+        ("python - <<'PY'", "# python - <<'PY'"),
+        _check_build_job,
+        "verify the tag equals all eight package versions",
+    ),
+    (
+        "version-agreement-step-if-false",
+        _mutate,
+        (
+            "      - name: Verify tag matches all eight package versions\n"
+            "        shell: bash\n"
+            "        env:",
+            "      - name: Verify tag matches all eight package versions\n"
+            "        shell: bash\n"
+            "        if: false\n"
+            "        env:",
+        ),
+        _check_build_job,
+        "tag/version agreement step must not carry an if key",
+    ),
+    (
+        "job-if-always-added",
+        _mutate,
+        (
+            "  build:\n    name: build distributions\n",
+            "  build:\n    name: build distributions\n    if: always()\n",
+        ),
+        _check_no_if_keys,
+        "no job or step may carry an if key",
+    ),
+    (
+        "step-if-always-added",
+        _mutate,
+        (
+            "      - name: Build and check all distributions\n"
+            "        shell: bash\n",
+            "      - name: Build and check all distributions\n"
+            "        shell: bash\n"
+            "        if: always()\n",
+        ),
+        _check_no_if_keys,
+        "no job or step may carry an if key",
+    ),
+    (
+        "verify-testpypi-skipped",
+        _mutate,
+        (
+            "  verify-testpypi:\n    name: verify TestPyPI installation\n",
+            "  verify-testpypi:\n    name: verify TestPyPI installation\n"
+            "    if: false\n",
+        ),
+        _check_verify_testpypi_active,
+        "verify-testpypi job must not carry an if key",
+    ),
+    (
+        "verify-testpypi-verify-step-noop",
+        _mutate,
+        (
+            '          venv="$RUNNER_TEMP/testpypi-venv"\n'
+            '          "$venv/bin/python" -m pip check\n',
+            '          venv="$RUNNER_TEMP/testpypi-venv"\n'
+            "          true\n",
+        ),
+        _check_verify_testpypi_active,
+        "verify-testpypi job must run its install and verify steps actively",
+    ),
+    (
+        "testpypi-extra-index-url-added",
+        _mutate,
+        (
+            "              --index-url https://test.pypi.org/simple/ \\\n",
+            "              --index-url https://test.pypi.org/simple/ \\\n"
+            "              --extra-index-url https://pypi.org/simple/ \\\n",
+        ),
+        _check_verify_testpypi_install,
+        "must not set --extra-index-url",
+    ),
+    (
+        "testpypi-no-deps-dropped",
+        _mutate,
+        ("              --no-deps \\\n", ""),
+        _check_verify_testpypi_install,
+        "must use --no-deps",
     ),
 ]
 

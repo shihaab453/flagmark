@@ -197,11 +197,13 @@ jobs:
           venv="$RUNNER_TEMP/testpypi-venv"
           python -m venv "$venv"
           "$venv/bin/python" -m pip install --upgrade pip
+          "$venv/bin/python" -m pip install --no-cache-dir --index-url https://pypi.org/simple/ \
+            "pydantic>=2.6,<3" "PyYAML>=6"
           installed=0
           for attempt in 1 2 3 4 5 6; do
             if "$venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check \
+              --no-deps \
               --index-url https://test.pypi.org/simple/ \
-              --extra-index-url https://pypi.org/simple/ \
               "flagmark==$version" \
               "flagmark-hydra==$version" \
               "flagmark-mlflow==$version" \
