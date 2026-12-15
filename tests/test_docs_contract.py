@@ -187,6 +187,19 @@ def test_cli_reference_names_every_public_cli_route_and_flagmark_form():
         )
 
 
+def test_wandb_guide_names_the_bundle_format_limit():
+    adapters = (REPO / "docs" / "adapters.md").read_text(encoding="utf-8")
+    readme = (
+        REPO / "packages" / "runevidence-wandb" / "README.md"
+    ).read_text(encoding="utf-8")
+    for text in (adapters, readme):
+        assert "wandb-summary.json" in text
+        assert "run-<id>.wandb" in text
+        assert "0.31.3" in text
+        assert "--adapter generic" in text
+        assert "not read" in text
+
+
 def test_guide_names_the_adapter_tags_route():
     assert "flagmark experiment adapter-tags" in GUIDE, (
         "the guide does not name adapter-tags"

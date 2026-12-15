@@ -1,8 +1,10 @@
 """Local Weights & Biases summary-folder adapter.
 
-These folders are written by W&B in offline or synced mode. The adapter reads
-only local files: ``wandb-summary.json``, ``config.yaml``, ``wandb-metadata.json``
-and the other files in the run folder. It never contacts W&B or resolves a URI.
+These folders are written by W&B in the JSON summary layout. Newer W&B releases
+may write only a ``run-<id>.wandb`` bundle, which this adapter does not read.
+The adapter reads only local files: ``wandb-summary.json``, ``config.yaml``,
+``wandb-metadata.json`` and the other files in the run folder. It never
+contacts W&B or resolves a URI.
 """
 
 from __future__ import annotations

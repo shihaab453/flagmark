@@ -2,7 +2,7 @@
 
 A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for local Weights & Biases run folders.
 
-A W&B offline/synced run directory contains:
+A W&B offline/synced run directory in the JSON summary layout contains:
 
 ```text
 wandb/offline-run-.../
@@ -11,6 +11,12 @@ wandb/offline-run-.../
   files/wandb-metadata.json    run id and display name
   files/...                    other run files
 ```
+
+Newer W&B releases that use the `run-<id>.wandb` bundle format may omit those
+JSON and YAML files; this was observed with wandb 0.31.3 in offline mode, where
+the run folder held only the bundle, logs and `files/requirements.txt`. The
+adapter does not read the binary bundle yet. Use `--adapter generic` to hash
+such a folder, or provide a run written in the JSON summary layout.
 
 The adapter records one run per folder containing `wandb-summary.json` or
 `files/wandb-summary.json`, the YAML configuration as params, every file as a hashed artifact,
