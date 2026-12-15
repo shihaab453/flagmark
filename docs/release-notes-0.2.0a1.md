@@ -119,8 +119,8 @@ unpublished and are local-only.
 Alternatively, install from a checkout, which stays supported:
 
 ```bash
-git clone https://github.com/shihaab453/rungraph.git
-cd rungraph
+git clone https://github.com/shihaab453/flagmark.git
+cd flagmark
 python -m venv .venv
 source .venv/bin/activate
 pip install .
@@ -165,9 +165,10 @@ The main bounds are:
 
 ## Support and issues
 
-Repository, badge, citation and issue links stay on
-`https://github.com/shihaab453/rungraph` until the repository cutover. Report
-problems at <https://github.com/shihaab453/rungraph/issues> and report security
-issues as described in [SECURITY.md](../SECURITY.md).
+Repository, badge, citation and issue links use
+`https://github.com/shihaab453/flagmark`; old `https://github.com/shihaab453/rungraph`
+URLs redirect to it. Report problems at
+<https://github.com/shihaab453/flagmark/issues> and report security issues as
+described in [SECURITY.md](../SECURITY.md).
 
 FlagMark is licensed under Apache-2.0. See [LICENSE](../LICENSE).

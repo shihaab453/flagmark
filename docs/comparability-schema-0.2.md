@@ -10,11 +10,11 @@ rules and how the `flagmark experiment comparability` command and its read-only
 preflight read them. Commands use the `flagmark experiment` form; the legacy
 `runevidence` commands remain supported with the same arguments and exit codes. The binding
 design is [Stage 3 comparability schema and versioning RFC
-v0.3](https://github.com/shihaab453/rungraph/blob/main/docs/comparability-stage3-schema-rfc.md)
+v0.3](https://github.com/shihaab453/flagmark/blob/main/docs/comparability-stage3-schema-rfc.md)
 (sections 7, 8, 9 and 10). The published artifacts are
-[`schema/runevidence.schema.json`](https://github.com/shihaab453/rungraph/blob/main/schema/runevidence.schema.json)
+[`schema/runevidence.schema.json`](https://github.com/shihaab453/flagmark/blob/main/schema/runevidence.schema.json)
 (0.1) and
-[`schema/runevidence-0.2.schema.json`](https://github.com/shihaab453/rungraph/blob/main/schema/runevidence-0.2.schema.json)
+[`schema/runevidence-0.2.schema.json`](https://github.com/shihaab453/flagmark/blob/main/schema/runevidence-0.2.schema.json)
 (0.2).
 
 ## Compatibility and opt-in
@@ -163,7 +163,7 @@ runtime canonical equality follows the rules above.
 ## Worked example
 
 The committed
-[`examples/comparability-recorded-0.2/`](https://github.com/shihaab453/rungraph/tree/main/examples/comparability-recorded-0.2)
+[`examples/comparability-recorded-0.2/`](https://github.com/shihaab453/flagmark/tree/main/examples/comparability-recorded-0.2)
 folder has four 0.2 manifests. Each run consumes `train-data`,
 `validation-data` and `test-data`, and explicitly selects `test-data` for the
 dataset dimension:
@@ -285,7 +285,7 @@ comparability readiness or scientific validity. Use those commands as the
 review path.
 
 The full decision record is
-[Stage 3d-3 conditions authoring RFC v0.3](https://github.com/shihaab453/rungraph/blob/main/docs/comparability-stage3d3-conditions-rfc.md).
+[Stage 3d-3 conditions authoring RFC v0.3](https://github.com/shihaab453/flagmark/blob/main/docs/comparability-stage3d3-conditions-rfc.md).
 
 ### Readiness preflight (read-only)
 
@@ -399,7 +399,7 @@ uses no network or environment state. An empty 0.2 manifest remains only a
 compatibility declaration, not comparability readiness.
 
 The full decision record is
-[Stage 3d authoring RFC v0.4](https://github.com/shihaab453/rungraph/blob/main/docs/comparability-stage3d-authoring-rfc.md).
+[Stage 3d authoring RFC v0.4](https://github.com/shihaab453/flagmark/blob/main/docs/comparability-stage3d-authoring-rfc.md).
 
 ## Privacy
 
@@ -412,8 +412,8 @@ The read-only preflight is the documented exception for result IDs: successful
 list output and completed pair readiness print result IDs taken from the loaded
 manifests (a >1024-character ID becomes a fixed placeholder). List mode remains
 successful output even when a candidate is shown unavailable. Pair error
-output—load failures, unknown IDs, invalid arguments and pair bridge
-errors—remains ID-free. Preflight never prints raw values, member names,
+output (load failures, unknown IDs, invalid arguments and pair bridge
+errors) remains ID-free. Preflight never prints raw values, member names,
 artifact paths, digests, metadata or OS text. The new selector findings from `validate` and
 `inspect` use fixed messages and sanitize subject and path.
 

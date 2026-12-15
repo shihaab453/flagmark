@@ -24,8 +24,8 @@ PowerShell (Windows) and bash (macOS/Linux) where they differ.
 ### 1. Install (2 minutes)
 
 ```bash
-git clone https://github.com/shihaab453/rungraph.git rungraph
-cd rungraph
+git clone https://github.com/shihaab453/flagmark.git flagmark
+cd flagmark
 python -m venv .venv
 ```
 
@@ -50,7 +50,7 @@ runevidence --version
 If you only want the command, install it straight from GitHub without cloning:
 
 ```bash
-pip install "git+https://github.com/shihaab453/rungraph.git"
+pip install "git+https://github.com/shihaab453/flagmark.git"
 ```
 
 FlagMark is licensed under [Apache-2.0](../LICENSE). Optional adapters are separate packages

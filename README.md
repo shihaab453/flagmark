@@ -1,8 +1,8 @@
-<img src="https://raw.githubusercontent.com/shihaab453/rungraph/main/assets/icon.svg" width="64" height="64" alt="">
+<img src="https://raw.githubusercontent.com/shihaab453/flagmark/main/assets/icon.svg" width="64" height="64" alt="">
 
 # FlagMark
 
-[![CI](https://github.com/shihaab453/rungraph/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shihaab453/rungraph/actions/workflows/ci.yml?query=branch%3Amain)
+[![CI](https://github.com/shihaab453/flagmark/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shihaab453/flagmark/actions/workflows/ci.yml?query=branch%3Amain)
 
 **Verify the evidence behind your research.**
 
@@ -97,8 +97,8 @@ pip install "flagmark-wandb==0.2.0a1"
 Alternatively, install from a checkout:
 
 ```bash
-git clone https://github.com/shihaab453/rungraph.git
-cd rungraph
+git clone https://github.com/shihaab453/flagmark.git
+cd flagmark
 python -m venv .venv
 source .venv/bin/activate    # Windows: .venv\Scripts\Activate.ps1
 pip install .

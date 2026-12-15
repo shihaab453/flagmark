@@ -48,8 +48,10 @@ preserve exit status and side effects.
 - **New README.** The README is now a short FlagMark front door with a working
   checkout install, a mismatch demonstration and links to the long-form
   reference pages under `docs/`.
-- **Repository URLs.** Repository, badge, citation and issue URLs remain on
-  `https://github.com/shihaab453/rungraph` until the repository cutover.
+- **Repository URLs.** The repository is now
+  `https://github.com/shihaab453/flagmark`; repository, badge, citation and
+  issue URLs use the new name, and old `shihaab453/rungraph` URLs redirect to
+  it.
 
 ## Clean-environment migration steps
 
