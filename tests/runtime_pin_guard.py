@@ -72,10 +72,14 @@ Limits are recorded with the design and are not closed here:
   ``threading._start_joinable_thread`` that replaced it. A call through a
   wrapped name is recorded as a tamper and the node fails; nothing executed
   inside that worker is attributed to the node. A saved alias taken before the
-  phase, such as ``from _thread import start_new_thread``, is not the wrapped
-  attribute, so a start through one is the one surviving raw-start evasion and
-  is recorded nowhere: the child is untraced, no event from it reaches the
-  guard, and the unproven count does not move;
+  phase, such as ``from _thread import start_new_thread``, a fresh module object
+  obtained through ``sys.modules``, or the original function recovered from a
+  wrapper's ``__closure__`` is not the wrapped attribute, so a start through one
+  is a surviving raw-start evasion and is recorded nowhere: the child is
+  untraced, no event from it reaches the guard, and the unproven count does not
+  move. A pre-phase ``Thread.start`` alias or an overridden ``_bootstrap`` can
+  likewise leave a swallowed exception reported only as unproven rather than
+  failed;
 * a thread start that raises after the operating system launched the thread but
   before the child's first trace event leaves the child unbound, because the
   guard decides "did it run" from its own first-event record. Its later
