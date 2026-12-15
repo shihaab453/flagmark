@@ -3996,6 +3996,10 @@ def test_the_lock_and_record_follow_the_git_dir_file_or_bare_root(tmp_path, monk
         with pytest.raises(module.HarnessError) as raised:
             module._lock_path()
         assert f"the .git file at {spaced / '.git'}" in str(raised.value)
+    (spaced / ".git").write_bytes(b"gitdir: bad\0path\n")
+    with pytest.raises(module.HarnessError) as raised:
+        module._lock_path()
+    assert "NUL byte" in str(raised.value)
 
     monkeypatch.setattr(module, "REPO_ROOT", bare)
     temp = tmp_path / "tmp"
