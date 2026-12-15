@@ -27,8 +27,10 @@ core first, then the adapter: `pip install .` and
 exit codes.
 
 The adapter finds one history CSV (`history.csv` by preference, otherwise a single `*.csv` with an
-`epoch` header), records every file as a hashed artifact, and records every numeric metric cell as
-a schema 0.4 result with a `csv-cell` locator. Keras' default `to_csv` writes an empty index
+`epoch` header) directly in the selected folder, records every file as a hashed artifact, and
+records every numeric metric cell as a schema 0.4 result with a `csv-cell` locator. Nested run
+folders are not searched; when runs live in subfolders such as `runs/a/history.csv` and
+`runs/b/history.csv`, point `init` at each run folder separately. Keras' default `to_csv` writes an empty index
 header; save it with `index_label="epoch"` so the strict CSV profile can address the column. Names are `<metric> @ <epoch>`;
 non-numeric cells are skipped. The CSV is parsed with the same strict profile that verification
 uses, so a malformed file is refused rather than partially imported.

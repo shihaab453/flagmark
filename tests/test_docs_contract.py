@@ -187,6 +187,18 @@ def test_cli_reference_names_every_public_cli_route_and_flagmark_form():
         )
 
 
+def test_keras_guide_names_the_single_folder_history_rule():
+    adapters = (REPO / "docs" / "adapters.md").read_text(encoding="utf-8")
+    readme = (
+        REPO / "packages" / "runevidence-keras" / "README.md"
+    ).read_text(encoding="utf-8")
+    for text in (adapters, readme):
+        assert "history CSV" in text
+        assert "Nested run" in text or "nested run" in text
+        assert "each run folder separately" in text
+        assert "not searched" in text
+
+
 def test_guide_names_the_adapter_tags_route():
     assert "flagmark experiment adapter-tags" in GUIDE, (
         "the guide does not name adapter-tags"
