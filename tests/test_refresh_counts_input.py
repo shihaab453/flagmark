@@ -21,7 +21,8 @@ ignored build file below and outside that root, an untracked config file
 above the root, an ignored config file, config link and conftest above it
 and an ignored non-config file above it allowed, a change outside the
 ``--root`` directory, a second record at a subdirectory root over
-already-edited count pages, the allowed paths, a report the checkout tracks
+already-edited count pages, the allowed paths, a skip-worktree tracked report,
+an assume-unchanged tracked test file, a report the checkout tracks
 and has not changed, the refused report the checkout tracks and has changed,
 a refused tracked report whose own name is git pathspec magic, both of those
 refusals when the caller already forces literal pathspecs, a named refusal
@@ -1446,6 +1447,50 @@ def test_a_modified_tracked_report_path_is_refused(tmp_path):
 @pytest.mark.skipif(
     os.name == "nt", reason="a leading colon is a reserved Windows file name"
 )
+def test_a_skip_worktree_tracked_report_is_refused(tmp_path):
+    """A skip-worktree report edit is hidden from git status and still refused."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(root, GREEN_REPORT, "report.xml")
+    _commit(root, "report")
+    report.write_text(GREEN_REPORT + "\n", encoding="utf-8")
+    _git(root, "update-index", "--skip-worktree", "report.xml")
+    before = _pages(root)
+
+    assert _git(root, "status", "--porcelain=v1").stdout.strip() == ""
+    flags = _git(root, "ls-files", "-v", "report.xml")
+    assert flags.stdout.startswith("S "), flags.stdout
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "skip-worktree or assume-unchanged" in result.stdout
+    assert "report.xml" in result.stdout
+    assert _pages(root) == before
+
+
+def test_an_assume_unchanged_tracked_file_is_refused(tmp_path):
+    """An assume-unchanged test edit is hidden from git status and still refused."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(tmp_path, GREEN_REPORT)
+    tracked = root / "tests" / "test_scale_memory.py"
+    tracked.write_text(tracked.read_text(encoding="utf-8") + "\n# hidden edit\n", encoding="utf-8")
+    _git(root, "update-index", "--assume-unchanged", "tests/test_scale_memory.py")
+    before = _pages(root)
+
+    assert _git(root, "status", "--porcelain=v1").stdout.strip() == ""
+    flags = _git(root, "ls-files", "-v", "tests/test_scale_memory.py")
+    assert flags.stdout.startswith("h "), flags.stdout
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "skip-worktree or assume-unchanged" in result.stdout
+    assert "tests/test_scale_memory.py" in result.stdout
+    assert _pages(root) == before
+
+
 def test_a_modified_tracked_report_named_with_pathspec_magic_is_refused(tmp_path):
     """A report named ``:report.xml`` is still found by its own literal path."""
     root = tmp_path / "repo"
