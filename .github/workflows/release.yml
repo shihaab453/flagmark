@@ -1,0 +1,404 @@
+# Release publishing through PyPI Trusted Publishing (OIDC).
+#
+# A pushed tag v<version> checks that the tag matches all eight package
+# versions, builds and checks the core and seven adapter distributions,
+# publishes core then adapters to TestPyPI, verifies that install, publishes
+# core then adapters to PyPI, and verifies the public install. The two publish
+# jobs use the OIDC identity permission and no stored credentials.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# Repository contents are readable only. The two publish jobs receive the
+# short-lived OIDC identity permission and nothing else.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches all eight package versions
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import tomllib
+
+          projects = [Path("pyproject.toml"), *sorted(Path("packages").glob("*/pyproject.toml"))]
+          if len(projects) != 8:
+              raise SystemExit(f"expected eight pyproject files, found {len(projects)}")
+          versions = {}
+          for path in projects:
+              with path.open("rb") as handle:
+                  versions[str(path)] = tomllib.load(handle)["project"]["version"]
+          unique = sorted(set(versions.values()))
+          if len(unique) != 1:
+              raise SystemExit(f"package versions disagree: {versions}")
+          version = unique[0]
+          tag = os.environ["TAG"]
+          if tag != f"v{version}":
+              raise SystemExit(f"tag {tag!r} does not match package version {version!r}")
+          print(f"tag {tag} matches all eight package versions {version}")
+          PY
+
+      - name: Build and check all distributions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "build==1.6.1" "twine==7.0.0"
+          dist="$RUNNER_TEMP/dist"
+          mkdir -p "$dist/packages"
+          for entry in \
+            "flagmark:." \
+            "flagmark-hydra:packages/runevidence-hydra" \
+            "flagmark-mlflow:packages/runevidence-mlflow" \
+            "flagmark-tensorboard:packages/runevidence-tensorboard" \
+            "flagmark-sacred:packages/runevidence-sacred" \
+            "flagmark-keras:packages/runevidence-keras" \
+            "flagmark-lightning:packages/runevidence-lightning" \
+            "flagmark-wandb:packages/runevidence-wandb"
+          do
+            name="${entry%%:*}"
+            path="${entry#*:}"
+            python -m build --sdist --wheel --outdir "$dist/packages/$name" "$path"
+          done
+          mkdir -p "$dist/flagmark" "$dist/adapters"
+          cp "$dist/packages/flagmark/"* "$dist/flagmark/"
+          for name in flagmark-hydra flagmark-mlflow flagmark-tensorboard flagmark-sacred flagmark-keras flagmark-lightning flagmark-wandb; do
+            cp "$dist/packages/$name/"* "$dist/adapters/"
+          done
+          test "$(find "$dist/flagmark" -maxdepth 1 -type f | wc -l)" -eq 2
+          test "$(find "$dist/adapters" -maxdepth 1 -type f | wc -l)" -eq 14
+          python -m twine check --strict "$dist/flagmark/"* "$dist/adapters/"*
+          sha256sum "$dist/flagmark/"* "$dist/adapters/"* > "$dist/SHA256SUMS"
+          cat "$dist/SHA256SUMS"
+
+      - name: Smoke-test the built artifacts in a fresh environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          dist="$RUNNER_TEMP/dist"
+          venv="$RUNNER_TEMP/build-venv"
+          python -m venv "$venv"
+          "$venv/bin/python" -m pip install --upgrade pip
+          "$venv/bin/python" -m pip install "$dist/flagmark/"*.whl "$dist/adapters/"*.whl
+          "$venv/bin/python" -m pip check
+          version="${GITHUB_REF_NAME#v}"
+          flagmark_version="$("$venv/bin/flagmark" --version)"
+          runevidence_version="$("$venv/bin/runevidence" --version)"
+          echo "$flagmark_version"
+          echo "$runevidence_version"
+          test "$flagmark_version" = "flagmark $version"
+          test "$runevidence_version" = "runevidence $version"
+          "$venv/bin/flagmark" experiment adapters
+          "$venv/bin/flagmark" experiment adapters --json > "$RUNNER_TEMP/build-adapters.json"
+          "$venv/bin/python" - "$RUNNER_TEMP/build-adapters.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              data = json.load(handle)
+          names = sorted(item["name"] for item in data["adapters"])
+          expected = ["generic", "hydra", "keras", "lightning", "mlflow", "sacred", "tensorboard", "wandb"]
+          if names != expected:
+              raise SystemExit(f"adapter discovery mismatch: {names}")
+          print("adapters:", ", ".join(names))
+          PY
+          demo="$RUNNER_TEMP/flagmark-demo"
+          rm -rf "$demo"
+          cp -r "$GITHUB_WORKSPACE/examples/generic-experiment" "$demo"
+          output="$("$venv/bin/flagmark" experiment validate "$demo")"
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" | grep -Fx "Checking $demo/runevidence.json"
+          printf '%s\n' "$output" | grep -Fx "OK: 0 errors, 0 warnings (exit 0)"
+
+      - name: Upload core distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-core
+          path: ${{ runner.temp }}/dist/flagmark/
+          if-no-files-found: error
+
+      - name: Upload adapter distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-adapters
+          path: ${{ runner.temp }}/dist/adapters/
+          if-no-files-found: error
+
+      - name: Upload checksum manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sha256sums
+          path: ${{ runner.temp }}/dist/SHA256SUMS
+          if-no-files-found: error
+
+  publish-testpypi:
+    name: publish to TestPyPI
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/flagmark
+    permissions:
+      id-token: write
+    steps:
+      - name: Download core distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-core
+          path: dist-core
+
+      - name: Download adapter distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-adapters
+          path: dist-adapters
+
+      - name: Publish core to TestPyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist-core/
+
+      - name: Publish adapters to TestPyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist-adapters/
+
+  verify-testpypi:
+    name: verify TestPyPI installation
+    needs: publish-testpypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install from TestPyPI in a fresh environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          venv="$RUNNER_TEMP/testpypi-venv"
+          python -m venv "$venv"
+          "$venv/bin/python" -m pip install --upgrade pip
+          "$venv/bin/python" -m pip install --no-cache-dir --index-url https://pypi.org/simple/ \
+            "pydantic>=2.6,<3" "PyYAML>=6"
+          installed=0
+          for attempt in 1 2 3 4 5 6; do
+            if "$venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check \
+              --no-deps \
+              --index-url https://test.pypi.org/simple/ \
+              "flagmark==$version" \
+              "flagmark-hydra==$version" \
+              "flagmark-mlflow==$version" \
+              "flagmark-tensorboard==$version" \
+              "flagmark-sacred==$version" \
+              "flagmark-keras==$version" \
+              "flagmark-lightning==$version" \
+              "flagmark-wandb==$version"; then
+              installed=1
+              break
+            fi
+            echo "TestPyPI install attempt $attempt failed; retrying in 15 seconds" >&2
+            sleep 15
+          done
+          if [ "$installed" -ne 1 ]; then
+            echo "TestPyPI install did not succeed after 6 attempts" >&2
+            exit 1
+          fi
+
+      - name: Verify the TestPyPI install
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          venv="$RUNNER_TEMP/testpypi-venv"
+          "$venv/bin/python" -m pip check
+          "$venv/bin/python" - <<'PY'
+          import importlib.metadata
+          import sys
+
+          names = sorted(
+              dist.metadata["Name"]
+              for dist in importlib.metadata.distributions()
+              if (dist.metadata["Name"] or "").lower().startswith("runevidence")
+          )
+          if names:
+              sys.exit(f"legacy runevidence distributions installed: {names}")
+          print("no runevidence distributions installed")
+          PY
+          flagmark_version="$("$venv/bin/flagmark" --version)"
+          runevidence_version="$("$venv/bin/runevidence" --version)"
+          echo "$flagmark_version"
+          echo "$runevidence_version"
+          test "$flagmark_version" = "flagmark ${GITHUB_REF_NAME#v}"
+          test "$runevidence_version" = "runevidence ${GITHUB_REF_NAME#v}"
+          "$venv/bin/flagmark" experiment adapters
+          "$venv/bin/flagmark" experiment adapters --json > "$RUNNER_TEMP/testpypi-adapters.json"
+          "$venv/bin/python" - "$RUNNER_TEMP/testpypi-adapters.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              data = json.load(handle)
+          names = sorted(item["name"] for item in data["adapters"])
+          expected = ["generic", "hydra", "keras", "lightning", "mlflow", "sacred", "tensorboard", "wandb"]
+          if names != expected:
+              raise SystemExit(f"adapter discovery mismatch: {names}")
+          print("adapters:", ", ".join(names))
+          PY
+          mkdir -p tiny
+          printf 'x\n' > tiny/data.txt
+          "$venv/bin/flagmark" experiment init tiny --id tiny --name tiny
+          "$venv/bin/flagmark" experiment validate tiny --strict
+
+  publish-pypi:
+    name: publish to PyPI
+    needs: verify-testpypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/flagmark
+    permissions:
+      id-token: write
+    steps:
+      - name: Download core distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-core
+          path: dist-core
+
+      - name: Download adapter distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-adapters
+          path: dist-adapters
+
+      - name: Publish core to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist-core/
+
+      - name: Publish adapters to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist-adapters/
+
+  verify-pypi:
+    name: verify PyPI installation
+    needs: publish-pypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install from PyPI in a fresh environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          venv="$RUNNER_TEMP/pypi-venv"
+          python -m venv "$venv"
+          "$venv/bin/python" -m pip install --upgrade pip
+          installed=0
+          for attempt in 1 2 3 4 5 6; do
+            if "$venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check \
+              --index-url https://pypi.org/simple/ \
+              "flagmark==$version" \
+              "flagmark-hydra==$version" \
+              "flagmark-mlflow==$version" \
+              "flagmark-tensorboard==$version" \
+              "flagmark-sacred==$version" \
+              "flagmark-keras==$version" \
+              "flagmark-lightning==$version" \
+              "flagmark-wandb==$version"; then
+              installed=1
+              break
+            fi
+            echo "PyPI install attempt $attempt failed; retrying in 15 seconds" >&2
+            sleep 15
+          done
+          if [ "$installed" -ne 1 ]; then
+            echo "PyPI install did not succeed after 6 attempts" >&2
+            exit 1
+          fi
+
+      - name: Verify the PyPI install
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          venv="$RUNNER_TEMP/pypi-venv"
+          "$venv/bin/python" -m pip check
+          "$venv/bin/python" -m pip list
+          "$venv/bin/python" - <<'PY'
+          import importlib.metadata
+          import sys
+
+          names = sorted(
+              dist.metadata["Name"]
+              for dist in importlib.metadata.distributions()
+              if (dist.metadata["Name"] or "").lower().startswith("runevidence")
+          )
+          if names:
+              sys.exit(f"legacy runevidence distributions installed: {names}")
+          print("no runevidence distributions installed")
+          PY
+          flagmark_version="$("$venv/bin/flagmark" --version)"
+          runevidence_version="$("$venv/bin/runevidence" --version)"
+          echo "$flagmark_version"
+          echo "$runevidence_version"
+          test "$flagmark_version" = "flagmark ${GITHUB_REF_NAME#v}"
+          test "$runevidence_version" = "runevidence ${GITHUB_REF_NAME#v}"
+          "$venv/bin/rungraph" --help > /dev/null
+          "$venv/bin/flagmark" experiment adapters
+          "$venv/bin/flagmark" experiment adapters --json > "$RUNNER_TEMP/pypi-adapters.json"
+          "$venv/bin/python" - "$RUNNER_TEMP/pypi-adapters.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              data = json.load(handle)
+          names = sorted(item["name"] for item in data["adapters"])
+          expected = ["generic", "hydra", "keras", "lightning", "mlflow", "sacred", "tensorboard", "wandb"]
+          if names != expected:
+              raise SystemExit(f"adapter discovery mismatch: {names}")
+          print("adapters:", ", ".join(names))
+          PY
+          demo="$RUNNER_TEMP/flagmark-demo"
+          rm -rf "$demo"
+          cp -r "$GITHUB_WORKSPACE/examples/generic-experiment" "$demo"
+          output="$("$venv/bin/flagmark" experiment validate "$demo")"
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" | grep -Fx "Checking $demo/runevidence.json"
+          printf '%s\n' "$output" | grep -Fx "OK: 0 errors, 0 warnings (exit 0)"
