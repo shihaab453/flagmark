@@ -15,6 +15,7 @@ scratch copy with one defense removed and prove that the pin fails.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -98,6 +99,180 @@ TESTPYPI_PACKAGES = (
     "flagmark-wandb",
 )
 
+# Exact parsed run bodies, keyed by step name. A sha256 pins every character
+# of the parsed YAML string, so an added command such as an early exit fails
+# even when all the old line checks still pass.
+RUN_SCRIPT_SHA256 = {
+    "Verify tag matches all eight package versions": (
+        "0519e8628cf8d3d9926e5d0edefc42a75690d56e5f90bd97c77f3086cc25a4bb"
+    ),
+    "Build and check all distributions": (
+        "3af81c0e430bcfd521f8d9c0e0b14a8541020fc9f3b9c0a57f1b8154cba90f89"
+    ),
+    "Smoke-test the built artifacts in a fresh environment": (
+        "832883f26e56c9743728db1f5430d122d230d9853b176831ada42e894584e9eb"
+    ),
+    "Install from TestPyPI in a fresh environment": (
+        "05fa2d421deb949db111e0bf8c2ae2c73105f8eacd18a666f43ae56f3597f1ad"
+    ),
+    "Verify the TestPyPI install": (
+        "0c7b6f1b258d8c011fb475bf9d2f2db17a6ad3d9d9584127a06b143fdf1f5abc"
+    ),
+    "Install from PyPI in a fresh environment": (
+        "e4ac2a01b61f101492c270913edca8d788c04d8b485596ffba16eef2eb78c9c1"
+    ),
+    "Verify the PyPI install": (
+        "41a72afb9b96e95bebfcf065adffdc7dee7e1cd4fe0fec838a77b867d1a91788"
+    ),
+}
+
+# Exact ordered step labels for every job. A named step uses its name; an
+# unnamed action step uses its action name with a fixed prefix, so removing or
+# reordering any step changes the tuple.
+STEP_ORDER = {
+    "build": (
+        "uses:actions/checkout",
+        "uses:actions/setup-python",
+        "Verify tag matches all eight package versions",
+        "Build and check all distributions",
+        "Smoke-test the built artifacts in a fresh environment",
+        "Upload core distributions",
+        "Upload adapter distributions",
+        "Upload checksum manifest",
+    ),
+    "publish-testpypi": (
+        "Download core distributions",
+        "Download adapter distributions",
+        "Publish core to TestPyPI",
+        "Publish adapters to TestPyPI",
+    ),
+    "verify-testpypi": (
+        "uses:actions/setup-python",
+        "Install from TestPyPI in a fresh environment",
+        "Verify the TestPyPI install",
+    ),
+    "publish-pypi": (
+        "Download core distributions",
+        "Download adapter distributions",
+        "Publish core to PyPI",
+        "Publish adapters to PyPI",
+    ),
+    "verify-pypi": (
+        "uses:actions/checkout",
+        "uses:actions/setup-python",
+        "Install from PyPI in a fresh environment",
+        "Verify the PyPI install",
+    ),
+}
+
+# Exact uses string and exact with mapping for every action step in every job.
+# Dict equality pins both the input keys and their values, so no extra input
+# such as password, user, skip-existing, repository-url, packages-dir or
+# persist-credentials can be added or changed silently.
+ACTION_STEP_PINS = {
+    "build": {
+        "uses:actions/checkout": (
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            {"persist-credentials": False},
+        ),
+        "uses:actions/setup-python": (
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+            {"python-version": "3.12"},
+        ),
+        "Upload core distributions": (
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            {
+                "name": "dist-core",
+                "path": "${{ runner.temp }}/dist/flagmark/",
+                "if-no-files-found": "error",
+            },
+        ),
+        "Upload adapter distributions": (
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            {
+                "name": "dist-adapters",
+                "path": "${{ runner.temp }}/dist/adapters/",
+                "if-no-files-found": "error",
+            },
+        ),
+        "Upload checksum manifest": (
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            {
+                "name": "sha256sums",
+                "path": "${{ runner.temp }}/dist/SHA256SUMS",
+                "if-no-files-found": "error",
+            },
+        ),
+    },
+    "publish-testpypi": {
+        "Download core distributions": (
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            {"name": "dist-core", "path": "dist-core"},
+        ),
+        "Download adapter distributions": (
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            {"name": "dist-adapters", "path": "dist-adapters"},
+        ),
+        "Publish core to TestPyPI": (
+            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
+            {
+                "repository-url": "https://test.pypi.org/legacy/",
+                "packages-dir": "dist-core/",
+            },
+        ),
+        "Publish adapters to TestPyPI": (
+            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
+            {
+                "repository-url": "https://test.pypi.org/legacy/",
+                "packages-dir": "dist-adapters/",
+            },
+        ),
+    },
+    "verify-testpypi": {
+        "uses:actions/setup-python": (
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+            {"python-version": "3.12"},
+        ),
+    },
+    "publish-pypi": {
+        "Download core distributions": (
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            {"name": "dist-core", "path": "dist-core"},
+        ),
+        "Download adapter distributions": (
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+            {"name": "dist-adapters", "path": "dist-adapters"},
+        ),
+        "Publish core to PyPI": (
+            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
+            {"packages-dir": "dist-core/"},
+        ),
+        "Publish adapters to PyPI": (
+            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
+            {"packages-dir": "dist-adapters/"},
+        ),
+    },
+    "verify-pypi": {
+        "uses:actions/checkout": (
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            {"persist-credentials": False},
+        ),
+        "uses:actions/setup-python": (
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+            {"python-version": "3.12"},
+        ),
+    },
+}
+
+# Exact needs value for every job, with None meaning no needs key.
+JOB_NEEDS_PINS = {
+    "build": None,
+    "publish-testpypi": "build",
+    "verify-testpypi": "publish-testpypi",
+    "publish-pypi": "verify-testpypi",
+    "verify-pypi": "publish-pypi",
+}
+
 # The release pins resolved for each action. The version comment beside a
 # pinned action must match the version recorded here.
 EXPECTED_ACTIONS = {
@@ -159,6 +334,16 @@ def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     assert isinstance(steps, list) and steps, f"job has no steps: {job!r}"
     assert all(isinstance(step, dict) for step in steps), f"step is not a mapping: {steps!r}"
     return steps
+
+
+def _step_label(step: dict[str, Any]) -> str:
+    name = step.get("name")
+    if isinstance(name, str) and name:
+        return name
+    uses = step.get("uses")
+    if isinstance(uses, str) and uses:
+        return f"uses:{uses.split('@', 1)[0]}"
+    raise AssertionError(f"step has neither name nor uses: {step!r}")
 
 
 def _mappings(node: Any):
@@ -880,6 +1065,119 @@ def _check_job_graph_and_hardening(path: Path = WORKFLOW) -> None:
     )
 
 
+def _check_exact_run_scripts(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    seen: dict[str, str] = {}
+    for job_name, job in jobs.items():
+        for step in _steps(job):
+            if "run" not in step:
+                continue
+            name = step.get("name")
+            assert isinstance(name, str) and name, (
+                f"{job_name} run step must have a name for the exact body pin"
+            )
+            assert name not in seen, f"duplicate run step name {name!r}"
+            body = step.get("run")
+            assert isinstance(body, str), (
+                f"run step {name!r} in {job_name} must have a string body"
+            )
+            actual = hashlib.sha256(body.encode("utf-8")).hexdigest()
+            expected = RUN_SCRIPT_SHA256.get(name)
+            assert expected is not None, (
+                f"unexpected run step {name!r} in {job_name}: no golden body hash"
+            )
+            assert actual == expected, (
+                f"run step {name!r} script sha256 changed: "
+                f"expected {expected}, got {actual}"
+            )
+            seen[name] = actual
+    expected_names = set(RUN_SCRIPT_SHA256)
+    actual_names = set(seen)
+    assert actual_names == expected_names, (
+        "run steps changed: missing "
+        f"{sorted(expected_names - actual_names)!r}, extra "
+        f"{sorted(actual_names - expected_names)!r}"
+    )
+
+
+def _check_exact_action_steps(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    assert set(jobs) == set(ACTION_STEP_PINS), (
+        f"action step jobs changed: expected {tuple(ACTION_STEP_PINS)}, "
+        f"got {tuple(jobs)}"
+    )
+    seen: set[tuple[str, str]] = set()
+    for job_name, job in jobs.items():
+        expected_job = ACTION_STEP_PINS[job_name]
+        for step in _steps(job):
+            if "uses" not in step:
+                continue
+            label = _step_label(step)
+            key = (job_name, label)
+            assert key not in seen, f"duplicate action step {job_name}:{label}"
+            expected_entry = expected_job.get(label)
+            assert expected_entry is not None, (
+                f"unexpected action step {job_name}:{label} in {job_name}"
+            )
+            expected_uses, expected_with = expected_entry
+            uses = step.get("uses")
+            assert uses == expected_uses, (
+                f"action step {job_name}:{label} uses changed: "
+                f"expected {expected_uses!r}, got {uses!r}"
+            )
+            with_map = step.get("with")
+            assert isinstance(with_map, dict), (
+                f"action step {job_name}:{label} inputs changed: "
+                f"expected {expected_with!r}, got {with_map!r}"
+            )
+            assert with_map == expected_with, (
+                f"action step {job_name}:{label} inputs changed: "
+                f"expected {expected_with!r}, got {with_map!r}"
+            )
+            seen.add(key)
+    expected_keys = {
+        (job_name, label)
+        for job_name, entries in ACTION_STEP_PINS.items()
+        for label in entries
+    }
+    assert seen == expected_keys, (
+        "action steps changed: missing "
+        f"{sorted(expected_keys - seen)!r}, extra "
+        f"{sorted(seen - expected_keys)!r}"
+    )
+
+
+def _check_job_step_order_and_needs(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    assert set(jobs) == set(JOB_NEEDS_PINS), (
+        f"job set changed: expected {tuple(JOB_NEEDS_PINS)}, got {tuple(jobs)}"
+    )
+    for job_name, expected_need in JOB_NEEDS_PINS.items():
+        job = jobs[job_name]
+        if expected_need is None:
+            assert "needs" not in job, (
+                f"{job_name} needs changed: expected no needs key, "
+                f"got {job.get('needs')!r}"
+            )
+        else:
+            assert job.get("needs") == expected_need, (
+                f"{job_name} needs changed: expected {expected_need!r}, "
+                f"got {job.get('needs')!r}"
+            )
+        actual_steps = tuple(_step_label(step) for step in _steps(job))
+        expected_steps = STEP_ORDER[job_name]
+        assert actual_steps == expected_steps, (
+            f"{job_name} step order changed: expected {expected_steps!r}, "
+            f"got {actual_steps!r}"
+        )
+
+
 PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "trigger": _check_trigger,
     "permissions": _check_permissions,
@@ -900,6 +1198,9 @@ PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "publish_order": _check_publish_order,
     "publish_action_names": _check_publish_action_names,
     "graph_hardening": _check_job_graph_and_hardening,
+    "exact_run_scripts": _check_exact_run_scripts,
+    "exact_action_steps": _check_exact_action_steps,
+    "step_order_needs": _check_job_step_order_and_needs,
 }
 
 
@@ -979,10 +1280,33 @@ def test_release_workflow_job_count_graph_and_hardening():
     _check_job_graph_and_hardening()
 
 
+def test_release_workflow_run_steps_match_exact_script_hashes():
+    _check_exact_run_scripts()
+
+
+def test_release_workflow_action_steps_match_exact_uses_and_inputs():
+    _check_exact_action_steps()
+
+
+def test_release_workflow_job_step_order_and_needs_are_exact():
+    _check_job_step_order_and_needs()
+
+
 def _mutate(text: str, old: str, new: str, count: int = 1) -> str:
     assert old in text, f"mutation anchor not found: {old!r}"
     assert text.count(old) >= count, f"mutation anchor occurs fewer than {count} times: {old!r}"
     return text.replace(old, new, count)
+
+
+def _remove_range(text: str, start: str, end: str) -> str:
+    assert start in text, f"mutation start not found: {start!r}"
+    assert text.count(start) == 1, f"mutation start is not unique: {start!r}"
+    index = text.index(start)
+    assert text.count(end, index) == 1, (
+        f"mutation end is not unique at or after the start: {end!r}"
+    )
+    stop = text.index(end, index) + len(end)
+    return text[:index] + text[stop:]
 
 
 BITE_MUTATIONS = [
@@ -1376,6 +1700,165 @@ BITE_MUTATIONS = [
         ),
         _check_build_checksums,
         "generate SHA256SUMS",
+    ),
+    (
+        "version-exit-0-after-pipefail",
+        _mutate,
+        (
+            "      - name: Verify tag matches all eight package versions\n"
+            "        shell: bash\n"
+            "        env:\n"
+            "          TAG: ${{ github.ref_name }}\n"
+            "        run: |\n"
+            "          set -euo pipefail\n",
+            "      - name: Verify tag matches all eight package versions\n"
+            "        shell: bash\n"
+            "        env:\n"
+            "          TAG: ${{ github.ref_name }}\n"
+            "        run: |\n"
+            "          set -euo pipefail\n"
+            "          exit 0\n",
+        ),
+        _check_exact_run_scripts,
+        "run step 'Verify tag matches all eight package versions' script sha256 changed",
+    ),
+    (
+        "testpypi-install-exit-0-after-pipefail",
+        _mutate,
+        (
+            "      - name: Install from TestPyPI in a fresh environment\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          set -euo pipefail\n",
+            "      - name: Install from TestPyPI in a fresh environment\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          set -euo pipefail\n"
+            "          exit 0\n",
+        ),
+        _check_exact_run_scripts,
+        "run step 'Install from TestPyPI in a fresh environment' script sha256 changed",
+    ),
+    (
+        "testpypi-verify-exit-0-after-pipefail",
+        _mutate,
+        (
+            "      - name: Verify the TestPyPI install\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          set -euo pipefail\n",
+            "      - name: Verify the TestPyPI install\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          set -euo pipefail\n"
+            "          exit 0\n",
+        ),
+        _check_exact_run_scripts,
+        "run step 'Verify the TestPyPI install' script sha256 changed",
+    ),
+    (
+        "pypi-verify-exit-0-after-pipefail",
+        _mutate,
+        (
+            "      - name: Verify the PyPI install\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          set -euo pipefail\n",
+            "      - name: Verify the PyPI install\n"
+            "        shell: bash\n"
+            "        run: |\n"
+            "          set -euo pipefail\n"
+            "          exit 0\n",
+        ),
+        _check_exact_run_scripts,
+        "run step 'Verify the PyPI install' script sha256 changed",
+    ),
+    (
+        "publish-extra-password-input",
+        _mutate,
+        (
+            "      - name: Publish core to TestPyPI\n"
+            "        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+            " # v1.14.3\n"
+            "        with:\n"
+            "          repository-url: https://test.pypi.org/legacy/\n",
+            "      - name: Publish core to TestPyPI\n"
+            "        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+            " # v1.14.3\n"
+            "        with:\n"
+            "          password: leaked-by-policy\n"
+            "          repository-url: https://test.pypi.org/legacy/\n",
+        ),
+        _check_exact_action_steps,
+        "action step publish-testpypi:Publish core to TestPyPI inputs changed",
+    ),
+    (
+        "publish-repository-url-changed-exact",
+        _mutate,
+        (
+            "      - name: Publish adapters to TestPyPI\n"
+            "        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+            " # v1.14.3\n"
+            "        with:\n"
+            "          repository-url: https://test.pypi.org/legacy/\n"
+            "          packages-dir: dist-adapters/\n",
+            "      - name: Publish adapters to TestPyPI\n"
+            "        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+            " # v1.14.3\n"
+            "        with:\n"
+            "          repository-url: https://test.pypi.org/legacy/other/\n"
+            "          packages-dir: dist-adapters/\n",
+        ),
+        _check_exact_action_steps,
+        "action step publish-testpypi:Publish adapters to TestPyPI inputs changed",
+    ),
+    (
+        "build-two-upload-steps-reordered",
+        _mutate,
+        (
+            "      - name: Upload core distributions\n"
+            "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            " # v7.0.2\n"
+            "        with:\n"
+            "          name: dist-core\n"
+            "          path: ${{ runner.temp }}/dist/flagmark/\n"
+            "          if-no-files-found: error\n"
+            "\n"
+            "      - name: Upload adapter distributions\n"
+            "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            " # v7.0.2\n"
+            "        with:\n"
+            "          name: dist-adapters\n"
+            "          path: ${{ runner.temp }}/dist/adapters/\n"
+            "          if-no-files-found: error\n",
+            "      - name: Upload adapter distributions\n"
+            "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            " # v7.0.2\n"
+            "        with:\n"
+            "          name: dist-adapters\n"
+            "          path: ${{ runner.temp }}/dist/adapters/\n"
+            "          if-no-files-found: error\n"
+            "\n"
+            "      - name: Upload core distributions\n"
+            "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+            " # v7.0.2\n"
+            "        with:\n"
+            "          name: dist-core\n"
+            "          path: ${{ runner.temp }}/dist/flagmark/\n"
+            "          if-no-files-found: error\n",
+        ),
+        _check_job_step_order_and_needs,
+        "build step order changed",
+    ),
+    (
+        "verify-testpypi-verify-step-removed",
+        _remove_range,
+        (
+            "      - name: Verify the TestPyPI install\n",
+            '          "$venv/bin/flagmark" experiment validate tiny --strict\n\n',
+        ),
+        _check_job_step_order_and_needs,
+        "verify-testpypi step order changed",
     ),
 ]
 
