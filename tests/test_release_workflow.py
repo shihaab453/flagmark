@@ -1715,7 +1715,8 @@ def _check_run_scripts_are_valid_bash(path: Path = WORKFLOW) -> None:
                 f"{job_name} step {index} must have a string run body"
             )
             completed = subprocess.run(
-                ["bash", "-n", "-c", body],
+                ["bash", "-n"],
+                input=body,
                 capture_output=True,
                 text=True,
                 check=False,
