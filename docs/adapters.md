@@ -251,7 +251,12 @@ writes, and a test checks that it still does.
 Reads an **existing local MLflow file store**. MLflow itself is not needed;
 the adapter parses plain files and uses PyYAML's safe loader for metadata.
 Package version `0.2.0a1` follows the core release line and requires
-`flagmark>=0.2.0a1,<0.3.0`. No package is published to PyPI by this workflow.
+`flagmark>=0.2.0a1,<0.3.0`. The adapter is published on PyPI as
+`flagmark-mlflow`. Install it alongside the pinned core:
+
+```bash
+pip install "flagmark==0.2.0a1" "flagmark-mlflow==0.2.0a1"
+```
 
 From the repository root, install both editable packages together:
 

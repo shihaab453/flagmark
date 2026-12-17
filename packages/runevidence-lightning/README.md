@@ -1,6 +1,6 @@
 # flagmark-lightning
 
-A [FlagMark](../../README.md) adapter for PyTorch Lightning `CSVLogger` logs.
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for PyTorch Lightning `CSVLogger` logs.
 
 ```
 lightning_logs/
@@ -9,9 +9,16 @@ lightning_logs/
   version_1/metrics.csv
 ```
 
-Neither the core nor the adapter distribution is on PyPI yet. From the root
-of a clone of this repository, install core and the adapter together in
-editable mode:
+The core distribution `flagmark` and the adapter distribution
+`flagmark-lightning` are published on PyPI at `0.2.0a1`. Install both with
+explicit pins:
+
+```bash
+pip install "flagmark==0.2.0a1" "flagmark-lightning==0.2.0a1"
+```
+
+Or from the root of a clone of this repository, install core and the adapter
+together in editable mode:
 
 ```bash
 pip install -e . -e ./packages/runevidence-lightning

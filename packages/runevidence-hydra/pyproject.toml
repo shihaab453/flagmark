@@ -23,6 +23,11 @@ classifiers = [
 # addition, and Hydra installs already include it.
 dependencies = ["flagmark>=0.2.0a1,<0.3.0", "PyYAML>=6"]
 
+[project.urls]
+Homepage = "https://github.com/shihaab453/flagmark"
+Repository = "https://github.com/shihaab453/flagmark"
+Issues = "https://github.com/shihaab453/flagmark/issues"
+
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 

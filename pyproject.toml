@@ -26,9 +26,9 @@ classifiers = [
 dependencies = ["pydantic>=2.6,<3"]
 
 [project.urls]
-Homepage = "https://github.com/shihaab453/rungraph"
-Repository = "https://github.com/shihaab453/rungraph"
-Issues = "https://github.com/shihaab453/rungraph/issues"
+Homepage = "https://github.com/shihaab453/flagmark"
+Repository = "https://github.com/shihaab453/flagmark"
+Issues = "https://github.com/shihaab453/flagmark/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "jsonschema>=4"]

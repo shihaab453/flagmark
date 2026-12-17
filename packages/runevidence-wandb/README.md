@@ -1,6 +1,6 @@
 # flagmark-wandb
 
-A [FlagMark](../../README.md) adapter for local Weights & Biases run folders.
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for local Weights & Biases run folders.
 
 A W&B offline/synced run directory contains:
 
@@ -19,9 +19,15 @@ Keys beginning with `_` (W&B bookkeeping such as `_runtime`) are skipped. Non-nu
 non-finite values are skipped. The adapter uses protected descriptor reads and refuses hosts
 without POSIX directory-descriptor support.
 
-Neither the core nor the adapter distribution is on PyPI yet. From the root
-of a clone of this repository, install core and the adapter together in
-editable mode:
+The core distribution `flagmark` and the adapter distribution `flagmark-wandb`
+are published on PyPI at `0.2.0a1`. Install both with explicit pins:
+
+```bash
+pip install "flagmark==0.2.0a1" "flagmark-wandb==0.2.0a1"
+```
+
+Or from the root of a clone of this repository, install core and the adapter
+together in editable mode:
 
 ```bash
 pip install -e . -e ./packages/runevidence-wandb

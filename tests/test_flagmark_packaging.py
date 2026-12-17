@@ -42,6 +42,11 @@ ADAPTER_EXTRA_DEPS = {
     "lightning": [],
     "wandb": ["PyYAML>=6"],
 }
+PROJECT_URLS = {
+    "Homepage": "https://github.com/shihaab453/flagmark",
+    "Repository": "https://github.com/shihaab453/flagmark",
+    "Issues": "https://github.com/shihaab453/flagmark/issues",
+}
 
 
 def _toml_subset(path: Path) -> dict[str, dict[str, object]]:
@@ -93,11 +98,13 @@ def _adapter_tables(tool: str) -> dict[str, dict[str, object]]:
 
 
 def test_eight_pyproject_names_and_versions():
-    core = _core_project()
+    core_tables = _toml_subset(REPO / "pyproject.toml")
+    core = core_tables["project"]
     assert core["name"] == "flagmark"
     assert core["version"] == VERSION
     assert str(core["description"]).startswith("FlagMark")
     assert "flagmark" in core["keywords"]
+    assert core_tables["project.urls"] == PROJECT_URLS
     for tool in ADAPTERS:
         project = _adapter_project(tool)
         assert project["name"] == f"flagmark-{tool}"
@@ -105,6 +112,7 @@ def test_eight_pyproject_names_and_versions():
         assert str(project["description"]).startswith("FlagMark adapter for ")
         assert "flagmark" in project["keywords"]
         assert "runevidence" not in project["keywords"]
+        assert _adapter_tables(tool)["project.urls"] == PROJECT_URLS
 
 
 def test_every_adapter_requires_the_flagmark_range_and_keeps_its_other_deps():

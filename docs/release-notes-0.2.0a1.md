@@ -85,13 +85,42 @@ stays identical, what changed and the clean-environment upgrade steps. No
 manifest or workspace is rewritten, and no schema migration or automatic
 conversion occurs.
 
-## Install status
+## Install
 
-The checkout install works today:
+FlagMark `0.2.0a1` is published on PyPI as `flagmark`, with the seven adapter
+distributions `flagmark-hydra`, `flagmark-mlflow`, `flagmark-tensorboard`,
+`flagmark-sacred`, `flagmark-keras`, `flagmark-lightning` and `flagmark-wandb`
+at the same version. Install with explicit pins:
 
 ```bash
-git clone https://github.com/shihaab453/rungraph.git
-cd rungraph
+pip install "flagmark==0.2.0a1"
+flagmark --version
+```
+
+Install optional adapters alongside the pinned core:
+
+```bash
+pip install "flagmark-hydra==0.2.0a1"
+pip install "flagmark-mlflow==0.2.0a1"
+pip install "flagmark-tensorboard==0.2.0a1"
+pip install "flagmark-sacred==0.2.0a1"
+pip install "flagmark-keras==0.2.0a1"
+pip install "flagmark-lightning==0.2.0a1"
+pip install "flagmark-wandb==0.2.0a1"
+```
+
+Bare installs of these pre-release names are resolver-dependent, so explicit
+pins are recommended. Each adapter declares `flagmark>=0.2.0a1,<0.3.0`. Install
+the new distributions in a clean environment, or uninstall old `runevidence`
+and `runevidence-*` distributions first; do not install both cores in one
+environment. The legacy `runevidence` and `runevidence-*` distributions remain
+unpublished and are local-only.
+
+Alternatively, install from a checkout, which stays supported:
+
+```bash
+git clone https://github.com/shihaab453/flagmark.git
+cd flagmark
 python -m venv .venv
 source .venv/bin/activate
 pip install .
@@ -103,20 +132,6 @@ Install an optional adapter from the same checkout alongside core:
 ```bash
 pip install ./packages/runevidence-mlflow
 ```
-
-The PyPI distributions `flagmark` and `flagmark-*` at version `0.2.0a1` are
-planned for a later, separately approved publication. Nothing is on PyPI
-today, so no PyPI install command is claimed to work yet. Once the
-distributions are published, use explicit pins:
-
-```bash
-pip install flagmark==0.2.0a1
-pip install flagmark-mlflow==0.2.0a1
-```
-
-Each adapter declares `flagmark>=0.2.0a1,<0.3.0`. Install the new distributions
-in a clean environment, or uninstall old `runevidence` and `runevidence-*`
-distributions first; do not install both cores in one environment.
 
 ## Known limitations
 
@@ -150,9 +165,10 @@ The main bounds are:
 
 ## Support and issues
 
-Repository, badge, citation and issue links stay on
-`https://github.com/shihaab453/rungraph` until the repository cutover. Report
-problems at <https://github.com/shihaab453/rungraph/issues> and report security
-issues as described in [SECURITY.md](../SECURITY.md).
+Repository, badge, citation and issue links use
+`https://github.com/shihaab453/flagmark`; old `https://github.com/shihaab453/rungraph`
+URLs redirect to it. Report problems at
+<https://github.com/shihaab453/flagmark/issues> and report security issues as
+described in [SECURITY.md](../SECURITY.md).
 
 FlagMark is licensed under Apache-2.0. See [LICENSE](../LICENSE).

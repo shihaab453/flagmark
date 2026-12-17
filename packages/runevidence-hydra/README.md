@@ -1,6 +1,6 @@
 # flagmark-hydra
 
-A [FlagMark](../../README.md) adapter for experiment folders written by
+A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter for experiment folders written by
 [Hydra](https://hydra.cc). It turns Hydra's output folders into a starter
 `runevidence.json`, with one run per Hydra job and each job's config recorded
 as that run's params.
@@ -10,9 +10,16 @@ Hydra left on disk. Its one extra dependency is PyYAML.
 
 ## Install
 
-Neither the core nor the adapter distribution is on PyPI yet. From the root
-of a clone of this repository, install core and the adapter together in
-editable mode:
+The core distribution `flagmark` and the adapter distribution `flagmark-hydra`
+are published on PyPI at `0.2.0a1`. Install both with explicit pins:
+
+```
+pip install "flagmark==0.2.0a1" "flagmark-hydra==0.2.0a1"
+flagmark experiment adapters        # should now list "hydra"
+```
+
+Or from the root of a clone of this repository, install core and the adapter
+together in editable mode:
 
 ```
 pip install -e . -e ./packages/runevidence-hydra
