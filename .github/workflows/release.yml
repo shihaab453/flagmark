@@ -86,7 +86,7 @@ jobs:
             "flagmark-sacred:packages/runevidence-sacred" \
             "flagmark-keras:packages/runevidence-keras" \
             "flagmark-lightning:packages/runevidence-lightning" \
-            "flagmark-wandb:packages/runevidence-wandb" \
+            "flagmark-wandb:packages/runevidence-wandb"
           do
             name="${entry%%:*}"
             path="${entry#*:}"

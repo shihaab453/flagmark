@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
@@ -181,7 +182,7 @@ RUN_SCRIPT_SHA256 = {
         "0519e8628cf8d3d9926e5d0edefc42a75690d56e5f90bd97c77f3086cc25a4bb"
     ),
     "Build and check all distributions": (
-        "91fe7680b7f5757906fd6d0471eec0e5bf11039be9a190a985caf3611c257156"
+        "4ba14ce1cfdf6c27bbe38245a8e86eb049cb2f015d33e83dcc937fc0bce0d663"
     ),
     "Smoke-test the built artifacts in a fresh environment": (
         "0a2f4c5dd655f93b6cb56f7012243ab2d2ba1ad757e7031269f15977253957a3"
@@ -1700,6 +1701,35 @@ def _check_execution_metadata(path: Path = WORKFLOW) -> None:
         )
 
 
+def _check_run_scripts_are_valid_bash(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    count = 0
+    for job_name, job in jobs.items():
+        for index, step in enumerate(_steps(job)):
+            if "run" not in step:
+                continue
+            body = step.get("run")
+            assert isinstance(body, str), (
+                f"{job_name} step {index} must have a string run body"
+            )
+            completed = subprocess.run(
+                ["bash", "-n", "-c", body],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert completed.returncode == 0, (
+                f"{job_name} step {index} {step.get('name')!r} fails bash -n: "
+                f"{completed.stderr.strip()}"
+            )
+            count += 1
+    assert count == len(RUN_SCRIPT_SHA256), (
+        f"expected {len(RUN_SCRIPT_SHA256)} run steps, checked {count}"
+    )
+
+
 PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "trigger": _check_trigger,
     "permissions": _check_permissions,
@@ -1714,6 +1744,7 @@ PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "build_copy_sources": _check_build_copy_sources,
     "build_tag_source": _check_build_tag_source,
     "build_smoke": _check_build_smoke_active,
+    "bash_syntax": _check_run_scripts_are_valid_bash,
     "verify_metadata": _check_verify_no_runevidence_distributions,
     "verify_testpypi_install": _check_verify_testpypi_install,
     "verify_testpypi_active": _check_verify_testpypi_active,
@@ -1806,6 +1837,10 @@ def test_release_workflow_job_count_graph_and_hardening():
 
 def test_release_workflow_gates_pypi_behind_all_testpypi_publish_jobs():
     _check_release_gate_order()
+
+
+def test_release_workflow_run_steps_are_valid_bash():
+    _check_run_scripts_are_valid_bash()
 
 
 def test_release_workflow_run_steps_match_exact_script_hashes():
@@ -2775,6 +2810,16 @@ BITE_MUTATIONS = [
         ("      - publish-pypi-wandb\n", ""),
         _check_release_gate_order,
         "verify-pypi-batch3 must need every publish job in batch 3",
+    ),
+    (
+        "build-shell-trailing-continuation",
+        _mutate,
+        (
+            '            "flagmark-wandb:packages/runevidence-wandb"\n',
+            '            "flagmark-wandb:packages/runevidence-wandb" \\\n',
+        ),
+        _check_run_scripts_are_valid_bash,
+        "fails bash -n",
     ),
     (
         "testpypi-batch2-skips-batch1-gate",
