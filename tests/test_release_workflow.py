@@ -1,9 +1,10 @@
 """Pins for the Trusted Publishing release workflow.
 
-``.github/workflows/release.yml`` builds the eight distributions from a pushed
-tag, publishes the core package before the adapters to TestPyPI and then PyPI,
-and verifies both installs in fresh environments. Every publishing step uses
-OIDC and the official PyPI action.
+``.github/workflows/release.yml`` builds the eight distributions once from a
+pushed tag and publishes them in three explicitly gated batches, first to
+TestPyPI and only after all three TestPyPI batches verify to PyPI. Each
+distribution has its own publish job under its own reviewed GitHub environment
+and uploads only its own distribution with OIDC and the official PyPI action.
 
 The checks below read the workflow as parsed YAML and as raw text. The parsed
 view catches a misindented key or a changed grant. The text view catches the
@@ -35,31 +36,111 @@ yaml = pytest.importorskip(
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 
-JOB_ORDER = [
-    "build",
-    "publish-testpypi",
-    "verify-testpypi",
-    "publish-pypi",
-    "verify-pypi",
-]
-NEEDS = {
-    "publish-testpypi": "build",
-    "verify-testpypi": "publish-testpypi",
-    "publish-pypi": "verify-testpypi",
-    "verify-pypi": "publish-pypi",
+CORE_DISTRIBUTION = "flagmark"
+ADAPTERS = ("hydra", "mlflow", "tensorboard", "sacred", "keras", "lightning", "wandb")
+ADAPTER_DISTRIBUTIONS = tuple(f"flagmark-{adapter}" for adapter in ADAPTERS)
+BATCHES = (
+    ("1", ("flagmark", "flagmark-hydra", "flagmark-mlflow")),
+    ("2", ("flagmark-tensorboard", "flagmark-sacred", "flagmark-keras")),
+    ("3", ("flagmark-lightning", "flagmark-wandb")),
+)
+BATCH_BY_DISTRIBUTION = {
+    distribution: number
+    for number, distributions in BATCHES
+    for distribution in distributions
 }
-PUBLISH_JOBS = ("publish-testpypi", "publish-pypi")
+ALL_DISTRIBUTIONS = (CORE_DISTRIBUTION, *ADAPTER_DISTRIBUTIONS)
 
-INSTALL_TESTPYPI_STEP = "Install from TestPyPI in a fresh environment"
-INSTALL_PYPI_STEP = "Install from PyPI in a fresh environment"
-VERIFY_TESTPYPI_STEP = "Verify the TestPyPI install"
-VERIFY_PYPI_STEP = "Verify the PyPI install"
+
+def _distribution_adapter(distribution: str) -> str | None:
+    if distribution == CORE_DISTRIBUTION:
+        return None
+    return distribution.removeprefix("flagmark-")
+
+
+def _publish_job_for(distribution: str, index: str) -> str:
+    prefix = "publish-testpypi" if index == "TestPyPI" else "publish-pypi"
+    adapter = _distribution_adapter(distribution)
+    return prefix if adapter is None else f"{prefix}-{adapter}"
+
+
+def _verify_job_name(index: str, number: str) -> str:
+    prefix = "verify-testpypi" if index == "TestPyPI" else "verify-pypi"
+    return f"{prefix}-batch{number}"
+
+
+def _install_step_name(index: str, number: str) -> str:
+    return f"Install {index} batch {number} distributions in a fresh environment"
+
+
+def _verify_step_name(index: str, number: str) -> str:
+    return f"Verify the {index} batch {number} install"
+
+
+TESTPYPI_PUBLISH_JOBS = tuple(
+    _publish_job_for(distribution, "TestPyPI")
+    for _, distributions in BATCHES
+    for distribution in distributions
+)
+PYPI_PUBLISH_JOBS = tuple(
+    _publish_job_for(distribution, "PyPI")
+    for _, distributions in BATCHES
+    for distribution in distributions
+)
+VERIFY_TESTPYPI_JOBS = tuple(
+    _verify_job_name("TestPyPI", number) for number, _ in BATCHES
+)
+VERIFY_PYPI_JOBS = tuple(
+    _verify_job_name("PyPI", number) for number, _ in BATCHES
+)
+VERIFY_JOBS = VERIFY_TESTPYPI_JOBS + VERIFY_PYPI_JOBS
+PUBLISH_JOBS = TESTPYPI_PUBLISH_JOBS + PYPI_PUBLISH_JOBS
+
+JOB_ORDER = ["build"]
+for _index in ("TestPyPI", "PyPI"):
+    for _number, _distributions in BATCHES:
+        JOB_ORDER.extend(
+            _publish_job_for(distribution, _index)
+            for distribution in _distributions
+        )
+        JOB_ORDER.append(_verify_job_name(_index, _number))
+
+NEEDS: dict[str, Any] = {}
+for _index in ("TestPyPI", "PyPI"):
+    for _number, _distributions in BATCHES:
+        if _number == "1":
+            for _distribution in _distributions:
+                _job = _publish_job_for(_distribution, _index)
+                if _index == "TestPyPI":
+                    NEEDS[_job] = (
+                        "build"
+                        if _distribution == CORE_DISTRIBUTION
+                        else "publish-testpypi"
+                    )
+                else:
+                    NEEDS[_job] = (
+                        _verify_job_name("TestPyPI", "3")
+                        if _distribution == CORE_DISTRIBUTION
+                        else "publish-pypi"
+                    )
+        else:
+            _previous = _verify_job_name(_index, str(int(_number) - 1))
+            for _distribution in _distributions:
+                NEEDS[_publish_job_for(_distribution, _index)] = _previous
+        NEEDS[_verify_job_name(_index, _number)] = [
+            _publish_job_for(distribution, _index)
+            for distribution in _distributions
+        ]
+
+INSTALL_TESTPYPI_STEP = _install_step_name("TestPyPI", "1")
+INSTALL_PYPI_STEP = _install_step_name("PyPI", "1")
+VERIFY_TESTPYPI_STEP = _verify_step_name("TestPyPI", "1")
+VERIFY_PYPI_STEP = _verify_step_name("PyPI", "1")
 BUILD_SMOKE_STEP = "Smoke-test the built artifacts in a fresh environment"
 VERSION_STEP_NAME = "Verify tag matches all eight package versions"
-RETRY_LOOP = "for attempt in 1 2 3 4 5 6; do"
 RETRY_SLEEP = "sleep 15"
 TWINE_COMMAND = (
-    'python -m twine check --strict "$dist/flagmark/"* "$dist/adapters/"*'
+    'python -m twine check --strict "$dist/flagmark/"* "$dist/adapters/"*/*'
 )
 VERSION_ACTIVE_LINES = (
     "python - <<'PY'",
@@ -75,6 +156,7 @@ VERSION_ACTIVE_LINES = (
     'if tag != f"v{version}":',
     "PY",
 )
+RETRY_LOOP = "for attempt in 1 2 3 4 5 6; do"
 VERSION_AGREEMENT_LINES = (
     "if len(unique) != 1:",
     'raise SystemExit(f"package versions disagree: {versions}")',
@@ -88,16 +170,8 @@ METADATA_ACTIVE_LINES = (
 )
 TESTPYPI_INDEX = "https://test.pypi.org/simple/"
 PYPI_INDEX = "https://pypi.org/simple/"
-TESTPYPI_PACKAGES = (
-    "flagmark",
-    "flagmark-hydra",
-    "flagmark-mlflow",
-    "flagmark-tensorboard",
-    "flagmark-sacred",
-    "flagmark-keras",
-    "flagmark-lightning",
-    "flagmark-wandb",
-)
+TESTPYPI_PACKAGES = ALL_DISTRIBUTIONS
+TESTPYPI_REPOSITORY_URL = "https://test.pypi.org/legacy/"
 
 # Exact parsed run bodies, keyed by step name. A sha256 pins every character
 # of the parsed YAML string, so an added command such as an early exit fails
@@ -107,24 +181,126 @@ RUN_SCRIPT_SHA256 = {
         "0519e8628cf8d3d9926e5d0edefc42a75690d56e5f90bd97c77f3086cc25a4bb"
     ),
     "Build and check all distributions": (
-        "3af81c0e430bcfd521f8d9c0e0b14a8541020fc9f3b9c0a57f1b8154cba90f89"
+        "91fe7680b7f5757906fd6d0471eec0e5bf11039be9a190a985caf3611c257156"
     ),
     "Smoke-test the built artifacts in a fresh environment": (
-        "832883f26e56c9743728db1f5430d122d230d9853b176831ada42e894584e9eb"
+        "0a2f4c5dd655f93b6cb56f7012243ab2d2ba1ad757e7031269f15977253957a3"
     ),
-    "Install from TestPyPI in a fresh environment": (
-        "05fa2d421deb949db111e0bf8c2ae2c73105f8eacd18a666f43ae56f3597f1ad"
+    "Install TestPyPI batch 1 distributions in a fresh environment": (
+        "44453a10d8a9ce70f4cae59f8ebd3fc92e5c0f3ff918ff6c819b15f82607760b"
     ),
-    "Verify the TestPyPI install": (
-        "0c7b6f1b258d8c011fb475bf9d2f2db17a6ad3d9d9584127a06b143fdf1f5abc"
+    "Verify the TestPyPI batch 1 install": (
+        "992be47b8a197e9aa3b074c894b595e5d292254762113bea722e4964f7ff00c1"
     ),
-    "Install from PyPI in a fresh environment": (
-        "e4ac2a01b61f101492c270913edca8d788c04d8b485596ffba16eef2eb78c9c1"
+    "Install TestPyPI batch 2 distributions in a fresh environment": (
+        "499d856db59f75e62f91507d54c64ce8826d03b11f02b356d0d698faf24a061d"
     ),
-    "Verify the PyPI install": (
-        "41a72afb9b96e95bebfcf065adffdc7dee7e1cd4fe0fec838a77b867d1a91788"
+    "Verify the TestPyPI batch 2 install": (
+        "7fab1eda9b8b96561c2e2bf2f1aa33edc692fd5dbe2d41e9969eff65a2ac2197"
+    ),
+    "Install TestPyPI batch 3 distributions in a fresh environment": (
+        "4253f3a306910ebe5d0d3e5266b1d173c550e45ea76bf3c712ba72ffda894b26"
+    ),
+    "Verify the TestPyPI batch 3 install": (
+        "9c26c8395bf874879f1a24a3904fda54a9518da4a407ae32268c5a47cdcd1f00"
+    ),
+    "Install PyPI batch 1 distributions in a fresh environment": (
+        "21f0f47ed1990191e72fbb4c7f440591b347f8c155a09cef68420e3db8474b2f"
+    ),
+    "Verify the PyPI batch 1 install": (
+        "5ed737eb7cc4389c7733db7e6cb014c2f869977f2b7a0bc5a18c131aa53b072c"
+    ),
+    "Install PyPI batch 2 distributions in a fresh environment": (
+        "6616dc2403ba548d78d7ebb9ae794ba2881be051ab058dc2492e9b1bc7227527"
+    ),
+    "Verify the PyPI batch 2 install": (
+        "53e99530b0023d90925711e9a40b005689b49e63385cdb1c9141a085b35b048b"
+    ),
+    "Install PyPI batch 3 distributions in a fresh environment": (
+        "9ef7b6225c10fd7cecc96c74213a0716dd6e4ed312e57b110eb28a761ac54b48"
+    ),
+    "Verify the PyPI batch 3 install": (
+        "11ed32a8aa5bfb9790f3470e7ec537eedfbf5a96cc0558607b6d5bec14861842"
     ),
 }
+
+
+def _download_step_label(distribution: str) -> str:
+    return "Download core distributions" if distribution == "flagmark" else (
+        f"Download {distribution} distributions"
+    )
+
+
+def _publish_step_label(distribution: str, index: str) -> str:
+    subject = "core" if distribution == "flagmark" else distribution
+    return f"Publish {subject} to {index}"
+
+
+def _artifact_name(distribution: str) -> str:
+    return "dist-core" if distribution == "flagmark" else f"dist-{distribution}"
+
+
+# Map every publish job to its distribution, index, artifact, packages dir and
+# environment.
+PUBLISH_TARGETS = {}
+for _index, _jobs in (("TestPyPI", TESTPYPI_PUBLISH_JOBS), ("PyPI", PYPI_PUBLISH_JOBS)):
+    for _job in _jobs:
+        _distribution = next(
+            distribution
+            for number, distributions in BATCHES
+            for distribution in distributions
+            if _publish_job_for(distribution, _index) == _job
+        )
+        _adapter = _distribution_adapter(_distribution)
+        _environment = (
+            ("testpypi" if _index == "TestPyPI" else "pypi")
+            if _adapter is None
+            else (
+                f"testpypi-{_adapter}"
+                if _index == "TestPyPI"
+                else f"pypi-{_adapter}"
+            )
+        )
+        _artifact = _artifact_name(_distribution)
+        PUBLISH_TARGETS[_job] = {
+            "index": _index,
+            "distribution": _distribution,
+            "environment": _environment,
+            "artifact": _artifact,
+            "packages_dir": f"{_artifact}/",
+            "url": (
+                f"https://test.pypi.org/p/{_distribution}"
+                if _index == "TestPyPI"
+                else f"https://pypi.org/p/{_distribution}"
+            ),
+        }
+
+# Map every batch verification job to the batch it checks and the packages it
+# installs in a fresh environment. Every batch installs the core package with
+# its batch adapters so adapters can resolve their dependency and entry point.
+VERIFY_TARGETS = {}
+for _index in ("TestPyPI", "PyPI"):
+    for _number, _distributions in BATCHES:
+        _packages = list(_distributions)
+        if CORE_DISTRIBUTION not in _packages:
+            _packages.insert(0, CORE_DISTRIBUTION)
+        _adapters = sorted(
+            {
+                "generic",
+                *(
+                    _distribution_adapter(distribution)
+                    for distribution in _distributions
+                    if distribution != CORE_DISTRIBUTION
+                ),
+            }
+        )
+        VERIFY_TARGETS[_verify_job_name(_index, _number)] = {
+            "index": _index,
+            "batch": _number,
+            "distributions": _distributions,
+            "packages": tuple(_packages),
+            "expected_adapters": tuple(_adapters),
+        }
 
 # Exact ordered step labels for every job. A named step uses its name; an
 # unnamed action step uses its action name with a fixed prefix, so removing or
@@ -133,70 +309,76 @@ STEP_ORDER = {
     "build": (
         "uses:actions/checkout",
         "uses:actions/setup-python",
-        "Verify tag matches all eight package versions",
+        VERSION_STEP_NAME,
         "Build and check all distributions",
-        "Smoke-test the built artifacts in a fresh environment",
+        BUILD_SMOKE_STEP,
         "Upload core distributions",
-        "Upload adapter distributions",
+        *(f"Upload {distribution} distributions" for distribution in ADAPTER_DISTRIBUTIONS),
         "Upload checksum manifest",
     ),
-    "publish-testpypi": (
-        "Download core distributions",
-        "Download adapter distributions",
-        "Publish core to TestPyPI",
-        "Publish adapters to TestPyPI",
-    ),
-    "verify-testpypi": (
-        "uses:actions/setup-python",
-        "Install from TestPyPI in a fresh environment",
-        "Verify the TestPyPI install",
-    ),
-    "publish-pypi": (
-        "Download core distributions",
-        "Download adapter distributions",
-        "Publish core to PyPI",
-        "Publish adapters to PyPI",
-    ),
-    "verify-pypi": (
-        "uses:actions/checkout",
-        "uses:actions/setup-python",
-        "Install from PyPI in a fresh environment",
-        "Verify the PyPI install",
-    ),
+    **{
+        job: (
+            _download_step_label(PUBLISH_TARGETS[job]["distribution"]),
+            _publish_step_label(
+                PUBLISH_TARGETS[job]["distribution"], PUBLISH_TARGETS[job]["index"]
+            ),
+        )
+        for job in PUBLISH_JOBS
+    },
+    **{
+        job: (
+            (
+                "uses:actions/setup-python",
+                _install_step_name(target["index"], target["batch"]),
+                _verify_step_name(target["index"], target["batch"]),
+            )
+            if target["index"] == "TestPyPI"
+            else (
+                "uses:actions/checkout",
+                "uses:actions/setup-python",
+                _install_step_name(target["index"], target["batch"]),
+                _verify_step_name(target["index"], target["batch"]),
+            )
+        )
+        for job, target in VERIFY_TARGETS.items()
+    },
 }
 
 # Exact uses string and exact with mapping for every action step in every job.
 # Dict equality pins both the input keys and their values, so no extra input
 # such as password, user, skip-existing, repository-url, packages-dir or
 # persist-credentials can be added or changed silently.
+CHECKOUT_USES = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+SETUP_USES = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+UPLOAD_USES = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+DOWNLOAD_USES = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+PUBLISH_USES = "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
+
 ACTION_STEP_PINS = {
     "build": {
-        "uses:actions/checkout": (
-            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            {"persist-credentials": False},
-        ),
-        "uses:actions/setup-python": (
-            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-            {"python-version": "3.12"},
-        ),
+        "uses:actions/checkout": (CHECKOUT_USES, {"persist-credentials": False}),
+        "uses:actions/setup-python": (SETUP_USES, {"python-version": "3.12"}),
         "Upload core distributions": (
-            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            UPLOAD_USES,
             {
                 "name": "dist-core",
                 "path": "${{ runner.temp }}/dist/flagmark/",
                 "if-no-files-found": "error",
             },
         ),
-        "Upload adapter distributions": (
-            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-            {
-                "name": "dist-adapters",
-                "path": "${{ runner.temp }}/dist/adapters/",
-                "if-no-files-found": "error",
-            },
-        ),
+        **{
+            f"Upload {distribution} distributions": (
+                UPLOAD_USES,
+                {
+                    "name": f"dist-{distribution}",
+                    "path": f"${{{{ runner.temp }}}}/dist/adapters/{distribution}/",
+                    "if-no-files-found": "error",
+                },
+            )
+            for distribution in ADAPTER_DISTRIBUTIONS
+        },
         "Upload checksum manifest": (
-            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+            UPLOAD_USES,
             {
                 "name": "sha256sums",
                 "path": "${{ runner.temp }}/dist/SHA256SUMS",
@@ -204,79 +386,74 @@ ACTION_STEP_PINS = {
             },
         ),
     },
-    "publish-testpypi": {
-        "Download core distributions": (
-            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-            {"name": "dist-core", "path": "dist-core"},
-        ),
-        "Download adapter distributions": (
-            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-            {"name": "dist-adapters", "path": "dist-adapters"},
-        ),
-        "Publish core to TestPyPI": (
-            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
+    **{
+        job: {
+            _download_step_label(target["distribution"]): (
+                DOWNLOAD_USES,
+                {
+                    "name": target["artifact"],
+                    "path": target["packages_dir"].rstrip("/"),
+                },
+            ),
+            _publish_step_label(target["distribution"], target["index"]): (
+                PUBLISH_USES,
+                (
+                    {
+                        "repository-url": TESTPYPI_REPOSITORY_URL,
+                        "packages-dir": target["packages_dir"],
+                    }
+                    if target["index"] == "TestPyPI"
+                    else {"packages-dir": target["packages_dir"]}
+                ),
+            ),
+        }
+        for job, target in PUBLISH_TARGETS.items()
+    },
+    **{
+        job: (
             {
-                "repository-url": "https://test.pypi.org/legacy/",
-                "packages-dir": "dist-core/",
-            },
-        ),
-        "Publish adapters to TestPyPI": (
-            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
-            {
-                "repository-url": "https://test.pypi.org/legacy/",
-                "packages-dir": "dist-adapters/",
-            },
-        ),
-    },
-    "verify-testpypi": {
-        "uses:actions/setup-python": (
-            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-            {"python-version": "3.12"},
-        ),
-    },
-    "publish-pypi": {
-        "Download core distributions": (
-            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-            {"name": "dist-core", "path": "dist-core"},
-        ),
-        "Download adapter distributions": (
-            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-            {"name": "dist-adapters", "path": "dist-adapters"},
-        ),
-        "Publish core to PyPI": (
-            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
-            {"packages-dir": "dist-core/"},
-        ),
-        "Publish adapters to PyPI": (
-            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086",
-            {"packages-dir": "dist-adapters/"},
-        ),
-    },
-    "verify-pypi": {
-        "uses:actions/checkout": (
-            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            {"persist-credentials": False},
-        ),
-        "uses:actions/setup-python": (
-            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
-            {"python-version": "3.12"},
-        ),
+                "uses:actions/setup-python": (
+                    SETUP_USES,
+                    {"python-version": "3.12"},
+                )
+            }
+            if target["index"] == "TestPyPI"
+            else {
+                "uses:actions/checkout": (
+                    CHECKOUT_USES,
+                    {"persist-credentials": False},
+                ),
+                "uses:actions/setup-python": (
+                    SETUP_USES,
+                    {"python-version": "3.12"},
+                ),
+            }
+        )
+        for job, target in VERIFY_TARGETS.items()
     },
 }
 
 # Exact needs value for every job, with None meaning no needs key.
-JOB_NEEDS_PINS = {
-    "build": None,
-    "publish-testpypi": "build",
-    "verify-testpypi": "publish-testpypi",
-    "publish-pypi": "verify-testpypi",
-    "verify-pypi": "publish-pypi",
-}
+JOB_NEEDS_PINS = {"build": None, **NEEDS}
 
 # Exact execution metadata surface. The workflow and every job forbid env,
 # defaults, container and services keys; only the tag/version step has an env
 # mapping, and only run steps carry shell: bash.
 WORKFLOW_KEYS = frozenset({"name", "on", "permissions", "jobs"})
+PUBLISH_JOB_KEYS = frozenset(
+    {
+        "name",
+        "needs",
+        "runs-on",
+        "timeout-minutes",
+        "environment",
+        "permissions",
+        "steps",
+    }
+)
+VERIFY_JOB_KEYS = frozenset(
+    {"name", "needs", "runs-on", "timeout-minutes", "steps"}
+)
 JOB_FIELDS = {
     "build": {
         "name": "build distributions",
@@ -286,75 +463,42 @@ JOB_FIELDS = {
         "environment": None,
         "permissions": None,
     },
-    "publish-testpypi": {
-        "name": "publish to TestPyPI",
-        "runs-on": "ubuntu-latest",
-        "timeout-minutes": 10,
-        "needs": "build",
-        "environment": {
-            "name": "testpypi",
-            "url": "https://test.pypi.org/p/flagmark",
-        },
-        "permissions": {"id-token": "write"},
+    **{
+        job: {
+            "name": (
+                "publish to TestPyPI"
+                if job == "publish-testpypi"
+                else "publish to PyPI"
+                if job == "publish-pypi"
+                else f"publish {target['distribution']} to {target['index']}"
+            ),
+            "runs-on": "ubuntu-latest",
+            "timeout-minutes": 10,
+            "needs": NEEDS[job],
+            "environment": {
+                "name": target["environment"],
+                "url": target["url"],
+            },
+            "permissions": {"id-token": "write"},
+        }
+        for job, target in PUBLISH_TARGETS.items()
     },
-    "verify-testpypi": {
-        "name": "verify TestPyPI installation",
-        "runs-on": "ubuntu-latest",
-        "timeout-minutes": 15,
-        "needs": "publish-testpypi",
-        "environment": None,
-        "permissions": None,
-    },
-    "publish-pypi": {
-        "name": "publish to PyPI",
-        "runs-on": "ubuntu-latest",
-        "timeout-minutes": 10,
-        "needs": "verify-testpypi",
-        "environment": {
-            "name": "pypi",
-            "url": "https://pypi.org/p/flagmark",
-        },
-        "permissions": {"id-token": "write"},
-    },
-    "verify-pypi": {
-        "name": "verify PyPI installation",
-        "runs-on": "ubuntu-latest",
-        "timeout-minutes": 15,
-        "needs": "publish-pypi",
-        "environment": None,
-        "permissions": None,
+    **{
+        job: {
+            "name": f"verify {target['index']} batch {target['batch']} installation",
+            "runs-on": "ubuntu-latest",
+            "timeout-minutes": 15,
+            "needs": NEEDS[job],
+            "environment": None,
+            "permissions": None,
+        }
+        for job, target in VERIFY_TARGETS.items()
     },
 }
 JOB_KEYS = {
     "build": frozenset({"name", "runs-on", "timeout-minutes", "steps"}),
-    "publish-testpypi": frozenset(
-        {
-            "name",
-            "needs",
-            "runs-on",
-            "timeout-minutes",
-            "environment",
-            "permissions",
-            "steps",
-        }
-    ),
-    "verify-testpypi": frozenset(
-        {"name", "needs", "runs-on", "timeout-minutes", "steps"}
-    ),
-    "publish-pypi": frozenset(
-        {
-            "name",
-            "needs",
-            "runs-on",
-            "timeout-minutes",
-            "environment",
-            "permissions",
-            "steps",
-        }
-    ),
-    "verify-pypi": frozenset(
-        {"name", "needs", "runs-on", "timeout-minutes", "steps"}
-    ),
+    **{job: PUBLISH_JOB_KEYS for job in PUBLISH_JOBS},
+    **{job: VERIFY_JOB_KEYS for job in VERIFY_JOBS},
 }
 STEP_ENV_PINS = {
     ("build", VERSION_STEP_NAME): {"TAG": "${{ github.ref_name }}"},
@@ -365,35 +509,43 @@ STEP_KEYS = {
         "uses:actions/setup-python": frozenset({"uses", "with"}),
         VERSION_STEP_NAME: frozenset({"name", "shell", "env", "run"}),
         "Build and check all distributions": frozenset({"name", "shell", "run"}),
-        "Smoke-test the built artifacts in a fresh environment": frozenset(
-            {"name", "shell", "run"}
-        ),
+        BUILD_SMOKE_STEP: frozenset({"name", "shell", "run"}),
         "Upload core distributions": frozenset({"name", "uses", "with"}),
-        "Upload adapter distributions": frozenset({"name", "uses", "with"}),
+        **{
+            f"Upload {distribution} distributions": frozenset(
+                {"name", "uses", "with"}
+            )
+            for distribution in ADAPTER_DISTRIBUTIONS
+        },
         "Upload checksum manifest": frozenset({"name", "uses", "with"}),
     },
-    "publish-testpypi": {
-        "Download core distributions": frozenset({"name", "uses", "with"}),
-        "Download adapter distributions": frozenset({"name", "uses", "with"}),
-        "Publish core to TestPyPI": frozenset({"name", "uses", "with"}),
-        "Publish adapters to TestPyPI": frozenset({"name", "uses", "with"}),
+    **{
+        job: {
+            _download_step_label(target["distribution"]): frozenset(
+                {"name", "uses", "with"}
+            ),
+            _publish_step_label(
+                target["distribution"], target["index"]
+            ): frozenset({"name", "uses", "with"}),
+        }
+        for job, target in PUBLISH_TARGETS.items()
     },
-    "verify-testpypi": {
-        "uses:actions/setup-python": frozenset({"uses", "with"}),
-        INSTALL_TESTPYPI_STEP: frozenset({"name", "shell", "run"}),
-        VERIFY_TESTPYPI_STEP: frozenset({"name", "shell", "run"}),
-    },
-    "publish-pypi": {
-        "Download core distributions": frozenset({"name", "uses", "with"}),
-        "Download adapter distributions": frozenset({"name", "uses", "with"}),
-        "Publish core to PyPI": frozenset({"name", "uses", "with"}),
-        "Publish adapters to PyPI": frozenset({"name", "uses", "with"}),
-    },
-    "verify-pypi": {
-        "uses:actions/checkout": frozenset({"uses", "with"}),
-        "uses:actions/setup-python": frozenset({"uses", "with"}),
-        INSTALL_PYPI_STEP: frozenset({"name", "shell", "run"}),
-        VERIFY_PYPI_STEP: frozenset({"name", "shell", "run"}),
+    **{
+        job: {
+            **(
+                {"uses:actions/checkout": frozenset({"uses", "with"})}
+                if target["index"] == "PyPI"
+                else {}
+            ),
+            "uses:actions/setup-python": frozenset({"uses", "with"}),
+            _install_step_name(target["index"], target["batch"]): frozenset(
+                {"name", "shell", "run"}
+            ),
+            _verify_step_name(target["index"], target["batch"]): frozenset(
+                {"name", "shell", "run"}
+            ),
+        }
+        for job, target in VERIFY_TARGETS.items()
     },
 }
 
@@ -536,9 +688,9 @@ def _check_permissions(path: Path = WORKFLOW) -> None:
         for line in text.splitlines()
         if WRITE_LINE.search(line)
     ]
-    assert write_lines == ["id-token: write", "id-token: write"], (
-        "id-token: write is the only write grant allowed, on the two publish "
-        f"jobs: {write_lines!r}"
+    assert write_lines == ["id-token: write"] * len(PUBLISH_JOBS), (
+        "id-token: write is the only write grant allowed, once on each of the "
+        f"sixteen publish jobs: {write_lines!r}"
     )
 
 
@@ -551,8 +703,12 @@ def _check_environments(path: Path = WORKFLOW) -> None:
             continue
         name = environment.get("name") if isinstance(environment, dict) else environment
         found[job_name] = name
-    assert found == {"publish-testpypi": "testpypi", "publish-pypi": "pypi"}, (
-        f"environment names must be testpypi and pypi on the publish jobs: {found!r}"
+    expected = {
+        job: target["environment"] for job, target in PUBLISH_TARGETS.items()
+    }
+    assert found == expected, (
+        "environment names must be testpypi and pypi on the core publish jobs "
+        f"and testpypi-<adapter> and pypi-<adapter> on the adapter publish jobs: {found!r}"
     )
 
 
@@ -617,10 +773,10 @@ def _check_checkout_credentials(path: Path = WORKFLOW) -> None:
                 f"{job_name} step {index} checkout must set persist-credentials: false: "
                 f"{step.get('with')!r}"
             )
-    assert sorted(checkout_jobs) == ["build", "verify-pypi"], (
-        f"checkout steps appear only in build and verify-pypi: {checkout_jobs!r}"
+    expected = ["build", *VERIFY_PYPI_JOBS]
+    assert sorted(checkout_jobs) == sorted(expected), (
+        f"checkout steps appear only in build and the PyPI verify jobs: {checkout_jobs!r}"
     )
-
 
 def _check_no_credentials(path: Path = WORKFLOW) -> None:
     workflow, text = _load(path)
@@ -708,9 +864,13 @@ def _check_build_job(path: Path = WORKFLOW) -> None:
     ]
     assert [
         step.get("with", {}).get("name") for step in uploads
-    ] == ["dist-core", "dist-adapters", "sha256sums"], (
-        "the build job must upload dist-core and dist-adapters in that order, "
-        "then sha256sums"
+    ] == [
+        "dist-core",
+        *(f"dist-{distribution}" for distribution in ADAPTER_DISTRIBUTIONS),
+        "sha256sums",
+    ], (
+        "the build job must upload dist-core, one dist-<distribution> artifact "
+        "for each adapter, then sha256sums"
     )
     for step in uploads:
         assert step["with"].get("if-no-files-found") == "error", (
@@ -722,10 +882,8 @@ def _check_index_propagation_retries(path: Path = WORKFLOW) -> None:
     workflow, _ = _load(path)
     jobs = workflow.get("jobs")
     assert isinstance(jobs, dict), "workflow has no jobs mapping"
-    for job_name, step_name in (
-        ("verify-testpypi", INSTALL_TESTPYPI_STEP),
-        ("verify-pypi", INSTALL_PYPI_STEP),
-    ):
+    for job_name, target in VERIFY_TARGETS.items():
+        step_name = _install_step_name(target["index"], target["batch"])
         assert job_name in jobs, f"{job_name} must exist in the dependency chain"
         steps = _steps(jobs[job_name])
         matches = [step for step in steps if step.get("name") == step_name]
@@ -764,7 +922,6 @@ def _check_index_propagation_retries(path: Path = WORKFLOW) -> None:
                 f"attempts: missing {needle!r}"
             )
 
-
 def _check_build_checksums(path: Path = WORKFLOW) -> None:
     workflow, _ = _load(path)
     steps = _steps(workflow["jobs"]["build"])
@@ -774,10 +931,12 @@ def _check_build_checksums(path: Path = WORKFLOW) -> None:
         if isinstance(step.get("run"), str)
         for line in _active_lines(step["run"])
     ]
-    generate = 'sha256sum "$dist/flagmark/"* "$dist/adapters/"* > "$dist/SHA256SUMS"'
+    generate = (
+        'sha256sum "$dist/flagmark/"* "$dist/adapters/"*/* > "$dist/SHA256SUMS"'
+    )
     assert generate in active, (
         "the build job must generate SHA256SUMS from all 16 core and adapter "
-        "archives over the core and adapter directories"
+        "archives over the core and per-adapter directories"
     )
     assert 'cat "$dist/SHA256SUMS"' in active, (
         "the build job must print the SHA256SUMS hashes in the job log"
@@ -785,8 +944,16 @@ def _check_build_checksums(path: Path = WORKFLOW) -> None:
     assert 'test "$(find "$dist/flagmark" -maxdepth 1 -type f | wc -l)" -eq 2' in active, (
         "the build job must check the two core archives before hashing"
     )
-    assert 'test "$(find "$dist/adapters" -maxdepth 1 -type f | wc -l)" -eq 14' in active, (
-        "the build job must check the fourteen adapter archives before hashing"
+    assert (
+        'test "$(find "$dist/adapters/$name" -maxdepth 1 -type f | wc -l)" -eq 2'
+        in active
+    ), "the build job must check the two archives in each adapter directory before hashing"
+    loop = (
+        "for name in flagmark-hydra flagmark-mlflow flagmark-tensorboard "
+        "flagmark-sacred flagmark-keras flagmark-lightning flagmark-wandb; do"
+    )
+    assert loop in active, (
+        "the build job must check every adapter distribution directory before hashing"
     )
     uploads = [
         step
@@ -838,8 +1005,9 @@ def _check_build_copy_sources(path: Path = WORKFLOW) -> None:
         if line.startswith("cp ") and "$dist/adapters/" in line
     ]
     assert adapter_copies == [
-        'cp "$dist/packages/$name/"* "$dist/adapters/"'
+        'cp "$dist/packages/$name/"* "$dist/adapters/$name/"'
     ], message
+    assert 'mkdir -p "$dist/adapters/$name"' in active, message
     assert (
         "for name in flagmark-hydra flagmark-mlflow flagmark-tensorboard "
         "flagmark-sacred flagmark-keras flagmark-lightning flagmark-wandb; do"
@@ -901,7 +1069,7 @@ def _check_build_smoke_active(path: Path = WORKFLOW) -> None:
     )
     for needle in (
         'python -m venv "$venv"',
-        '"$venv/bin/python" -m pip install "$dist/flagmark/"*.whl "$dist/adapters/"*.whl',
+        '"$venv/bin/python" -m pip install "$dist/flagmark/"*.whl "$dist/adapters/"*/*.whl',
         '"$venv/bin/python" -m pip check',
         'test "$flagmark_version" = "flagmark $version"',
         'test "$runevidence_version" = "runevidence $version"',
@@ -924,10 +1092,8 @@ def _check_verify_no_runevidence_distributions(path: Path = WORKFLOW) -> None:
         "both verify jobs must assert that no distribution whose name starts "
         "with runevidence is installed"
     )
-    for job_name, step_name in (
-        ("verify-testpypi", VERIFY_TESTPYPI_STEP),
-        ("verify-pypi", VERIFY_PYPI_STEP),
-    ):
+    for job_name, target in VERIFY_TARGETS.items():
+        step_name = _verify_step_name(target["index"], target["batch"])
         assert job_name in jobs, f"{job_name} must exist in the dependency chain"
         steps = _steps(jobs[job_name])
         matches = [step for step in steps if step.get("name") == step_name]
@@ -942,153 +1108,186 @@ def _check_verify_no_runevidence_distributions(path: Path = WORKFLOW) -> None:
         for expected_line in METADATA_ACTIVE_LINES:
             assert expected_line in active, message
 
-
 def _check_verify_testpypi_install(path: Path = WORKFLOW) -> None:
     workflow, _ = _load(path)
     jobs = workflow.get("jobs")
-    assert isinstance(jobs, dict) and "verify-testpypi" in jobs, (
-        "the verify-testpypi job must exist in the dependency chain"
-    )
-    steps = _steps(jobs["verify-testpypi"])
-    matches = [
-        step for step in steps if step.get("name") == INSTALL_TESTPYPI_STEP
-    ]
-    assert len(matches) == 1, (
-        "verify-testpypi must have one active TestPyPI install step"
-    )
-    step = matches[0]
-    assert "if" not in step, (
-        "the verify-testpypi install step must not carry an if key"
-    )
-    body = step.get("run")
-    assert isinstance(body, str), (
-        "the verify-testpypi install step must have a run body"
-    )
-    assert "--extra-index-url" not in body, (
-        "verify-testpypi install must not set --extra-index-url"
-    )
-    active = _active_lines(body)
-    assert 'version="${GITHUB_REF_NAME#v}"' in active, (
-        "verify-testpypi install must derive the version from the tag"
-    )
-    commands = _shell_commands(body)
-    release_commands = [
-        command for command in commands if "flagmark==$version" in command
-    ]
-    assert len(release_commands) == 1, (
-        "verify-testpypi must have one active release install command pinning "
-        "all eight distributions"
-    )
-    release = release_commands[0]
-    assert re.search(r"(?:^|\s)--no-deps(?:\s|$)", release), (
-        "verify-testpypi install must use --no-deps for the release distributions"
-    )
-    release_indexes = re.findall(r"--index-url\s+(\S+)", release)
-    assert release_indexes == [TESTPYPI_INDEX], (
-        "verify-testpypi release install must name only the TestPyPI index: "
-        f"{release_indexes!r}"
-    )
-    for name in TESTPYPI_PACKAGES:
-        token = f'"{name}==$version"'
-        assert token in release, (
-            "verify-testpypi must pin all eight distributions from the tag "
-            f"version: missing {token}"
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    seen_packages: set[str] = set()
+    for job_name, target in VERIFY_TARGETS.items():
+        if target["index"] != "TestPyPI":
+            continue
+        step_name = _install_step_name("TestPyPI", target["batch"])
+        assert job_name in jobs, (
+            f"the {job_name} job must exist in the dependency chain"
         )
-    dependency_commands = [
-        command
-        for command in commands
-        if '"pydantic>=2.6,<3"' in command and '"PyYAML>=6"' in command
-    ]
-    assert len(dependency_commands) == 1, (
-        "verify-testpypi must install pydantic and PyYAML from PyPI before the "
-        "release distributions"
+        steps = _steps(jobs[job_name])
+        matches = [
+            step for step in steps if step.get("name") == step_name
+        ]
+        assert len(matches) == 1, (
+            f"{job_name} must have one active TestPyPI install step"
+        )
+        step = matches[0]
+        assert "if" not in step, (
+            f"the {job_name} install step must not carry an if key"
+        )
+        body = step.get("run")
+        assert isinstance(body, str), (
+            f"the {job_name} install step must have a run body"
+        )
+        assert "--extra-index-url" not in body, (
+            "verify-testpypi install must not set --extra-index-url"
+        )
+        active = _active_lines(body)
+        assert 'version="${GITHUB_REF_NAME#v}"' in active, (
+            f"{job_name} install must derive the version from the tag"
+        )
+        commands = _shell_commands(body)
+        release_commands = [
+            command for command in commands if "flagmark==$version" in command
+        ]
+        assert len(release_commands) == 1, (
+            f"{job_name} must have one active release install command pinning "
+            f"its batch distributions"
+        )
+        release = release_commands[0]
+        assert re.search(r"(?:^|\s)--no-deps(?:\s|$)", release), (
+            "verify-testpypi install must use --no-deps for the release distributions"
+        )
+        release_indexes = re.findall(r"--index-url\s+(\S+)", release)
+        assert release_indexes == [TESTPYPI_INDEX], (
+            "verify-testpypi release install must name only the TestPyPI index: "
+            f"{release_indexes!r}"
+        )
+        for name in target["packages"]:
+            token = f'"{name}==$version"'
+            assert token in release, (
+                f"{job_name} must pin its distribution from the tag version: "
+                f"missing {token}"
+            )
+            seen_packages.add(name)
+        for name in ALL_DISTRIBUTIONS:
+            if name in target["packages"]:
+                continue
+            assert f'"{name}==$version"' not in release, (
+                f"{job_name} must not install a distribution from another batch: {name}"
+            )
+        dependency_commands = [
+            command
+            for command in commands
+            if '"pydantic>=2.6,<3"' in command and '"PyYAML>=6"' in command
+        ]
+        assert len(dependency_commands) == 1, (
+            f"{job_name} must install pydantic and PyYAML from PyPI before the "
+            "release distributions"
+        )
+        dependency = dependency_commands[0]
+        dependency_indexes = re.findall(r"--index-url\s+(\S+)", dependency)
+        assert dependency_indexes == [PYPI_INDEX], (
+            f"{job_name} must install runtime dependencies from PyPI: "
+            f"{dependency_indexes!r}"
+        )
+        assert commands.index(dependency) < commands.index(release), (
+            f"{job_name} must install runtime dependencies from PyPI before the "
+            "release distributions from TestPyPI"
+        )
+    assert seen_packages == set(ALL_DISTRIBUTIONS), (
+        "the TestPyPI batch installs must cover all eight distributions: "
+        f"{sorted(seen_packages)!r}"
     )
-    dependency = dependency_commands[0]
-    dependency_indexes = re.findall(r"--index-url\s+(\S+)", dependency)
-    assert dependency_indexes == [PYPI_INDEX], (
-        "verify-testpypi must install runtime dependencies from PyPI: "
-        f"{dependency_indexes!r}"
-    )
-    assert commands.index(dependency) < commands.index(release), (
-        "verify-testpypi must install runtime dependencies from PyPI before the "
-        "release distributions from TestPyPI"
-    )
-
 
 def _check_verify_testpypi_active(path: Path = WORKFLOW) -> None:
     workflow, _ = _load(path)
     jobs = workflow.get("jobs")
     assert isinstance(jobs, dict), "workflow has no jobs mapping"
-    assert "verify-testpypi" in jobs, (
-        "the verify-testpypi job must exist in the dependency chain"
-    )
-    job = jobs["verify-testpypi"]
-    assert job.get("needs") == "publish-testpypi", (
-        "verify-testpypi must need publish-testpypi in the dependency chain"
-    )
-    assert jobs.get("publish-pypi", {}).get("needs") == "verify-testpypi", (
-        "publish-pypi must need verify-testpypi in the dependency chain"
-    )
-    assert "if" not in job, (
-        "the verify-testpypi job must not carry an if key"
-    )
-    steps = _steps(job)
-    for step_name in (INSTALL_TESTPYPI_STEP, VERIFY_TESTPYPI_STEP):
-        matches = [
-            step for step in steps if step.get("name") == step_name
-        ]
-        assert len(matches) == 1, (
-            f"verify-testpypi must have one active step named {step_name!r}"
+    for job_name, target in VERIFY_TARGETS.items():
+        assert job_name in jobs, f"the {job_name} job must exist in the dependency chain"
+        job = jobs[job_name]
+        assert job.get("needs") == NEEDS[job_name], (
+            f"{job_name} must need its batch publish jobs in the dependency chain"
         )
-        step = matches[0]
-        assert "if" not in step, (
-            "the verify-testpypi job and steps must not carry an if key"
+        assert "if" not in job, f"{job_name} job must not carry an if key"
+        steps = _steps(job)
+        names = (
+            _install_step_name(target["index"], target["batch"]),
+            _verify_step_name(target["index"], target["batch"]),
         )
-        body = step.get("run")
-        assert isinstance(body, str), (
-            f"verify-testpypi step {step_name!r} must have a run body"
+        for step_name in names:
+            matches = [step for step in steps if step.get("name") == step_name]
+            assert len(matches) == 1, (
+                f"{job_name} must have one active step named {step_name!r}"
+            )
+            step = matches[0]
+            assert "if" not in step, (
+                f"{job_name} job and steps must not carry an if key"
+            )
+            body = step.get("run")
+            assert isinstance(body, str), (
+                f"{job_name} step {step_name!r} must have a run body"
+            )
+            active = _active_lines(body)
+            assert active and active[0] == "set -euo pipefail", (
+                f"{job_name} step {step_name!r} must be an active bash run step"
+            )
+        install = next(
+            step for step in steps if step.get("name") == names[0]
         )
-        active = _active_lines(body)
-        assert active and active[0] == "set -euo pipefail", (
-            f"verify-testpypi step {step_name!r} must be an active bash run step"
+        verify = next(
+            step for step in steps if step.get("name") == names[1]
         )
-    install = next(
-        step for step in steps if step.get("name") == INSTALL_TESTPYPI_STEP
-    )
-    verify = next(
-        step for step in steps if step.get("name") == VERIFY_TESTPYPI_STEP
-    )
-    install_active = _active_lines(install["run"])
-    assert 'python -m venv "$venv"' in install_active and any(
-        line.startswith('if "$venv/bin/python" -m pip install')
-        for line in install_active
-    ), "verify-testpypi job must run its install step actively"
-    verify_active = _active_lines(verify["run"])
-    for needle in (
-        '"$venv/bin/python" -m pip check',
-        '"$venv/bin/flagmark" experiment adapters --json > '
-        '"$RUNNER_TEMP/testpypi-adapters.json"',
-        '"$venv/bin/flagmark" experiment init tiny --id tiny --name tiny',
-        '"$venv/bin/flagmark" experiment validate tiny --strict',
-    ):
-        assert needle in verify_active, (
-            "verify-testpypi job must run its install and verify steps actively: "
-            f"missing active line {needle!r}"
-        )
-
+        install_active = _active_lines(install["run"])
+        assert 'python -m venv "$venv"' in install_active and any(
+            line.startswith('if "$venv/bin/python" -m pip install')
+            for line in install_active
+        ), f"{job_name} job must run its install step actively"
+        verify_active = _active_lines(verify["run"])
+        for needle in (
+            '"$venv/bin/python" -m pip check',
+            f'"$venv/bin/flagmark" experiment adapters --json > '
+            f'"$RUNNER_TEMP/{target["index"].lower()}-batch{target["batch"]}-adapters.json"',
+        ):
+            assert needle in verify_active, (
+                f"{job_name} job must run its install and verify steps actively: "
+                f"missing active line {needle!r}"
+            )
+        if target["index"] == "TestPyPI":
+            for needle in (
+                '"$venv/bin/flagmark" experiment init tiny --id tiny --name tiny',
+                '"$venv/bin/flagmark" experiment validate tiny --strict',
+            ):
+                assert needle in verify_active, (
+                    f"{job_name} job must run its install and verify steps actively: "
+                    f"missing active line {needle!r}"
+                )
+        else:
+            for needle in (
+                '"$venv/bin/rungraph" --help > /dev/null',
+                'output="$("$venv/bin/flagmark" experiment validate "$demo")"',
+            ):
+                assert needle in verify_active, (
+                    f"{job_name} job must run its install and verify steps actively: "
+                    f"missing active line {needle!r}"
+                )
 
 def _check_publish_order(path: Path = WORKFLOW) -> None:
     workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    assert set(jobs) >= set(PUBLISH_JOBS), (
+        f"publish jobs missing from workflow: {sorted(set(PUBLISH_JOBS) - set(jobs))}"
+    )
     for job_name in PUBLISH_JOBS:
-        steps = _steps(workflow["jobs"][job_name])
+        target = PUBLISH_TARGETS[job_name]
+        steps = _steps(jobs[job_name])
         downloads = [
             step.get("with", {}).get("name")
             for step in steps
             if isinstance(step.get("uses"), str)
             and step["uses"].startswith("actions/download-artifact@")
         ]
-        assert downloads == ["dist-core", "dist-adapters"], (
-            f"{job_name} must download dist-core then dist-adapters: {downloads!r}"
+        assert downloads == [target["artifact"]], (
+            f"{job_name} must download and publish only its own distribution: "
+            f"{downloads!r}"
         )
         publish_steps = [
             step
@@ -1096,19 +1295,26 @@ def _check_publish_order(path: Path = WORKFLOW) -> None:
             if isinstance(step.get("uses"), str)
             and step["uses"].startswith("pypa/gh-action-pypi-publish@")
         ]
-        assert len(publish_steps) == 2, (
-            f"{job_name} must have two publish steps, core then adapters"
+        assert len(publish_steps) == 1, (
+            f"{job_name} must have one publish step for its own distribution"
         )
         dirs = [step.get("with", {}).get("packages-dir") for step in publish_steps]
-        assert dirs == ["dist-core/", "dist-adapters/"], (
-            f"{job_name} must publish core before adapters: {dirs!r}"
+        assert dirs == [target["packages_dir"]], (
+            f"{job_name} must download and publish only its own distribution: "
+            f"{dirs!r}"
         )
-        if job_name == "publish-testpypi":
+        if target["index"] == "TestPyPI":
             for step in publish_steps:
                 assert step.get("with", {}).get("repository-url") == (
-                    "https://test.pypi.org/legacy/"
+                    TESTPYPI_REPOSITORY_URL
                 ), (
                     f"{job_name} must use the TestPyPI repository URL: "
+                    f"{step.get('with')!r}"
+                )
+                assert step.get("with", {}).get("packages-dir") == (
+                    target["packages_dir"]
+                ), (
+                    f"{job_name} must publish only its own distribution: "
                     f"{step.get('with')!r}"
                 )
         else:
@@ -1142,8 +1348,9 @@ def _check_publish_action_names(path: Path = WORKFLOW) -> None:
     assert "pypa/gh-action-pypi-publish" in seen, (
         "the publish action pypa/gh-action-pypi-publish is missing"
     )
-    assert text.count("pypa/gh-action-pypi-publish@") == 4, (
-        "pypa/gh-action-pypi-publish must appear once per upload, four in total"
+    assert text.count("pypa/gh-action-pypi-publish@") == len(PUBLISH_JOBS), (
+        "pypa/gh-action-pypi-publish must appear once per publish job, "
+        f"sixteen in total: {text.count('pypa/gh-action-pypi-publish@')}"
     )
 
 
@@ -1151,7 +1358,9 @@ def _check_job_graph_and_hardening(path: Path = WORKFLOW) -> None:
     workflow, text = _load(path)
     jobs = workflow.get("jobs")
     assert isinstance(jobs, dict), "workflow has no jobs mapping"
-    assert len(jobs) == 5, f"release workflow must have 5 jobs: {sorted(jobs)}"
+    assert len(jobs) == len(JOB_ORDER), (
+        f"release workflow must have {len(JOB_ORDER)} jobs: {sorted(jobs)}"
+    )
     assert list(jobs) == JOB_ORDER, (
         f"release workflow jobs must be exactly {JOB_ORDER}: {list(jobs)}"
     )
@@ -1188,6 +1397,91 @@ def _check_job_graph_and_hardening(path: Path = WORKFLOW) -> None:
         "the release workflow must never use continue-on-error"
     )
 
+def _check_release_gate_order(path: Path = WORKFLOW) -> None:
+    workflow, _ = _load(path)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    assert set(jobs) >= set(JOB_ORDER), (
+        f"release jobs missing from workflow: {sorted(set(JOB_ORDER) - set(jobs))}"
+    )
+
+    def direct_needs(job: dict[str, Any]) -> set[str]:
+        needs = job.get("needs")
+        if needs is None:
+            return set()
+        if isinstance(needs, str):
+            return {needs}
+        assert isinstance(needs, list), f"job needs must be a string or list: {needs!r}"
+        return set(needs)
+
+    def ancestors(job_name: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(direct_needs(jobs[job_name]))
+        while stack:
+            current = stack.pop()
+            assert current in jobs, f"needs names unknown job {current!r}"
+            if current in seen:
+                continue
+            seen.add(current)
+            stack.extend(direct_needs(jobs[current]))
+        return seen
+
+    for verify_job, target in VERIFY_TARGETS.items():
+        expected = {
+            _publish_job_for(distribution, target["index"])
+            for distribution in target["distributions"]
+        }
+        assert direct_needs(jobs[verify_job]) == expected, (
+            f"{verify_job} must need every publish job in batch {target['batch']}"
+        )
+
+    for index in ("TestPyPI", "PyPI"):
+        for number, distributions in BATCHES:
+            if number == "1":
+                core_job = _publish_job_for(CORE_DISTRIBUTION, index)
+                for distribution in distributions:
+                    job = _publish_job_for(distribution, index)
+                    if distribution == CORE_DISTRIBUTION:
+                        if index == "TestPyPI":
+                            assert direct_needs(jobs[job]) == {"build"}, (
+                                f"{job} must wait for the build job"
+                            )
+                        else:
+                            final_testpypi = _verify_job_name(
+                                "TestPyPI", BATCHES[-1][0]
+                            )
+                            assert direct_needs(jobs[job]) == {final_testpypi}, (
+                                f"{job} must wait for every TestPyPI batch to finish "
+                                f"and verify: {final_testpypi}"
+                            )
+                    else:
+                        assert core_job in direct_needs(jobs[job]), (
+                            f"batch {number} {index} adapter publish jobs must wait "
+                            f"for the core {index} publish: {job}"
+                        )
+            else:
+                gate = _verify_job_name(index, str(int(number) - 1))
+                for distribution in distributions:
+                    job = _publish_job_for(distribution, index)
+                    assert gate in direct_needs(jobs[job]), (
+                        f"{index} batch {number} publish jobs must wait for {gate}: {job}"
+                    )
+
+    final_testpypi = _verify_job_name("TestPyPI", BATCHES[-1][0])
+    for job_name in PYPI_PUBLISH_JOBS:
+        needed = ancestors(job_name)
+        assert final_testpypi in needed, (
+            f"every PyPI publish job must wait for {final_testpypi}: {job_name}"
+        )
+        assert set(TESTPYPI_PUBLISH_JOBS) <= needed, (
+            "every PyPI publish job must wait for every TestPyPI publish job: "
+            f"{job_name}"
+        )
+
+    final_pypi = _verify_job_name("PyPI", BATCHES[-1][0])
+    assert set(PUBLISH_JOBS) <= ancestors(final_pypi), (
+        f"{final_pypi} must wait for every publish job"
+    )
 
 def _check_exact_run_scripts(path: Path = WORKFLOW) -> None:
     workflow, _ = _load(path)
@@ -1426,6 +1720,7 @@ PIN_FUNCTIONS: dict[str, Callable[[Path], None]] = {
     "publish_order": _check_publish_order,
     "publish_action_names": _check_publish_action_names,
     "graph_hardening": _check_job_graph_and_hardening,
+    "release_gate": _check_release_gate_order,
     "exact_run_scripts": _check_exact_run_scripts,
     "exact_action_steps": _check_exact_action_steps,
     "step_order_needs": _check_job_step_order_and_needs,
@@ -1497,7 +1792,7 @@ def test_release_workflow_verify_testpypi_steps_are_active():
     _check_verify_testpypi_active()
 
 
-def test_release_workflow_publishes_core_before_adapters_in_both_jobs():
+def test_release_workflow_each_publish_job_handles_only_its_distribution():
     _check_publish_order()
 
 
@@ -1507,6 +1802,10 @@ def test_release_workflow_publish_action_names():
 
 def test_release_workflow_job_count_graph_and_hardening():
     _check_job_graph_and_hardening()
+
+
+def test_release_workflow_gates_pypi_behind_all_testpypi_publish_jobs():
+    _check_release_gate_order()
 
 
 def test_release_workflow_run_steps_match_exact_script_hashes():
@@ -1579,7 +1878,7 @@ BITE_MUTATIONS = [
     (
         "environment-renamed",
         _mutate,
-        ("name: testpypi", "name: staging"),
+        ("name: testpypi\n", "name: staging\n"),
         _check_environments,
         "environment names must be testpypi and pypi",
     ),
@@ -1634,7 +1933,7 @@ BITE_MUTATIONS = [
         "twine-check-removed",
         _mutate,
         (
-            'python -m twine check --strict "$dist/flagmark/"* "$dist/adapters/"*',
+            'python -m twine check --strict "$dist/flagmark/"* "$dist/adapters/"*/*',
             "true",
         ),
         _check_build_job,
@@ -1659,14 +1958,14 @@ BITE_MUTATIONS = [
         _mutate,
         ("name: dist-core", "name: core-dist"),
         _check_build_job,
-        "upload dist-core and dist-adapters",
+        "upload dist-core, one dist-<distribution> artifact",
     ),
     (
         "publish-order-swapped",
         _mutate,
         ("packages-dir: dist-core/", "packages-dir: dist-adapters/"),
         _check_publish_order,
-        "publish core before adapters",
+        "must download and publish only its own distribution",
     ),
     (
         "testpypi-url-changed",
@@ -1801,24 +2100,24 @@ BITE_MUTATIONS = [
         "verify-testpypi-skipped",
         _mutate,
         (
-            "  verify-testpypi:\n    name: verify TestPyPI installation\n",
-            "  verify-testpypi:\n    name: verify TestPyPI installation\n"
+            "  verify-testpypi-batch1:\n    name: verify TestPyPI batch 1 installation\n",
+            "  verify-testpypi-batch1:\n    name: verify TestPyPI batch 1 installation\n"
             "    if: false\n",
         ),
         _check_verify_testpypi_active,
-        "verify-testpypi job must not carry an if key",
+        "verify-testpypi-batch1 job must not carry an if key",
     ),
     (
         "verify-testpypi-verify-step-noop",
         _mutate,
         (
-            '          venv="$RUNNER_TEMP/testpypi-venv"\n'
+            '          venv="$RUNNER_TEMP/testpypi-batch1-venv"\n'
             '          "$venv/bin/python" -m pip check\n',
-            '          venv="$RUNNER_TEMP/testpypi-venv"\n'
+            '          venv="$RUNNER_TEMP/testpypi-batch1-venv"\n'
             "          true\n",
         ),
         _check_verify_testpypi_active,
-        "verify-testpypi job must run its install and verify steps actively",
+        "verify-testpypi-batch1 job must run its install and verify steps actively",
     ),
     (
         "testpypi-extra-index-url-added",
@@ -1900,9 +2199,9 @@ BITE_MUTATIONS = [
         "artifact-copy-core-into-adapters",
         _mutate,
         (
-            'cp "$dist/packages/$name/"* "$dist/adapters/"',
-            'cp "$dist/packages/$name/"* "$dist/adapters/"\n'
-            '            cp "$dist/packages/flagmark/"* "$dist/adapters/"',
+            'cp "$dist/packages/$name/"* "$dist/adapters/$name/"',
+            'cp "$dist/packages/$name/"* "$dist/adapters/$name/"\n'
+            '            cp "$dist/packages/flagmark/"* "$dist/adapters/$name/"',
         ),
         _check_build_copy_sources,
         "artifact copy sources must be strict",
@@ -1928,8 +2227,8 @@ BITE_MUTATIONS = [
         "sha256sums-generation-commented",
         _mutate,
         (
-            'sha256sum "$dist/flagmark/"* "$dist/adapters/"* > "$dist/SHA256SUMS"',
-            '# sha256sum "$dist/flagmark/"* "$dist/adapters/"* > "$dist/SHA256SUMS"',
+            'sha256sum "$dist/flagmark/"* "$dist/adapters/"*/* > "$dist/SHA256SUMS"',
+            '# sha256sum "$dist/flagmark/"* "$dist/adapters/"*/* > "$dist/SHA256SUMS"',
         ),
         _check_build_checksums,
         "generate SHA256SUMS",
@@ -1959,52 +2258,52 @@ BITE_MUTATIONS = [
         "testpypi-install-exit-0-after-pipefail",
         _mutate,
         (
-            "      - name: Install from TestPyPI in a fresh environment\n"
+            "      - name: Install TestPyPI batch 1 distributions in a fresh environment\n"
             "        shell: bash\n"
             "        run: |\n"
             "          set -euo pipefail\n",
-            "      - name: Install from TestPyPI in a fresh environment\n"
+            "      - name: Install TestPyPI batch 1 distributions in a fresh environment\n"
             "        shell: bash\n"
             "        run: |\n"
             "          set -euo pipefail\n"
             "          exit 0\n",
         ),
         _check_exact_run_scripts,
-        "run step 'Install from TestPyPI in a fresh environment' script sha256 changed",
+        "run step 'Install TestPyPI batch 1 distributions in a fresh environment' script sha256 changed",
     ),
     (
         "testpypi-verify-exit-0-after-pipefail",
         _mutate,
         (
-            "      - name: Verify the TestPyPI install\n"
+            "      - name: Verify the TestPyPI batch 1 install\n"
             "        shell: bash\n"
             "        run: |\n"
             "          set -euo pipefail\n",
-            "      - name: Verify the TestPyPI install\n"
+            "      - name: Verify the TestPyPI batch 1 install\n"
             "        shell: bash\n"
             "        run: |\n"
             "          set -euo pipefail\n"
             "          exit 0\n",
         ),
         _check_exact_run_scripts,
-        "run step 'Verify the TestPyPI install' script sha256 changed",
+        "run step 'Verify the TestPyPI batch 1 install' script sha256 changed",
     ),
     (
         "pypi-verify-exit-0-after-pipefail",
         _mutate,
         (
-            "      - name: Verify the PyPI install\n"
+            "      - name: Verify the PyPI batch 1 install\n"
             "        shell: bash\n"
             "        run: |\n"
             "          set -euo pipefail\n",
-            "      - name: Verify the PyPI install\n"
+            "      - name: Verify the PyPI batch 1 install\n"
             "        shell: bash\n"
             "        run: |\n"
             "          set -euo pipefail\n"
             "          exit 0\n",
         ),
         _check_exact_run_scripts,
-        "run step 'Verify the PyPI install' script sha256 changed",
+        "run step 'Verify the PyPI batch 1 install' script sha256 changed",
     ),
     (
         "publish-extra-password-input",
@@ -2029,21 +2328,21 @@ BITE_MUTATIONS = [
         "publish-repository-url-changed-exact",
         _mutate,
         (
-            "      - name: Publish adapters to TestPyPI\n"
+            "      - name: Publish flagmark-hydra to TestPyPI\n"
             "        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
             " # v1.14.3\n"
             "        with:\n"
             "          repository-url: https://test.pypi.org/legacy/\n"
-            "          packages-dir: dist-adapters/\n",
-            "      - name: Publish adapters to TestPyPI\n"
+            "          packages-dir: dist-flagmark-hydra/\n",
+            "      - name: Publish flagmark-hydra to TestPyPI\n"
             "        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086"
             " # v1.14.3\n"
             "        with:\n"
             "          repository-url: https://test.pypi.org/legacy/other/\n"
-            "          packages-dir: dist-adapters/\n",
+            "          packages-dir: dist-flagmark-hydra/\n",
         ),
         _check_exact_action_steps,
-        "action step publish-testpypi:Publish adapters to TestPyPI inputs changed",
+        "action step publish-testpypi-hydra:Publish flagmark-hydra to TestPyPI inputs changed",
     ),
     (
         "build-two-upload-steps-reordered",
@@ -2057,19 +2356,19 @@ BITE_MUTATIONS = [
             "          path: ${{ runner.temp }}/dist/flagmark/\n"
             "          if-no-files-found: error\n"
             "\n"
-            "      - name: Upload adapter distributions\n"
+            "      - name: Upload flagmark-hydra distributions\n"
             "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
             " # v7.0.2\n"
             "        with:\n"
-            "          name: dist-adapters\n"
-            "          path: ${{ runner.temp }}/dist/adapters/\n"
+            "          name: dist-flagmark-hydra\n"
+            "          path: ${{ runner.temp }}/dist/adapters/flagmark-hydra/\n"
             "          if-no-files-found: error\n",
-            "      - name: Upload adapter distributions\n"
+            "      - name: Upload flagmark-hydra distributions\n"
             "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
             " # v7.0.2\n"
             "        with:\n"
-            "          name: dist-adapters\n"
-            "          path: ${{ runner.temp }}/dist/adapters/\n"
+            "          name: dist-flagmark-hydra\n"
+            "          path: ${{ runner.temp }}/dist/adapters/flagmark-hydra/\n"
             "          if-no-files-found: error\n"
             "\n"
             "      - name: Upload core distributions\n"
@@ -2084,14 +2383,14 @@ BITE_MUTATIONS = [
         "build step order changed",
     ),
     (
-        "verify-testpypi-verify-step-removed",
-        _remove_range,
+        "verify-testpypi-verify-step-renamed",
+        _mutate,
         (
-            "      - name: Verify the TestPyPI install\n",
-            '          "$venv/bin/flagmark" experiment validate tiny --strict\n\n',
+            "      - name: Verify the TestPyPI batch 1 install\n",
+            "      - name: Verify the TestPyPI batch 1 install silently\n",
         ),
         _check_job_step_order_and_needs,
-        "verify-testpypi step order changed",
+        "verify-testpypi-batch1 step order changed",
     ),
     (
         "workflow-env-extra-index-added",
@@ -2121,38 +2420,22 @@ BITE_MUTATIONS = [
         "job-env-extra-index-added",
         _mutate,
         (
-            "  verify-testpypi:\n"
-            "    name: verify TestPyPI installation\n"
-            "    needs: publish-testpypi\n"
-            "    runs-on: ubuntu-latest\n"
             "    timeout-minutes: 15\n"
             "    steps:\n",
-            "  verify-testpypi:\n"
-            "    name: verify TestPyPI installation\n"
-            "    needs: publish-testpypi\n"
-            "    runs-on: ubuntu-latest\n"
             "    timeout-minutes: 15\n"
             "    env:\n"
             "      PIP_EXTRA_INDEX_URL: \"https://pypi.org/simple/\"\n"
             "    steps:\n",
         ),
         _check_execution_metadata,
-        "verify-testpypi job must not carry an env key",
+        "verify-testpypi-batch1 job must not carry an env key",
     ),
     (
         "job-defaults-shell-added",
         _mutate,
         (
-            "  verify-testpypi:\n"
-            "    name: verify TestPyPI installation\n"
-            "    needs: publish-testpypi\n"
-            "    runs-on: ubuntu-latest\n"
             "    timeout-minutes: 15\n"
             "    steps:\n",
-            "  verify-testpypi:\n"
-            "    name: verify TestPyPI installation\n"
-            "    needs: publish-testpypi\n"
-            "    runs-on: ubuntu-latest\n"
             "    timeout-minutes: 15\n"
             "    defaults:\n"
             "      run:\n"
@@ -2160,40 +2443,40 @@ BITE_MUTATIONS = [
             "    steps:\n",
         ),
         _check_execution_metadata,
-        "verify-testpypi job must not carry a defaults key",
+        "verify-testpypi-batch1 job must not carry a defaults key",
     ),
     (
         "testpypi-install-step-env-added",
         _mutate,
         (
-            "      - name: Install from TestPyPI in a fresh environment\n"
+            "      - name: Install TestPyPI batch 1 distributions in a fresh environment\n"
             "        shell: bash\n"
             "        run: |\n",
-            "      - name: Install from TestPyPI in a fresh environment\n"
+            "      - name: Install TestPyPI batch 1 distributions in a fresh environment\n"
             "        shell: bash\n"
             "        env:\n"
             "          PIP_EXTRA_INDEX_URL: \"https://pypi.org/simple/\"\n"
             "        run: |\n",
         ),
         _check_execution_metadata,
-        "step verify-testpypi:Install from TestPyPI in a fresh environment "
-        "must not carry an env key",
+        "step verify-testpypi-batch1:Install TestPyPI batch 1 distributions "
+        "in a fresh environment must not carry an env key",
     ),
     (
         "testpypi-verify-step-env-added",
         _mutate,
         (
-            "      - name: Verify the TestPyPI install\n"
+            "      - name: Verify the TestPyPI batch 1 install\n"
             "        shell: bash\n"
             "        run: |\n",
-            "      - name: Verify the TestPyPI install\n"
+            "      - name: Verify the TestPyPI batch 1 install\n"
             "        shell: bash\n"
             "        env:\n"
             "          PIP_EXTRA_INDEX_URL: \"https://pypi.org/simple/\"\n"
             "        run: |\n",
         ),
         _check_execution_metadata,
-        "step verify-testpypi:Verify the TestPyPI install "
+        "step verify-testpypi-batch1:Verify the TestPyPI batch 1 install "
         "must not carry an env key",
     ),
     (
@@ -2241,11 +2524,11 @@ BITE_MUTATIONS = [
         (
             "  publish-pypi:\n"
             "    name: publish to PyPI\n"
-            "    needs: verify-testpypi\n"
+            "    needs: verify-testpypi-batch3\n"
             "    runs-on: ubuntu-latest\n",
             "  publish-pypi:\n"
             "    name: publish to PyPI\n"
-            "    needs: verify-testpypi\n"
+            "    needs: verify-testpypi-batch3\n"
             "    runs-on: self-hosted\n",
         ),
         _check_execution_metadata,
@@ -2274,17 +2557,17 @@ BITE_MUTATIONS = [
         "testpypi-install-working-directory-added",
         _mutate,
         (
-            "      - name: Install from TestPyPI in a fresh environment\n"
+            "      - name: Install TestPyPI batch 1 distributions in a fresh environment\n"
             "        shell: bash\n"
             "        run: |\n",
-            "      - name: Install from TestPyPI in a fresh environment\n"
+            "      - name: Install TestPyPI batch 1 distributions in a fresh environment\n"
             "        shell: bash\n"
             "        working-directory: /tmp\n"
             "        run: |\n",
         ),
         _check_execution_metadata,
-        "step verify-testpypi:Install from TestPyPI in a fresh environment "
-        "execution metadata keys changed",
+        "step verify-testpypi-batch1:Install TestPyPI batch 1 distributions "
+        "in a fresh environment execution metadata keys changed",
     ),
     (
         "build-timeout-minutes-changed",
@@ -2300,26 +2583,26 @@ BITE_MUTATIONS = [
         "verify-testpypi-step-timeout-minutes-added",
         _mutate,
         (
-            "      - name: Verify the TestPyPI install\n"
+            "      - name: Verify the TestPyPI batch 1 install\n"
             "        shell: bash\n"
             "        run: |\n",
-            "      - name: Verify the TestPyPI install\n"
+            "      - name: Verify the TestPyPI batch 1 install\n"
             "        shell: bash\n"
             "        timeout-minutes: 5\n"
             "        run: |\n",
         ),
         _check_execution_metadata,
-        "step verify-testpypi:Verify the TestPyPI install "
+        "step verify-testpypi-batch1:Verify the TestPyPI batch 1 install "
         "execution metadata keys changed",
     ),
     (
         "pypi-install-step-env-path-and-pip-config",
         _mutate,
         (
-            "      - name: Install from PyPI in a fresh environment\n"
+            "      - name: Install PyPI batch 1 distributions in a fresh environment\n"
             "        shell: bash\n"
             "        run: |\n",
-            "      - name: Install from PyPI in a fresh environment\n"
+            "      - name: Install PyPI batch 1 distributions in a fresh environment\n"
             "        shell: bash\n"
             "        env:\n"
             "          PATH: /tmp/injected-bin\n"
@@ -2327,8 +2610,8 @@ BITE_MUTATIONS = [
             "        run: |\n",
         ),
         _check_execution_metadata,
-        "step verify-pypi:Install from PyPI in a fresh environment "
-        "must not carry an env key",
+        "step verify-pypi-batch1:Install PyPI batch 1 distributions "
+        "in a fresh environment must not carry an env key",
     ),
     (
         "build-extra-job-key-added",
@@ -2376,6 +2659,197 @@ BITE_MUTATIONS = [
         ),
         _check_execution_metadata,
         "workflow execution metadata keys changed",
+    ),
+    (
+        "adapter-environment-swapped",
+        _mutate,
+        (
+            "      name: testpypi-hydra\n"
+            "      url: https://test.pypi.org/p/flagmark-hydra\n",
+            "      name: testpypi-mlflow\n"
+            "      url: https://test.pypi.org/p/flagmark-hydra\n",
+        ),
+        _check_environments,
+        "environment names must be testpypi and pypi",
+    ),
+    (
+        "adapter-extra-write-grant",
+        _mutate,
+        (
+            "      name: testpypi-hydra\n"
+            "      url: https://test.pypi.org/p/flagmark-hydra\n"
+            "    permissions:\n"
+            "      id-token: write\n",
+            "      name: testpypi-hydra\n"
+            "      url: https://test.pypi.org/p/flagmark-hydra\n"
+            "    permissions:\n"
+            "      id-token: write\n"
+            "      contents: write\n",
+        ),
+        _check_permissions,
+        "must request id-token: write only",
+    ),
+    (
+        "adapter-publish-uses-core-artifact",
+        _mutate,
+        (
+            "      - name: Download flagmark-hydra distributions\n"
+            "        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+            " # v8.0.2\n"
+            "        with:\n"
+            "          name: dist-flagmark-hydra\n"
+            "          path: dist-flagmark-hydra\n",
+            "      - name: Download flagmark-hydra distributions\n"
+            "        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+            " # v8.0.2\n"
+            "        with:\n"
+            "          name: dist-core\n"
+            "          path: dist-core\n",
+        ),
+        _check_publish_order,
+        "must download and publish only its own distribution",
+    ),
+    (
+        "adapter-publishes-wrong-directory",
+        _mutate,
+        (
+            "          packages-dir: dist-flagmark-hydra/\n",
+            "          packages-dir: dist-core/\n",
+        ),
+        _check_publish_order,
+        "must download and publish only its own distribution",
+    ),
+    (
+        "adapter-testpypi-skips-core",
+        _mutate,
+        (
+            "  publish-testpypi-hydra:\n"
+            "    name: publish flagmark-hydra to TestPyPI\n"
+            "    needs: publish-testpypi\n",
+            "  publish-testpypi-hydra:\n"
+            "    name: publish flagmark-hydra to TestPyPI\n"
+            "    needs: build\n",
+        ),
+        _check_release_gate_order,
+        "batch 1 TestPyPI adapter publish jobs must wait for the core TestPyPI publish",
+    ),
+    (
+        "adapter-pypi-skips-core",
+        _mutate,
+        (
+            "  publish-pypi-hydra:\n"
+            "    name: publish flagmark-hydra to PyPI\n"
+            "    needs: publish-pypi\n",
+            "  publish-pypi-hydra:\n"
+            "    name: publish flagmark-hydra to PyPI\n"
+            "    needs: verify-testpypi-batch3\n",
+        ),
+        _check_release_gate_order,
+        "batch 1 PyPI adapter publish jobs must wait for the core PyPI publish",
+    ),
+    (
+        "core-pypi-skips-testpypi-verify",
+        _mutate,
+        (
+            "  publish-pypi:\n"
+            "    name: publish to PyPI\n"
+            "    needs: verify-testpypi-batch3\n",
+            "  publish-pypi:\n"
+            "    name: publish to PyPI\n"
+            "    needs: verify-testpypi-batch2\n",
+        ),
+        _check_release_gate_order,
+        "publish-pypi must wait for every TestPyPI batch to finish and verify: "
+        "verify-testpypi-batch3",
+    ),
+    (
+        "verify-testpypi-misses-adapter",
+        _mutate,
+        ("      - publish-testpypi-wandb\n", ""),
+        _check_release_gate_order,
+        "verify-testpypi-batch3 must need every publish job in batch 3",
+    ),
+    (
+        "verify-pypi-misses-adapter",
+        _mutate,
+        ("      - publish-pypi-wandb\n", ""),
+        _check_release_gate_order,
+        "verify-pypi-batch3 must need every publish job in batch 3",
+    ),
+    (
+        "testpypi-batch2-skips-batch1-gate",
+        _mutate,
+        (
+            "  publish-testpypi-tensorboard:\n"
+            "    name: publish flagmark-tensorboard to TestPyPI\n"
+            "    needs: verify-testpypi-batch1\n",
+            "  publish-testpypi-tensorboard:\n"
+            "    name: publish flagmark-tensorboard to TestPyPI\n"
+            "    needs: publish-testpypi\n",
+        ),
+        _check_release_gate_order,
+        "TestPyPI batch 2 publish jobs must wait for verify-testpypi-batch1: "
+        "publish-testpypi-tensorboard",
+    ),
+    (
+        "testpypi-batch3-skips-batch2-gate",
+        _mutate,
+        (
+            "  publish-testpypi-lightning:\n"
+            "    name: publish flagmark-lightning to TestPyPI\n"
+            "    needs: verify-testpypi-batch2\n",
+            "  publish-testpypi-lightning:\n"
+            "    name: publish flagmark-lightning to TestPyPI\n"
+            "    needs: verify-testpypi-batch1\n",
+        ),
+        _check_release_gate_order,
+        "TestPyPI batch 3 publish jobs must wait for verify-testpypi-batch2: "
+        "publish-testpypi-lightning",
+    ),
+    (
+        "pypi-batch2-skips-batch1-gate",
+        _mutate,
+        (
+            "  publish-pypi-tensorboard:\n"
+            "    name: publish flagmark-tensorboard to PyPI\n"
+            "    needs: verify-pypi-batch1\n",
+            "  publish-pypi-tensorboard:\n"
+            "    name: publish flagmark-tensorboard to PyPI\n"
+            "    needs: verify-testpypi-batch3\n",
+        ),
+        _check_release_gate_order,
+        "PyPI batch 2 publish jobs must wait for verify-pypi-batch1: "
+        "publish-pypi-tensorboard",
+    ),
+    (
+        "pypi-batch3-skips-batch2-gate",
+        _mutate,
+        (
+            "  publish-pypi-lightning:\n"
+            "    name: publish flagmark-lightning to PyPI\n"
+            "    needs: verify-pypi-batch2\n",
+            "  publish-pypi-lightning:\n"
+            "    name: publish flagmark-lightning to PyPI\n"
+            "    needs: verify-pypi-batch1\n",
+        ),
+        _check_release_gate_order,
+        "PyPI batch 3 publish jobs must wait for verify-pypi-batch2: "
+        "publish-pypi-lightning",
+    ),
+    (
+        "pypi-batch1-skips-testpypi-batch2",
+        _mutate,
+        (
+            "  publish-pypi:\n"
+            "    name: publish to PyPI\n"
+            "    needs: verify-testpypi-batch3\n",
+            "  publish-pypi:\n"
+            "    name: publish to PyPI\n"
+            "    needs: verify-testpypi-batch2\n",
+        ),
+        _check_release_gate_order,
+        "publish-pypi must wait for every TestPyPI batch to finish and verify: "
+        "verify-testpypi-batch3",
     ),
 ]
 
