@@ -17,7 +17,9 @@ scratch copy with one defense removed and prove that the pin fails.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
@@ -1701,10 +1703,28 @@ def _check_execution_metadata(path: Path = WORKFLOW) -> None:
         )
 
 
+def _workflow_bash() -> str | None:
+    if os.name == "nt":
+        candidates = []
+        git = shutil.which("git")
+        if git:
+            candidates.append(Path(git).resolve().parent.parent / "bin" / "bash.exe")
+        program_files = os.environ.get("ProgramFiles")
+        if program_files:
+            candidates.append(Path(program_files) / "Git" / "bin" / "bash.exe")
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+        return None
+    return shutil.which("bash")
+
+
 def _check_run_scripts_are_valid_bash(path: Path = WORKFLOW) -> None:
     workflow, _ = _load(path)
     jobs = workflow.get("jobs")
     assert isinstance(jobs, dict), "workflow has no jobs mapping"
+    bash = _workflow_bash()
+    assert bash is not None, "no bash executable is available for workflow syntax checks"
     count = 0
     for job_name, job in jobs.items():
         for index, step in enumerate(_steps(job)):
@@ -1715,15 +1735,15 @@ def _check_run_scripts_are_valid_bash(path: Path = WORKFLOW) -> None:
                 f"{job_name} step {index} must have a string run body"
             )
             completed = subprocess.run(
-                ["bash", "-n"],
-                input=body,
+                [bash, "-n"],
+                input=body.encode("utf-8"),
                 capture_output=True,
-                text=True,
                 check=False,
             )
+            stderr = completed.stderr.decode("utf-8", errors="replace").strip()
             assert completed.returncode == 0, (
                 f"{job_name} step {index} {step.get('name')!r} fails bash -n: "
-                f"{completed.stderr.strip()}"
+                f"{stderr}"
             )
             count += 1
     assert count == len(RUN_SCRIPT_SHA256), (
