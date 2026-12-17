@@ -285,8 +285,16 @@ def test_readme_has_the_six_front_door_elements_and_migration_note():
         assert page in README
     # 6. Minimal experiment and workspace examples with honest output.
     assert "flagmark experiment validate /tmp/flagmark-example" in README
+    assert "flagmark workspace validate /tmp/flagmark-workspace-example" in README
     assert "flagmark workspace validate examples/workspace-study" in README
     assert "OK: exit 0" in README
+    assert (
+        "https://github.com/shihaab453/flagmark/releases/download/v0.2.0a1/"
+        "flagmark-demo-0.2.0a1.tar.gz"
+    ) in README
+    assert "Invoke-WebRequest" in README
+    assert "cp -r examples/generic-experiment /tmp/flagmark-demo" not in README
+    assert "Copy-Item -Recurse examples\\generic-experiment" not in README
     # Compatibility note required by the migration.
     assert MIGRATION_NOTE in README
     assert MIGRATION_NOTE in MANIFEST_REFERENCE
