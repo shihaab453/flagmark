@@ -16,18 +16,21 @@ loads model weights.
 
 ## See it catch a mismatch
 
-Copy the small example, validate it, change one recorded metric, and validate
-again:
+Install the pinned core first ([Install](#install)), then download the small
+example archive, validate it, change one recorded metric, and validate again.
+The archive works with a pip-only install and needs no repository checkout:
 
 ```bash
-cp -r examples/generic-experiment /tmp/flagmark-demo
-flagmark experiment validate /tmp/flagmark-demo
+curl -L -o /tmp/flagmark-demo.tar.gz \
+  https://github.com/shihaab453/flagmark/releases/download/v0.2.0a1/flagmark-demo-0.2.0a1.tar.gz
+tar -xzf /tmp/flagmark-demo.tar.gz -C /tmp
+flagmark experiment validate /tmp/flagmark-example
 ```
 
 Output:
 
 ```text
-Checking /tmp/flagmark-demo/runevidence.json
+Checking /tmp/flagmark-example/runevidence.json
 OK: 0 errors, 0 warnings (exit 0)
 ```
 
@@ -35,14 +38,14 @@ Change the tuned run's recorded accuracy from `1.0` to `0.75`, then rerun the
 same command:
 
 ```bash
-python -c 'from pathlib import Path; p = Path("/tmp/flagmark-demo/runs/tuned/metrics.json"); p.write_text(p.read_text().replace("\"accuracy\": 1.0", "\"accuracy\": 0.75"))'
-flagmark experiment validate /tmp/flagmark-demo
+python -c 'from pathlib import Path; p = Path("/tmp/flagmark-example/runs/tuned/metrics.json"); p.write_text(p.read_text().replace("\"accuracy\": 1.0", "\"accuracy\": 0.75"))'
+flagmark experiment validate /tmp/flagmark-example
 ```
 
-Output (captured from a run on a checkout):
+Output (captured from the published `0.2.0a1` package):
 
 ```text
-Checking /tmp/flagmark-demo/runevidence.json
+Checking /tmp/flagmark-example/runevidence.json
 ERROR hash-mismatch [tuned-metrics]: Artifact 'tuned-metrics' changed since it was recorded: sha256 33fa63b7a5ac... recorded, faa3e97e6acf... on disk. Size also changed: 76 -> 77 bytes.
       hint: If the change is intended, accept it with `runevidence rehash <folder> tuned-metrics`; otherwise restore the original file.
 ERROR result-value-mismatch [tuned-accuracy]: Result 'tuned-accuracy' (test_accuracy) records 1.0 but runs/tuned/metrics.json at /eval/accuracy contains 0.75
@@ -60,9 +63,14 @@ result or artifact. If the change was intended, `flagmark experiment rehash`
 accepts selected new bytes and refreshes supported recorded values; re-read the
 reported claims again, because their wording may no longer be true.
 
-On Windows PowerShell, replace the copy and edit commands with
-`Copy-Item -Recurse examples\generic-experiment $env:TEMP\flagmark-demo` and a
-text edit of `runs\tuned\metrics.json` changing `1.0` to `0.75`.
+On Windows PowerShell, download and extract with
+`Invoke-WebRequest -Uri https://github.com/shihaab453/flagmark/releases/download/v0.2.0a1/flagmark-demo-0.2.0a1.tar.gz -OutFile $env:TEMP\flagmark-demo.tar.gz`
+and `tar -xzf $env:TEMP\flagmark-demo.tar.gz -C $env:TEMP`, validate
+`$env:TEMP\flagmark-example`, and edit `runs\tuned\metrics.json` changing
+`1.0` to `0.75`.
+
+From a repository checkout, `examples/generic-experiment` is the same folder
+as `flagmark-example` in the archive.
 
 ## Install
 
@@ -181,10 +189,10 @@ Documentation:
 
 ## The two `flagmark` scopes
 
-One experiment folder uses `flagmark experiment`:
+One experiment folder uses `flagmark experiment` (the `flagmark-example` folder
+from the demo archive above):
 
 ```bash
-cp -r examples/generic-experiment /tmp/flagmark-example
 flagmark experiment validate /tmp/flagmark-example
 ```
 
@@ -193,7 +201,14 @@ Checking /tmp/flagmark-example/runevidence.json
 OK: 0 errors, 0 warnings (exit 0)
 ```
 
-Several experiment folders in a workspace use `flagmark workspace`:
+Several experiment folders in a workspace use `flagmark workspace` (the
+`flagmark-workspace-example` folder from the same archive):
+
+```bash
+flagmark workspace validate /tmp/flagmark-workspace-example
+```
+
+From a repository checkout, the same workspace lives at `examples/workspace-study`:
 
 ```bash
 flagmark workspace validate examples/workspace-study
