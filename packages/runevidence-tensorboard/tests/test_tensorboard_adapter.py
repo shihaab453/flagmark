@@ -253,14 +253,14 @@ def _res_id(run_id: str, artifact_id: str, tag: str, step: int, occurrence: int)
 
 def test_entry_point_version_and_dependencies():
     assert available_adapters()["tensorboard"] is TensorboardAdapter
-    assert __version__ == "0.2.0a1"
+    assert __version__ == "0.2.0a2"
     dist = distribution("flagmark-tensorboard")
-    assert dist.version == "0.2.0a1"
+    assert dist.version == "0.2.0a2"
     core_dependency = next(
         Requirement(raw) for raw in dist.requires or [] if Requirement(raw).name == "flagmark"
     )
     assert core_version in core_dependency.specifier
-    assert core_dependency.specifier.contains("0.2.0a1")
+    assert core_dependency.specifier.contains("0.2.0a2")
     assert not core_dependency.specifier.contains("0.3.0")
     assert not core_dependency.specifier.contains("0.3.0a1")
 
@@ -269,7 +269,7 @@ def test_entry_point_version_and_dependencies():
         for req in (dist.requires or [])
         if "extra" not in req.lower()
     ]
-    assert "flagmark>=0.2.0a1,<0.3.0" in base or "flagmark<0.3.0,>=0.2.0a1" in base
+    assert "flagmark>=0.2.0a2,<0.3.0" in base or "flagmark<0.3.0,>=0.2.0a2" in base
     assert not any(
         req.startswith(("tensorflow", "tensorboard", "protobuf", "google-crc32c")) for req in base
     )

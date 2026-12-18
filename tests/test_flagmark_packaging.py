@@ -16,7 +16,7 @@ from pathlib import Path
 import runevidence
 
 REPO = Path(__file__).resolve().parents[1]
-VERSION = "0.2.0a1"
+VERSION = "0.2.0a2"
 
 CORE_SCRIPTS = {
     "runevidence": "runevidence.cli:main",
@@ -119,7 +119,7 @@ def test_every_adapter_requires_the_flagmark_range_and_keeps_its_other_deps():
     for tool in ADAPTERS:
         dependencies = _adapter_project(tool)["dependencies"]
         assert isinstance(dependencies, list)
-        assert dependencies[0] == "flagmark>=0.2.0a1,<0.3.0"
+        assert dependencies[0] == "flagmark>=0.2.0a2,<0.3.0"
         assert dependencies[1:] == ADAPTER_EXTRA_DEPS[tool]
         assert not any(
             str(dep).split(";")[0].strip().lower().startswith("runevidence")
@@ -154,7 +154,7 @@ def test_dunder_versions_match_pyproject_versions(monkeypatch):
         assert module.__version__ == _adapter_project(tool)["version"] == VERSION
 
 
-def test_flagmark_cli_version_prints_flagmark_0_2_0a1():
+def test_flagmark_cli_version_prints_flagmark_0_2_0a2():
     completed = subprocess.run(
         [sys.executable, "-m", "runevidence.flagmark_cli", "--version"],
         cwd=REPO,

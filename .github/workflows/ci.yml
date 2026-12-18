@@ -430,7 +430,7 @@ jobs:
                   ensure(canonicalize_name(msg["Name"]) == canonicalize_name(project["name"]), f"{key} {label} metadata name")
                   ensure(canonicalize_name(msg["Name"]) == canonicalize_name(expected_distribution), f"{key} {label} metadata name does not match SPECS distribution")
                   ensure(msg["Version"] == project["version"], f"{key} {label} metadata version")
-                  ensure(msg["Version"] == "0.2.0a1", f"{key} {label} metadata version pin")
+                  ensure(msg["Version"] == "0.2.0a2", f"{key} {label} metadata version pin")
                   ensure(msg["Requires-Python"] == project["requires-python"], f"{key} {label} Requires-Python")
                   ensure(msg["License-Expression"] == project["license"], f"{key} {label} license")
                   ensure("LICENSE" in msg.get_all("License-File", []), f"{key} {label} license file")
@@ -444,11 +444,11 @@ jobs:
                   ensure(needed <= reqnames and "pytest" in reqnames, f"{key} {label} missing runtime or dev dependencies")
                   ensure("runevidence" not in reqnames, f"{key} {label} still requires the old runevidence distribution")
                   if key == "core":
-                      ensure(project["version"] == "0.2.0a1", f"{key} {label} core version pin")
+                      ensure(project["version"] == "0.2.0a2", f"{key} {label} core version pin")
                   else:
                       with (ROOT / "pyproject.toml").open("rb") as fp:
                           core_version = tomli.load(fp)["project"]["version"]
-                      ensure(core_version == "0.2.0a1", f"{key} {label} core version pin")
+                      ensure(core_version == "0.2.0a2", f"{key} {label} core version pin")
                       # ensure(), not assert: this check must also run under python -O.
                       ensure(any(canonicalize_name(r.name) == "flagmark" and core_version in r.specifier for r in reqs), f"{key} {label} core version outside adapter requirement")
               import configparser
@@ -562,9 +562,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(v/bin/runevidence --version)" = "runevidence 0.2.0a1"
+          test "$(v/bin/runevidence --version)" = "runevidence 0.2.0a2"
           v/bin/rungraph --help > /dev/null
-          test "$(v/bin/flagmark --version)" = "flagmark 0.2.0a1"
+          test "$(v/bin/flagmark --version)" = "flagmark 0.2.0a2"
           v/bin/flagmark --help > /dev/null
           v/bin/flagmark experiment --help > /dev/null
           v/bin/flagmark workspace --help > /dev/null

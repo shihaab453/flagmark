@@ -3,4 +3,4 @@
 from .adapter import SacredAdapter
 
 __all__ = ["SacredAdapter"]
-__version__ = "0.2.0a1"
+__version__ = "0.2.0a2"

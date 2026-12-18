@@ -4,10 +4,10 @@ A [FlagMark](https://github.com/shihaab453/flagmark/blob/main/README.md) adapter
 `pd.DataFrame(history.history).to_csv("history.csv", index_label="epoch")`.
 
 The core distribution `flagmark` and the adapter distribution `flagmark-keras`
-are published on PyPI at `0.2.0a1`. Install both with explicit pins:
+are published on PyPI at `0.2.0a2`. Install both with explicit pins:
 
 ```bash
-pip install "flagmark==0.2.0a1" "flagmark-keras==0.2.0a1"
+pip install "flagmark==0.2.0a2" "flagmark-keras==0.2.0a2"
 ```
 
 Or from the root of a clone of this repository, install core and the adapter
@@ -20,7 +20,7 @@ flagmark experiment validate runs/
 ```
 
 The adapter distribution is `flagmark-keras` and requires
-`flagmark>=0.2.0a1,<0.3.0`. For a regular local install, install the local
+`flagmark>=0.2.0a2,<0.3.0`. For a regular local install, install the local
 core first, then the adapter: `pip install .` and
 `pip install ./packages/runevidence-keras`. The legacy `runevidence init` and
 `runevidence validate` commands remain supported with the same arguments and

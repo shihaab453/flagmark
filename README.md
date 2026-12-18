@@ -72,11 +72,10 @@ and `tar -xzf $env:TEMP\flagmark-demo.tar.gz -C $env:TEMP`, validate
 From a repository checkout, `examples/generic-experiment` is the same folder
 as `flagmark-example` in the archive.
 
-## Bulk authoring and claim review (unreleased candidate)
+## Bulk authoring and claim review
 
-The next candidate adds `flagmark experiment author-batch` for transactional multi-entry
-authoring, plus read-only `claim-review` and `assurance` reports. They are not in the published
-`0.2.0a1` package yet; install from a checkout to try them. The
+FlagMark 0.2.0a2 adds `flagmark experiment author-batch` for transactional multi-entry
+authoring, plus read-only `claim-review` and `assurance` reports. The
 [Celeste-RL tutorial](https://github.com/shihaab453/flagmark/blob/main/docs/tutorial-celeste-rl.md)
 builds a real public research fixture from five pinned Celeste-RL files with one batch command,
 then demonstrates stale claim prose after an intended metric change and declared-versus-verified
@@ -86,10 +85,10 @@ provenance pins.
 
 Prerequisite: Python 3.10 or newer and a terminal.
 
-Install the published `0.2.0a1` alpha from PyPI with an explicit pin:
+Install the published `0.2.0a2` alpha from PyPI with an explicit pin:
 
 ```bash
-pip install "flagmark==0.2.0a1"
+pip install "flagmark==0.2.0a2"
 flagmark --version
 ```
 
@@ -97,19 +96,19 @@ Optional adapters are separate `flagmark-*` distributions at the same version.
 Install one or more alongside the pinned core, for example:
 
 ```bash
-pip install "flagmark-mlflow==0.2.0a1"
+pip install "flagmark-mlflow==0.2.0a2"
 ```
 
 The full list of adapter pins:
 
 ```bash
-pip install "flagmark-hydra==0.2.0a1"
-pip install "flagmark-mlflow==0.2.0a1"
-pip install "flagmark-tensorboard==0.2.0a1"
-pip install "flagmark-sacred==0.2.0a1"
-pip install "flagmark-keras==0.2.0a1"
-pip install "flagmark-lightning==0.2.0a1"
-pip install "flagmark-wandb==0.2.0a1"
+pip install "flagmark-hydra==0.2.0a2"
+pip install "flagmark-mlflow==0.2.0a2"
+pip install "flagmark-tensorboard==0.2.0a2"
+pip install "flagmark-sacred==0.2.0a2"
+pip install "flagmark-keras==0.2.0a2"
+pip install "flagmark-lightning==0.2.0a2"
+pip install "flagmark-wandb==0.2.0a2"
 ```
 
 Alternatively, install from a checkout:
@@ -140,13 +139,13 @@ Adapters are separate packages in `packages/` (`runevidence-hydra`,
 `runevidence-keras`, `runevidence-lightning`, `runevidence-wandb`) and are
 published on PyPI as `flagmark-hydra`, `flagmark-mlflow`,
 `flagmark-tensorboard`, `flagmark-sacred`, `flagmark-keras`,
-`flagmark-lightning` and `flagmark-wandb` at `0.2.0a1`. There is deliberately
+`flagmark-lightning` and `flagmark-wandb` at `0.2.0a2`. There is deliberately
 no `all-adapters` extra: each adapter is installed with its own pin.
 
 Published alpha distributions: `flagmark`, `flagmark-hydra`,
 `flagmark-mlflow`, `flagmark-tensorboard`, `flagmark-sacred`,
 `flagmark-keras`, `flagmark-lightning` and `flagmark-wandb` are published on
-PyPI at `0.2.0a1`. The legacy `runevidence` distribution is local-only and
+PyPI at `0.2.0a2`. The legacy `runevidence` distribution is local-only and
 unpublished; it exists only in pre-rename checkouts or existing local wheels.
 The legacy `runevidence` and `rungraph` commands, the checkout `pip install .`
 (which produces `flagmark`) and the local adapter package paths remain
@@ -187,7 +186,7 @@ Documentation:
 - [Celeste-RL tutorial: bulk authoring a real research summary](https://github.com/shihaab453/flagmark/blob/main/docs/tutorial-celeste-rl.md)
 - [Authoring JSON files and transactional batch authoring](https://github.com/shihaab453/flagmark/blob/main/docs/authoring-files.md)
 - [Claim review and provenance assurance](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md)
-- [Release notes for 0.2.0a1](https://github.com/shihaab453/flagmark/blob/main/docs/release-notes-0.2.0a1.md)
+- [Release notes for 0.2.0a2](https://github.com/shihaab453/flagmark/blob/main/docs/release-notes-0.2.0a2.md)
 - [Migrating to FlagMark](https://github.com/shihaab453/flagmark/blob/main/docs/migration-to-flagmark.md)
 - [Manifest and schema reference, schemas 0.1 to 0.11](https://github.com/shihaab453/flagmark/blob/main/docs/manifest-and-schemas.md)
 - [Limits, platform behaviour, machine-readable output and non-goals](https://github.com/shihaab453/flagmark/blob/main/docs/limits-and-platform.md)

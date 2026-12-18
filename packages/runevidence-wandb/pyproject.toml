@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flagmark-wandb"
-version = "0.2.0a1"
+version = "0.2.0a2"
 description = "FlagMark adapter for local Weights & Biases summary folders (wandb-summary.json, config.yaml and wandb-metadata.json)."
 readme = "README.md"
 license = "Apache-2.0"
@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 # Reads W&B's local JSON/YAML files; the wandb package is not needed.
-dependencies = ["flagmark>=0.2.0a1,<0.3.0", "PyYAML>=6"]
+dependencies = ["flagmark>=0.2.0a2,<0.3.0", "PyYAML>=6"]
 
 [project.urls]
 Homepage = "https://github.com/shihaab453/flagmark"

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flagmark-lightning"
-version = "0.2.0a1"
+version = "0.2.0a2"
 description = "FlagMark adapter for PyTorch Lightning CSVLogger metrics."
 readme = "README.md"
 license = "Apache-2.0"
@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 # Reads CSV files; PyTorch Lightning is not needed.
-dependencies = ["flagmark>=0.2.0a1,<0.3.0"]
+dependencies = ["flagmark>=0.2.0a2,<0.3.0"]
 
 [project.urls]
 Homepage = "https://github.com/shihaab453/flagmark"

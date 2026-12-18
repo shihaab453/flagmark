@@ -12,11 +12,11 @@ open `artifact_uri`, or follow `artifact_location`.
 ## Install
 
 The core distribution `flagmark` and the adapter distribution
-`flagmark-mlflow` are published on PyPI at `0.2.0a1`. Install both with
+`flagmark-mlflow` are published on PyPI at `0.2.0a2`. Install both with
 explicit pins:
 
 ```
-pip install "flagmark==0.2.0a1" "flagmark-mlflow==0.2.0a1"
+pip install "flagmark==0.2.0a2" "flagmark-mlflow==0.2.0a2"
 flagmark experiment adapters        # should now list "mlflow"
 ```
 
@@ -29,7 +29,7 @@ flagmark experiment adapters        # should now list "mlflow"
 ```
 
 The adapter distribution is `flagmark-mlflow` and requires
-`flagmark>=0.2.0a1,<0.3.0`: it uses the plugin adapter API and stays within the
+`flagmark>=0.2.0a2,<0.3.0`: it uses the plugin adapter API and stays within the
 same minor release while core is pre-1.0. Installing both local paths lets pip
 satisfy that requirement from the clone. If core in that range is already
 installed, `pip install -e ./packages/runevidence-mlflow` is enough.

@@ -8,4 +8,4 @@ Installed, it registers itself as ``mlflow``:
 from .adapter import MlflowAdapter
 
 __all__ = ["MlflowAdapter"]
-__version__ = "0.2.0a1"
+__version__ = "0.2.0a2"

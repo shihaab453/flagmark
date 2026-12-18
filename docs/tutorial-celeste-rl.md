@@ -4,19 +4,17 @@ This tutorial builds a FlagMark experiment from five public Celeste-RL aggregate
 files, authors 7 runs, 17 results and 3 claims with one `author-batch` command, and then walks
 through an intended metric change, stale claim prose and an honest provenance assurance report.
 
-> **Candidate checkout documentation.** `author-batch`, `claim-review` and `assurance` are in
-> this candidate checkout only, not in the published `flagmark==0.2.0a1` package on PyPI. No
-> version bump has been approved yet, so installing from this checkout still reports
-> `flagmark 0.2.0a1`; use the checkout install below rather than `pip install flagmark==0.2.0a1`.
+> **FlagMark 0.2.0a2.** `author-batch`, `claim-review` and `assurance` are included in the
+> published `flagmark==0.2.0a2` package. Install into a fresh environment and check the version:
 >
 > ```bash
-> python -m venv /tmp/flagmark-candidate-venv
-> /tmp/flagmark-candidate-venv/bin/pip install .
-> export PATH="/tmp/flagmark-candidate-venv/bin:$PATH"
-> flagmark --version    # prints flagmark 0.2.0a1 from this candidate checkout
+> python -m venv /tmp/flagmark-tutorial-venv
+> /tmp/flagmark-tutorial-venv/bin/pip install "flagmark==0.2.0a2"
+> export PATH="/tmp/flagmark-tutorial-venv/bin:$PATH"
+> flagmark --version    # prints flagmark 0.2.0a2
 > ```
 
-The tutorial was run on Linux with Python 3.12 from a clean candidate-wheel install. Windows
+The tutorial was run on Linux with Python 3.12 from a clean wheel install. Windows
 PowerShell paths and commands are not tested in this programme; translate `/tmp/...` paths and
 use `python -m venv`, `.\venv\Scripts\Activate.ps1` and `flagmark` the same way.
 
