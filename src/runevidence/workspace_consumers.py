@@ -1135,3 +1135,91 @@ def _runs_json_stream(
         encode_chunks=_encode_workspace_runs_json_chunks,
     )
     return 0
+
+
+_REPORT_TEXT_CLAIM = 200
+
+
+def _report_text(value: object, limit: int = _REPORT_TEXT_CLAIM) -> str:
+    if isinstance(value, (dict, list)):
+        escaped = json.dumps(value, ensure_ascii=True)
+    else:
+        escaped = json.dumps(str(value), ensure_ascii=True)[1:-1]
+    if len(escaped) > limit:
+        escaped = escaped[:limit] + "..."
+    return escaped
+
+
+def _run_text_lines(
+    row: dict[str, Any],
+    *,
+    include_metadata: bool = False,
+    include_summaries: bool = False,
+) -> list[str]:
+    """The workspace text lines for one run row, in the delivered format."""
+    name = f" ({row['name']})" if row["name"] else ""
+    lines = [
+        f"  {row['member']} / {row['run']}{name}: "
+        f"{row['counts']['artifacts']} artifacts, {row['counts']['results']} results"
+    ]
+    if row["params"]:
+        lines.append(f"    params: {_report_text(row['params'], 240)}")
+    if row["conditions"] is not None:
+        lines.append(f"    conditions: {_report_text(row['conditions'], 240)}")
+    if row["started_at"]:
+        lines.append(f"    started: {_report_text(row['started_at'], 80)}")
+    if include_metadata:
+        lines.append(f"    metadata: {_report_text(row['metadata'], 240)}")
+    if include_summaries and row.get("summaries"):
+        lines.append(f"    summaries: {_report_text(row['summaries'], 240)}")
+    return lines
+
+
+def _runs_text_stream(
+    root,
+    members,
+    member: Optional[str] = None,
+    *,
+    include_metadata: bool = False,
+    include_summaries: bool = False,
+    out=None,
+) -> int:
+    """Render workspace run text lines in one member pass, then write them.
+
+    Members are read and parsed in declaration order. Each run row is rendered
+    to its delivered text lines during its member pass, the row and payload
+    references are released, and only the stable ``(member, run)`` sort key and
+    rendered lines are retained until the sorted header and lines are written
+    at the end.
+    """
+    from .run_inventory import inventory_rows
+
+    stream = sys.stdout if out is None else out
+    entries: list[tuple[tuple[str, str], list[str]]] = []
+    for item, manifest in _streamed_manifests(root, members):
+        if member is not None and item.member.id != member:
+            del manifest, item
+            continue
+        member_id = item.member.id
+        rows = inventory_rows(
+            manifest,
+            member=member_id,
+            include_metadata=include_metadata,
+            include_summaries=include_summaries,
+        )
+        del manifest, item
+        for row in rows:
+            lines = _run_text_lines(
+                row,
+                include_metadata=include_metadata,
+                include_summaries=include_summaries,
+            )
+            entries.append(((row["member"], row["run"]), lines))
+            del row
+        del rows
+    entries.sort(key=lambda entry: entry[0])
+    stream.write(f"Runs ({len(entries)}):\n")
+    for _key, lines in entries:
+        for line in lines:
+            stream.write(f"{line}\n")
+    return 0

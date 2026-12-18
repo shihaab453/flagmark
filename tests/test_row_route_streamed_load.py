@@ -356,16 +356,30 @@ if _alias:
     manifest_module.parse_manifest_source = _alias_parse
     run_inventory_module.summarize_metadata = _alias_summarize
     run_inventory_module.inventory_rows = _alias_inventory_rows
-    _alias_arguments = [
-        "runs",
-        str(_alias_root),
-        "--metadata",
-        "--summaries",
-    ]
-    if _alias_route != "text":
-        _alias_arguments.append("--json")
     gc.disable()
-    _code = cli_module.main(_alias_arguments)
+    if _alias_route == "streamed":
+        from runevidence.workspace import _load_workspace_core
+
+        _alias_workspace_root, _alias_path, _alias_doc, _alias_members = (
+            _load_workspace_core(Path(_alias_root))
+        )
+        consumers_module._runs_streamed(
+            _alias_workspace_root,
+            _alias_members,
+            include_metadata=True,
+            include_summaries=True,
+        )
+        _code = 0
+    else:
+        _alias_arguments = [
+            "runs",
+            str(_alias_root),
+            "--metadata",
+            "--summaries",
+        ]
+        if _alias_route != "text":
+            _alias_arguments.append("--json")
+        _code = cli_module.main(_alias_arguments)
     gc.enable()
     live_after = {}
     for kind, ref in _alias_refs:
@@ -899,8 +913,8 @@ def test_runs_json_releases_member_payloads_before_the_next_parse(tmp_path):
     }, counts["alias_tracked"]
 
 
-def test_runs_json_release_pin_detects_text_route_retention(tmp_path):
-    """Negative control: the retaining text route keeps all four kinds live."""
+def test_runs_text_releases_member_payloads_before_the_next_parse(tmp_path):
+    """No earlier params, metadata, conditions or summaries survive to the next parse."""
     root = tmp_path / "fixture"
     _reset(root)
     _rows_fixture(root, SCENARIO_ROWS)
@@ -912,6 +926,33 @@ def test_runs_json_release_pin_detects_text_route_retention(tmp_path):
         forbid_load=True,
         alias=True,
         alias_route="text",
+    )
+    assert result.returncode == 0, result.stderr
+    counts = result.counts
+    assert counts["entry_live"] == [0] * SCENARIO_ROWS, counts["entry_live"]
+    assert counts["alias_earlier_live"] == [{} for _ in range(SCENARIO_ROWS)], counts
+    assert counts["alias_after_live"] == {}, counts
+    assert counts["alias_tracked"] == {
+        "params": SCENARIO_ROWS,
+        "metadata": SCENARIO_ROWS,
+        "conditions": SCENARIO_ROWS,
+        "summaries": SCENARIO_ROWS,
+    }, counts["alias_tracked"]
+
+
+def test_runs_streamed_negative_control_detects_retention(tmp_path):
+    """Negative control: the retaining ``_runs_streamed`` keeps all four kinds live."""
+    root = tmp_path / "fixture"
+    _reset(root)
+    _rows_fixture(root, SCENARIO_ROWS)
+    result = _invoke(
+        REPO,
+        ["runs", str(root), "--metadata", "--summaries"],
+        root=root,
+        count_path=tmp_path / "counts-alias-streamed.json",
+        forbid_load=True,
+        alias=True,
+        alias_route="streamed",
     )
     assert result.returncode == 0, result.stderr
     counts = result.counts
@@ -1133,6 +1174,8 @@ def test_one_latest_rows_call_site_is_the_row_seam():
         "_runs_streamed",
         "_runs_json_rows",
         "_runs_json_stream",
+        "_runs_text_stream",
+        "_run_text_lines",
     ):
         assert not _calls(_function(source, name), "_latest_rows"), name
     for name in (
@@ -1161,6 +1204,8 @@ def test_every_streamed_route_shares_the_row_builder_and_seam():
         assert len(_calls(_function(source, name), "_stream_rows")) == 1, name
     assert len(_calls(_function(source, "_runs_streamed"), "_finalize_rows")) == 0
     assert len(_calls(_function(source, "_runs_json_stream"), "_finalize_rows")) == 0
+    assert len(_calls(_function(source, "_runs_text_stream"), "_finalize_rows")) == 0
+    assert len(_calls(_function(source, "_runs_text_stream"), "_streamed_manifests")) == 1
 
 
 def test_matrix_cell_emission_has_one_generator_and_no_full_document_writer():
@@ -1391,6 +1436,7 @@ def test_cmd_runs_calls_the_private_runs_streams():
     assert len(names) == 1
     assert len(_calls(function, "_runs_streamed")) == 2
     assert len(_calls(function, "_runs_json_stream")) == 1
+    assert len(_calls(function, "_runs_text_stream")) == 1
     assert not _calls(function, "load_workspace")
     assert not _calls(function, "read_member_manifest")
     assert not _calls(function, "parse_manifest_source")
