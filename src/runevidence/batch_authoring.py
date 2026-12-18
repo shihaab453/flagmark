@@ -746,11 +746,7 @@ def plan_batch(
                 raise BatchAuthoringError(
                     f"result {ident!r} already exists with different content"
                 )
-            if locator is not None:
-                if artifact_id is None:
-                    raise BatchAuthoringError(
-                        f"result {ident!r} has a locator but no artifact_id"
-                    )
+            if artifact_id is not None:
                 if artifact_id not in final_artifacts:
                     raise BatchAuthoringError(
                         f"result {ident!r} artifact_id {artifact_id!r} is not in the final manifest"
@@ -758,7 +754,12 @@ def plan_batch(
                 artifact, data = _result_artifact_source(
                     entry, artifact_entries, artifact_bytes, existing_artifacts, root
                 )
-                _validate_locator(entry, artifact, data, root)
+                if locator is not None:
+                    _validate_locator(entry, artifact, data, root)
+            elif locator is not None:
+                raise BatchAuthoringError(
+                    f"result {ident!r} has a locator but no artifact_id"
+                )
             unchanged_counts["results"] += 1
             continue
         run_id = entry["run_id"]

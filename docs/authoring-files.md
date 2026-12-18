@@ -344,10 +344,10 @@ sorted canonically so output bytes do not depend on object-key order.
 Repeating a batch whose entire requested state already exists is a no-op: exit `0`, no write and
 no backup. Individual entries that already exist unchanged are counted in `unchanged`; an ID that
 exists with different content or in another section is refused instead of overwritten. Equality is
-JSON-type strict, so a boolean is not treated as equal to the number `1` or `0`. An unchanged
-result that has a locator is still re-verified against the current source artifact before the
-batch is accepted, and a changed source file is therefore a conflict refusal, never silently
-accepted.
+JSON-type strict, so a boolean is not treated as equal to the number `1` or `0`, and `1` is not
+`1.0`. An unchanged result that names an artifact is still re-verified against the current source
+artifact before the batch is accepted (including a locator value check when it has a locator),
+and a changed or missing source file is therefore a conflict refusal, never silently accepted.
 
 `--dry-run` reports the proposed additions and counts and writes nothing. `--json` emits one stable
 document:

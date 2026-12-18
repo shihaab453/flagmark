@@ -607,3 +607,44 @@ def test_batch_rechecks_unchanged_result_locator_against_current_source(tmp_path
     out = capsys.readouterr().out
     assert "bytes do not match its recorded sha256" in out
     assert (root / MANIFEST).read_bytes() == before
+
+def test_batch_rechecks_unchanged_locatorless_result_artifact(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    batch = base_batch()
+    batch["results"].append({
+        "id": "report-note",
+        "run_id": "run-a",
+        "name": "report_note",
+        "value": 1,
+        "artifact_id": "report",
+    })
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 0
+    capsys.readouterr()
+    before = (root / MANIFEST).read_bytes()
+    resubmit = {
+        "format": BATCH_FORMAT,
+        "results": [{
+            "id": "report-note",
+            "run_id": "run-a",
+            "name": "report_note",
+            "value": 1,
+            "artifact_id": "report",
+        }],
+        "evidence": [{
+            "id": "claim-report-late",
+            "claim": "The report note is recorded.",
+            "supports": ["report-note"],
+            "contradicts": [],
+        }],
+    }
+    report = root / "docs" / "report.md"
+    report.write_text("changed report\n", encoding="utf-8")
+    assert main(["author-batch", str(root), "--file", write_batch(root, resubmit)]) == 2
+    assert "bytes do not match its recorded sha256" in capsys.readouterr().out
+    assert (root / MANIFEST).read_bytes() == before
+    report.write_text("report\n", encoding="utf-8")
+    report.unlink()
+    assert main(["author-batch", str(root), "--file", write_batch(root, resubmit)]) == 2
+    out = capsys.readouterr().out
+    assert "does not exist" in out or "missing" in out
+    assert (root / MANIFEST).read_bytes() == before
