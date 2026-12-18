@@ -1237,12 +1237,22 @@ def _resolve_expected_lines(mutations) -> dict[int, str]:
     assertion would sit on different lines in their separate texts: one
     assertion cannot prove two separate bites, and a reordered table can put the
     same text on two different lines, which the line check alone would pass.
+    Duplicate labels are refused too, because the resolved-line map maps each
+    line to one label and a repeated label would silently overwrite an earlier
+    entry when the caller reverses that map.
     """
     test_text = _read_target_text(REPO_ROOT / TEST, TEST, role="assertion file")
     resolved: dict[int, str] = {}
     named: dict[str, str] = {}
+    labels: set[str] = set()
     for mutation in mutations:
         label, relative, _, _, _, expected = mutation
+        if label in labels:
+            raise HarnessError(
+                f"duplicate mutation label {label!r}; each mutation needs its "
+                "own label"
+            )
+        labels.add(label)
         _, written = _mutated_bytes(mutation)
         text = written.decode("utf-8") if relative == TEST else test_text
         line = _line_in_text(text, expected, TEST.name)
