@@ -101,7 +101,7 @@ from .db_import import (
     PublicationUncertain,
     import_sqlite,
 )
-from .run_inventory import format_runs, runs_manifest
+from .run_inventory import _write_runs_json_document, format_runs, runs_manifest
 from .run_details import RunDetailsError, run_details, format_run_details
 from .run_claim import ClaimDetailsError, claim_details, format_claim_details
 from .run_lineage import LineageError, claim_lineage, format_claim_lineage
@@ -708,6 +708,39 @@ def cmd_db_import(args: argparse.Namespace) -> int:
     return EXIT_INVALID
 
 
+_SINGLE_RUNS_ENCODER = json.JSONEncoder(
+    ensure_ascii=True, allow_nan=False, indent=2, sort_keys=False
+)
+
+
+def _encode_runs_json(value) -> str:
+    """The single-manifest runs emitter's existing encoder flags, for header scalars."""
+    return _SINGLE_RUNS_ENCODER.encode(value)
+
+
+def _encode_runs_json_chunks(value):
+    """Yield one row's encoded chunks with the single-manifest encoder flags."""
+    return _SINGLE_RUNS_ENCODER.iterencode(value)
+
+
+def _write_runs_json(data: dict) -> None:
+    stream = sys.stdout
+    _write_runs_json_document(
+        stream,
+        header=(
+            ("format", data["format"]),
+            ("version", data["version"]),
+            ("manifest", data["manifest"]),
+            ("metadata", data["metadata"]),
+            ("summaries", data["summaries"]),
+        ),
+        rows=data["runs"],
+        exit_code=data["exit_code"],
+        encode=_encode_runs_json,
+        encode_chunks=_encode_runs_json_chunks,
+    )
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     """List recorded runs without reading any artifact."""
     loaded = _load_or_report(args.path, args.json)
@@ -720,7 +753,7 @@ def cmd_runs(args: argparse.Namespace) -> int:
         include_summaries=args.summaries,
     )
     if args.json:
-        print(json.dumps(data, indent=2, ensure_ascii=True, allow_nan=False))
+        _write_runs_json(data)
     else:
         print(format_runs(data))
     return EXIT_OK

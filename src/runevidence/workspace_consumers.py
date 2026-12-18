@@ -922,3 +922,100 @@ def _runs_streamed(
         del manifest, item
     rows.sort(key=lambda row: (row["member"], row["run"]))
     return _runs_envelope(rows, member, include_metadata, include_summaries)
+
+
+_WORKSPACE_RUNS_ENCODER = json.JSONEncoder(
+    ensure_ascii=True, allow_nan=True, indent=2, sort_keys=False
+)
+
+
+def _encode_workspace_runs_json(value: Any) -> str:
+    """The workspace runs emitter's existing encoder flags, for header scalars."""
+    return _WORKSPACE_RUNS_ENCODER.encode(value)
+
+
+def _encode_workspace_runs_json_chunks(value: Any):
+    """Yield one row's encoded chunks with the workspace encoder flags."""
+    return _WORKSPACE_RUNS_ENCODER.iterencode(value)
+
+
+def _runs_json_rows(
+    root,
+    members,
+    member: Optional[str] = None,
+    *,
+    include_metadata: bool = False,
+    include_summaries: bool = False,
+):
+    """Yield one member's run rows, in sorted member and run order.
+
+    Members are read and parsed in sorted member-ID order, and each member's
+    rows are sorted by run ID before emission. Each member's model, source
+    bytes, rows and payload references are dropped before the next parse.
+    """
+    from .manifest import ManifestLoadError, parse_manifest_source
+    from .run_inventory import inventory_rows
+    from .workspace import read_member_manifest
+
+    for member_id in sorted(members):
+        item = members[member_id]
+        source = None
+        digest = None
+        try:
+            source, digest = read_member_manifest(root, item)
+            manifest = parse_manifest_source(item.manifest_path, source).manifest
+        except (ManifestLoadError, OSError, ValueError):
+            del source, digest, item
+            continue
+        if member is not None and member_id != member:
+            del manifest, source, digest, item
+            continue
+        rows = inventory_rows(
+            manifest,
+            member=member_id,
+            include_metadata=include_metadata,
+            include_summaries=include_summaries,
+        )
+        del manifest, source, digest, item
+        rows.sort(key=lambda row: row["run"])
+        for row in rows:
+            yield row
+            del row
+        del rows
+
+
+def _runs_json_stream(
+    root,
+    members,
+    member: Optional[str] = None,
+    *,
+    include_metadata: bool = False,
+    include_summaries: bool = False,
+    out=None,
+) -> int:
+    """Stream the workspace runs JSON envelope and return its exit code."""
+    from .run_inventory import _write_runs_json_document
+
+    stream = sys.stdout if out is None else out
+    rows = _runs_json_rows(
+        root,
+        members,
+        member,
+        include_metadata=include_metadata,
+        include_summaries=include_summaries,
+    )
+    _write_runs_json_document(
+        stream,
+        header=(
+            ("format", "rungraph-runs"),
+            ("version", "0.1"),
+            ("member", member),
+            ("metadata", include_metadata),
+            ("summaries", include_summaries),
+        ),
+        rows=rows,
+        exit_code=0,
+        encode=_encode_workspace_runs_json,
+        encode_chunks=_encode_workspace_runs_json_chunks,
+    )
+    return 0

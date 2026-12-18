@@ -106,6 +106,77 @@ def runs_manifest(
     }
 
 
+def _write_runs_json_document(
+    stream,
+    *,
+    header,
+    rows,
+    exit_code: int,
+    encode,
+    encode_chunks,
+) -> None:
+    """Write one runs envelope and its rows incrementally.
+
+    The layout matches one ``json.dumps(document, indent=2)`` call: fields in
+    header order, then ``"runs": []`` or each row encoded with the caller's
+    encoder at two-space indentation and shifted four spaces under the array,
+    then ``exit_code`` and one trailing newline. Header scalar fields are small
+    and use ``encode``; each row is consumed from the caller's incremental
+    chunk iterator ``encode_chunks(row)`` (for example
+    ``JSONEncoder.iterencode``), written chunk by chunk, and never built as a
+    whole-row string or a whole-row indented copy. A chunk with no newline is
+    written as-is without copying or replacing; only chunks containing a
+    newline receive the four-space continuation indent. One large scalar token
+    is still emitted by the encoder as one chunk, which is an accepted size
+    limit, not a bound. CPython's list encoder yields a separator and the
+    encoded item in one chunk, so a list-contained large scalar also takes the
+    newline-replace path and copies that chunk; this is disclosed next to the
+    single-token limit, not avoided. Each chunk, chunk iterator and row
+    reference is released before the next row is requested. The caller keeps
+    its own encoder flags and envelope fields. The explicit flush surfaces a
+    write or flush failure inside the route.
+    """
+    stream.write("{")
+    first = True
+    for key, value in header:
+        if not first:
+            stream.write(",")
+        stream.write("\n  ")
+        stream.write(encode(key))
+        stream.write(": ")
+        stream.write(encode(value))
+        first = False
+    if not first:
+        stream.write(",")
+    stream.write("\n  ")
+    stream.write(encode("runs"))
+    stream.write(": [")
+    first_row = True
+    for row in rows:
+        if not first_row:
+            stream.write(",")
+        stream.write("\n    ")
+        chunks = encode_chunks(row)
+        for chunk in chunks:
+            if "\n" in chunk:
+                stream.write(chunk.replace("\n", "\n    "))
+            else:
+                stream.write(chunk)
+            del chunk
+        del chunks, row
+        first_row = False
+    if not first_row:
+        stream.write("\n  ")
+    stream.write("]")
+    stream.write(",")
+    stream.write("\n  ")
+    stream.write(encode("exit_code"))
+    stream.write(": ")
+    stream.write(encode(exit_code))
+    stream.write("\n}\n")
+    stream.flush()
+
+
 def _shown(value: Any) -> str:
     return json.dumps(value, ensure_ascii=True, allow_nan=False)
 

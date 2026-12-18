@@ -36,6 +36,7 @@ from .workspace_consumers import (
     _leaderboard_streamed,
     _matrix_streamed,
     _report_data_core,
+    _runs_json_stream,
     _runs_streamed,
     _stats_streamed,
     compare_data,
@@ -706,6 +707,28 @@ def cmd_runs(args: argparse.Namespace) -> int:
         root, path, document, members = _load_workspace_core(Path(args.root))
     except WorkspaceError as exc:
         return _error("runs", "workspace", str(exc))
+    if args.json:
+        if args.member is not None and args.member not in members:
+            _runs_streamed(
+                root,
+                members,
+                args.member,
+                include_metadata=args.metadata,
+                include_summaries=args.summaries,
+            )
+            return _error("runs", "member", f"unknown member {args.member!r}")
+        try:
+            return _runs_json_stream(
+                root,
+                members,
+                args.member,
+                include_metadata=args.metadata,
+                include_summaries=args.summaries,
+            )
+        except WorkspaceError as exc:
+            # ``_main`` still catches WorkspaceError and would append an error
+            # envelope after partial bytes; a non-WorkspaceError cannot match it.
+            raise RuntimeError("runs stream failed after output began") from exc
     data = _runs_streamed(
         root,
         members,
@@ -715,9 +738,6 @@ def cmd_runs(args: argparse.Namespace) -> int:
     )
     if args.member is not None and args.member not in members:
         return _error("runs", "member", f"unknown member {args.member!r}")
-    if args.json:
-        _print_json(data)
-        return EXIT_OK
     print(f"Runs ({len(data['runs'])}):")
     for row in data["runs"]:
         name = f" ({row['name']})" if row["name"] else ""
