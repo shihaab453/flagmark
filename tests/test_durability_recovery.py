@@ -1611,6 +1611,53 @@ LINK_FIFO_PROMPT_SECONDS = 10
 
 
 @POSIX_ONLY
+def test_a_target_swapped_to_a_symlink_after_the_type_check_is_refused(
+    tmp_path, monkeypatch
+):
+    """A swap after lstat/stat cannot redirect the shared reader."""
+    module = _load_harness()
+    root, scratch = _isolate(module, tmp_path, monkeypatch)
+    target = root / "data.txt"
+    target.write_text("original\n", encoding="utf-8")
+    outside = root / "outside.txt"
+    outside.write_text("outside\n", encoding="utf-8")
+    real_open = os.open
+    real_read = Path.read_bytes
+    swapped = False
+
+    def swap_once():
+        nonlocal swapped
+        if not swapped:
+            swapped = True
+            target.unlink()
+            target.symlink_to(outside)
+
+    def swapping_open(path, flags, *args, **kwargs):
+        if Path(path) == target:
+            swap_once()
+        return real_open(path, flags, *args, **kwargs)
+
+    def swapping_read(self):
+        if Path(self) == target:
+            swap_once()
+        return real_read(self)
+
+    monkeypatch.setattr(module.os, "open", swapping_open)
+    monkeypatch.setattr(Path, "read_bytes", swapping_read)
+
+    try:
+        text = module._read_target_text(target, Path("data.txt"))
+    except module.HarnessError as raised:
+        assert swapped
+        assert "the mutation target data.txt cannot be opened safely" in str(raised)
+    else:
+        pytest.fail(f"reader accepted the swapped symlink content {text!r}")
+
+    assert target.is_symlink()
+    assert outside.read_text(encoding="utf-8") == "outside\n"
+
+
+@POSIX_ONLY
 @pytest.mark.parametrize("case", LINK_FIFO_CASES)
 def test_a_symlink_to_a_fifo_is_refused_before_the_read_can_block(case, tmp_path):
     """Pin the referent check of the shared reader with a link to a FIFO.
