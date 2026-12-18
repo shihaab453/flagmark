@@ -1515,8 +1515,10 @@ def _read_snapshot_parts(
     The delivered read-to-EOF behavior is used for every artifact except one
     raised by a kind-eligible TensorBoard locator. That branch sizes from
     ``os.fstat`` on the already-open descriptor, allocates once, truncates a
-    short read in place and applies the RFC section 5 race table. An over-cap
-    file is stream-hashed without retaining a snapshot."""
+    short read in place and applies the RFC section 5 race table. Both branches
+    retain that single ``bytearray`` directly and never copy it to ``bytes``,
+    so a successful read keeps one file-sized buffer rather than two. An
+    over-cap file is stream-hashed without retaining a snapshot."""
     if parts is None:
         return SnapshotRead("refused-path")
     limit = MAX_FILE_BYTES if cap is None else cap
@@ -1564,7 +1566,7 @@ def _read_snapshot_parts(
             return SnapshotRead("changed")
 
         snapshot = Snapshot(
-            data=None if over_cap else bytes(buffer),
+            data=None if over_cap else buffer,
             digest=digest.hexdigest(),
             size=total,
             over_cap=over_cap,
@@ -1656,11 +1658,12 @@ def _read_scan_parts(
     cap: int,
     total_cap: int,
     read_so_far: int,
-) -> tuple[str, Optional[bytes], int]:
+) -> tuple[str, Optional[bytes | bytearray], int]:
     """Read bounded bytes through the protected descriptor walk, without hashing.
 
-    Returns ``(state, data, size)``. ``data`` is the bytes read only for
-    ``ok``; ``size`` is always the number of bytes actually read, so the
+    Returns ``(state, data, size)``. ``data`` is the single buffer read only
+    for ``ok``, returned without a second immutable copy; ``size`` is always
+    the number of bytes actually read, so the
     caller can charge them against an invocation-wide budget. ``parts is None``
     is a refused spelling; any non-``ok`` walk state is returned under its own
     name. Containment is the descriptor walk alone, exactly as
@@ -1729,7 +1732,7 @@ def _read_scan_parts(
         if total != current.st_size:
             return "changed", None, total
         del buffer[total:]
-        return "ok", bytes(buffer), total
+        return "ok", buffer, total
     finally:
         _close_protected(opened)
 

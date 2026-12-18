@@ -248,6 +248,27 @@ def test_recorded_non_numeric_value_is_unsupported(tmp_path, value):
     )
 
 
+def test_csv_checker_passes_the_single_snapshot_buffer(tmp_path, monkeypatch):
+    """The checker hands the protected bytearray to CsvProfile without a copy."""
+    from runevidence.checks import results as results_module
+
+    root = tmp_path / "buffer"
+    _write(root, [_result(locator=_cell())])
+    seen = []
+    real_profile = results_module.CsvProfile
+
+    def capture(data, rows=None):
+        seen.append(data)
+        return real_profile(data, rows=rows)
+
+    monkeypatch.setattr(results_module, "CsvProfile", capture)
+    report = _report(root)
+
+    assert report.findings == []
+    assert len(seen) == 1
+    assert type(seen[0]) is bytearray
+
+
 def test_one_csv_cell_on_a_csv_artifact_never_enters_the_jsonl_prescan(tmp_path):
     data = b"metric\n1\n"
     _write(

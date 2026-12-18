@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 from pathlib import Path
 
@@ -297,9 +298,23 @@ def test_read_scan_parts_parses_a_file_exactly_at_the_cap(tmp_path: Path):
     state, data, size = _scan(tmp_path, cap=5)
 
     assert state == "ok"
-    assert isinstance(data, bytes)
+    assert type(data) is bytearray
     assert data == b"abcde"
     assert size == 5
+
+
+def test_read_snapshot_parts_returns_the_single_bytearray_buffer(tmp_path: Path):
+    (tmp_path / "f.bin").write_bytes(b"abcde")
+
+    read = file_checks._read_snapshot_parts(tmp_path, ("f.bin",), cap=5)
+
+    assert read.state == "ok"
+    assert read.snapshot is not None
+    assert type(read.snapshot.data) is bytearray
+    assert read.snapshot.data == b"abcde"
+    assert read.snapshot.digest == hashlib.sha256(b"abcde").hexdigest()
+    assert read.snapshot.size == 5
+    assert read.snapshot.over_cap is False
 
 
 def test_read_scan_parts_one_byte_over_the_cap_reads_nothing(

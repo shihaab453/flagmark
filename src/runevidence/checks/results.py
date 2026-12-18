@@ -269,7 +269,7 @@ class _LocatorValues:
 
     __slots__ = ("_data", "_document", "_document_error", "_jsonl", "_jsonl_error", "_lines")
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes | bytearray) -> None:
         self._data = data
         self._document: Any = _MISSING
         self._document_error: _Failure | None = None
@@ -1281,12 +1281,11 @@ def check_targeted_results(
     if csv_results:
         try:
             # One strict whole-file pass per artifact, retaining only the
-            # requested data-row offsets and the parsed header. The delivered
-            # profile takes bytes; a TensorBoard-raised snapshot is a bytearray,
-            # and this copy is bounded by the 50 MiB per-kind cap above.
-            csv_data = data if type(data) is bytes else bytes(data)
+            # requested data-row offsets and the parsed header. The profile
+            # reads the single snapshot buffer directly, whether it is bytes or
+            # the bytearray the protected reader returns.
             csv_profile = CsvProfile(
-                csv_data, rows=[result.locator.row for result in csv_results]
+                data, rows=[result.locator.row for result in csv_results]
             )
         except CsvProfileError:
             # Structural refusal affects only csv-cell results; jsonl/string
