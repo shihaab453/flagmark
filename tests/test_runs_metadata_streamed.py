@@ -1104,6 +1104,7 @@ class _BrokenPipeStream:
         self.fail_on = fail_on
         self.chunks: list[str] = []
         self.closed = False
+        self._fileno: int | None = None
 
     def write(self, text: str) -> int:
         if self.fail_on == "write":
@@ -1116,10 +1117,19 @@ class _BrokenPipeStream:
             raise BrokenPipeError("closed pipe")
 
     def fileno(self) -> int:
-        raise ValueError("no file descriptor")
+        if self._fileno is None:
+            self._fileno = os.open(os.devnull, os.O_WRONLY)
+        return self._fileno
+
+    def isatty(self) -> bool:
+        return False
 
     def close(self) -> None:
         self.closed = True
+        if self._fileno is not None:
+            fd = self._fileno
+            self._fileno = None
+            os.close(fd)
 
     def reconfigure(self, **kwargs) -> None:
         pass
