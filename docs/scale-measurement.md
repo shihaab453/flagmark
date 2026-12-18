@@ -212,8 +212,12 @@ Both assert zero findings, 10,000 verified results and no adapter error.
   and digest updated. It asserts one `locator-unreadable` with the 50 MiB text
   and no `hash-mismatch`.
 
-Over either cap the readers hash the whole file and keep no bytes, so the
-refusal is a size decision made after the digest is checked.
+Over either cap the readers hash the whole file and keep no bytes at the end,
+so the refusal is a size decision made after the digest is checked. The
+TensorBoard-raised 128 MiB reader allocates no data buffer once the descriptor
+size is over its cap; the generic CSV reader transiently buffers one cap-sized
+`bytearray` (at most 50 MiB) before clearing it on the over-cap read
+(V2-csv-refuse records the 51.9 MiB peak).
 
 #### The post-window digest proof
 
