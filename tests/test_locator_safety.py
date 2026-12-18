@@ -855,7 +855,7 @@ def test_snapshot_is_released_after_each_artifact(tmp_path, monkeypatch):
     assert all(ref() is None for ref in refs)
     assert report.findings == []
     for finding in report.findings:
-        assert not any(isinstance(value, bytes) for value in finding.__dict__.values())
+        assert not any(isinstance(value, (bytes, bytearray)) for value in finding.__dict__.values())
 
 
 # ---------------------------------------------------------------- refusal release
@@ -939,7 +939,7 @@ def test_refusal_paths_release_the_snapshot_before_the_next_artifact(tmp_path, m
     assert _live_new(results_checks._LocatorValues, baseline_values) == []
     assert _live_new(profiles.JsonlDocument, baseline_documents) == []
     for finding in report.findings:
-        assert not any(isinstance(value, bytes) for value in finding.__dict__.values())
+        assert not any(isinstance(value, (bytes, bytearray)) for value in finding.__dict__.values())
 
 
 # ------------------------------------------------- host-absolute alias targets

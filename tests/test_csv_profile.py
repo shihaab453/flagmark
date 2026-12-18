@@ -267,9 +267,17 @@ def test_incremental_utf8_validation_handles_a_character_split_at_1_mib():
     data += b"x" * filler + "é".encode("utf-8") + b"\n"
     assert len(data) == 1_048_578
 
-    profile = CsvProfile(bytes(data), rows={16})
+    profile = CsvProfile(data, rows={16})
     assert profile.row_count == 16
     assert profile.cell(16, 1) == "x" * filler + "é"
+
+
+def test_profile_accepts_a_bytearray_snapshot_directly():
+    """A protected read returns one bytearray and the profile reads it in place."""
+    profile = CsvProfile(bytearray(b'a,b\n"1",2.5\n'), rows={1})
+    assert profile.header == ("a", "b")
+    assert profile.cell(1, 1) == "1"
+    assert parse_number(profile.cell(1, 2)) == 2.5
 
 
 # --- structural caps --------------------------------------------------------

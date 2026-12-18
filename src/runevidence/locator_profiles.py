@@ -50,11 +50,11 @@ def _raise_failure(kind: str) -> NoReturn:
     raise ProfileError("strict profile refusal") from None
 
 
-def _strip_bom(data: bytes) -> bytes:
+def _strip_bom(data: bytes | bytearray) -> bytes | bytearray:
     return data[len(_BOM):] if data.startswith(_BOM) else data
 
 
-def _crlf_only(data: bytes) -> bool:
+def _crlf_only(data: bytes | bytearray) -> bool:
     """True when every CR is immediately followed by LF.
 
     A CR is legal only as the first half of CRLF, so the number of CR bytes
@@ -64,7 +64,7 @@ def _crlf_only(data: bytes) -> bool:
     return data.count(b"\r") == data.count(b"\r\n")
 
 
-def _check_file_bytes(data: bytes) -> None:
+def _check_file_bytes(data: bytes | bytearray) -> None:
     """Refuse bad whole-file shapes with bytes-level scans only.
 
     Every check is C-level: membership for NUL and a pair of counts for CRLF.
@@ -78,7 +78,7 @@ def _check_file_bytes(data: bytes) -> None:
         raise ProfileError("bare CR")
 
 
-def _jsonl_lines_within_cap(data: bytes) -> None:
+def _jsonl_lines_within_cap(data: bytes | bytearray) -> None:
     """Refuse any physical line over the cap without materialising the lines.
 
     Each newline is located by a C-level ``find``, but the loop advances once
@@ -106,7 +106,7 @@ def _jsonl_lines_within_cap(data: bytes) -> None:
         raise ProfileError("line over cap")
 
 
-def _decode(data: bytes) -> str:
+def _decode(data: bytes | bytearray) -> str:
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
@@ -202,7 +202,7 @@ def _loads(text: str) -> Any:
         raise ProfileError("JSON parse") from None
 
 
-def parse_json_document(data: bytes) -> Any:
+def parse_json_document(data: bytes | bytearray) -> Any:
     """Parse a whole 0.3 string-locator JSON document under the strict profile."""
     _check_file_bytes(data)
     text = _decode(_strip_bom(data))
@@ -211,7 +211,7 @@ def parse_json_document(data: bytes) -> Any:
     return _loads(text)
 
 
-def parse_jsonl_line(data: bytes, line: int) -> Any:
+def parse_jsonl_line(data: bytes | bytearray, line: int) -> Any:
     """Parse one one-based physical JSONL line, using the strict profile."""
     return JsonlDocument(data).line(line)
 
@@ -229,7 +229,7 @@ class JsonlDocument:
 
     __slots__ = ("_text", "_line_count", "_cache", "_offsets")
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes | bytearray) -> None:
         _check_file_bytes(data)
         _jsonl_lines_within_cap(data)
         text = _decode(data)

@@ -280,8 +280,9 @@ The shared V1 event file. The operation is
 `[f"m{i:05d}".encode("ascii"), 1]` for `i` in `0..9999`. The adapter returns
 `bytes` tags, never `str`.
 
-The scan is single-pass with a two-copy allocation, so the peak is about twice
-the file: 256.0 MiB measured, 2.00x. `_tag_inventory` returns a raw dict and
+The scan is single-pass with one `bytearray` allocation: the protected reader
+returns that buffer directly without copying it to immutable `bytes`, so the
+peak is about one copy of the file: 129.9 MiB measured, 1.02x. `_tag_inventory` returns a raw dict and
 never calls the core `adapter_tags.validate_envelope`/`inventory`, so the
 `runevidence-adapter-tags-v1` envelope (10,000 rows, 16 MiB distinct tag bytes)
 is **not measured here**.
@@ -660,13 +661,13 @@ the 300 MiB bound because the cap sets their peak.
 | V1-adapter | same file | `extract` | 127.9 | 6.6 | 180 | 90 | 300 MiB, 2.5x | 60 s |
 | V2-tb-accept | 128 MiB, one result | `run_checks` | 130.0 | 6.4 | 180 | 90 | 300 MiB, 2.5x | 60 s |
 | V2-tb-refuse | 128 MiB + 1, wrong digest | `run_checks` | 1.8 | 0.1 | 180 | 90 | 300 MiB | 60 s |
-| V2-csv-accept | 50 MiB CSV, one cell | `run_checks` | 100.2 | 0.6 | 120 | 60 | 300 MiB, 2.5x | 60 s |
+| V2-csv-accept | 50 MiB CSV, one cell | `run_checks` | 53.8 | 0.8 | 120 | 60 | 300 MiB, 2.5x | 60 s |
 | V2-csv-refuse | 50 MiB + 1 CSV | `run_checks` | 51.9 | 0.1 | 120 | 60 | 300 MiB | 60 s |
 | V3-load | 2,000 real members | `load_workspace` | 9.3 | 0.3 | 240 | 240 | 300 MiB | 240 s |
 | V3-members | 2,000 real members | `run_member_checks` | 0.4 | 0.07 | 300 | 60 | 300 MiB | 60 s |
 | V3-doc-load | 16 MiB doc, 10,000 claims | `load_workspace` | 59.0 | 0.1 | 120 | 60 | 300 MiB | 60 s |
 | V3-claims | same document | graph, checks, claims | 1.9 | 0.1 | 120 | 60 | 300 MiB | 60 s |
-| V4 | 128 MiB, 10,000 tags | `_tag_inventory` | 256.0 | 6.2 | 180 | 90 | 300 MiB, 2.5x | 60 s |
+| V4 | 128 MiB, 10,000 tags | `_tag_inventory` | 129.9 | 7.9 | 180 | 90 | 300 MiB, 2.5x | 60 s |
 | V3-load-cap (opt-in) | 10,000 real members | `load_workspace` | 44.1 | 1.8 | 600 | 2,700 | 300 MiB | none |
 
 The measured columns come from one Linux host on CPython 3.12. The
@@ -839,11 +840,14 @@ These are recorded here.
   looks up the remaining outers in a map of resolved paths, so each member is
   resolved once. V3-load measures 0.3 s at 2,000 members, a margin of about
   239.7 s to the 240 s bound. The opt-in V3-load-cap measures 1.8 s at 10,000.
-- **Two-copy reads (F-S2).** The scan reader allocates a `bytearray` and then
-  copies to `bytes`; V4 measures 2.00x at 256.0 MiB on the 128 MiB file and
-  V2-csv measures 2.00x at 100.2 MiB on its 50 MiB file.
-- **CSV snapshot copy (F-S3).** `check_targeted_results` copies a non-`bytes`
-  snapshot before the CSV profile. V2-csv passes `bytes`, so it does not fire.
+- **Two-copy reads (F-S2).** Fixed. The scan reader and generic snapshot reader
+  now return the single `bytearray` buffer directly instead of copying it to
+  `bytes`; V4 re-measures 129.9 MiB (1.02x) on the 128 MiB file and V2-csv
+  re-measures 53.8 MiB (1.08x) on its 50 MiB file, against 255.9 MiB and
+  99.7 MiB on the same host before the change.
+- **CSV snapshot copy (F-S3).** Fixed. `check_targeted_results` passes the
+  shared snapshot buffer directly to the CSV profile, which accepts `bytes` or
+  `bytearray` without copying it.
 - **Mixed-baseline conformance gap (F-S4).** The delivered 16 MiB tests use
   different baselines (`VmRSS` then `VmHWM`, or `VmHWM` on both sides) and do
   not write `clear_refs`. Their thresholds do not change here, and their

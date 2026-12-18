@@ -453,9 +453,9 @@ class CsvProfile:
 
     __slots__ = ("_data", "_header", "_header_end", "_row_count", "_offsets")
 
-    def __init__(self, data: bytes, rows: Iterable[int] | None = None) -> None:
-        if type(data) is not bytes:
-            raise TypeError("CsvProfile requires a bytes snapshot")
+    def __init__(self, data: bytes | bytearray, rows: Iterable[int] | None = None) -> None:
+        if type(data) is not bytes and type(data) is not bytearray:
+            raise TypeError("CsvProfile requires a bytes or bytearray snapshot")
 
         # RFC section 4 order: file cap, NUL, UTF-8, then newline rules.
         if len(data) > MAX_FILE_BYTES:
