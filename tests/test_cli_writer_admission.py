@@ -1540,16 +1540,16 @@ def test_read_only_and_out_of_scope_writers_do_not_take_the_lock(tmp_path):
 
 
 def test_directory_authoring_flag_is_only_on_add_and_rehash():
-    # S4-2b authorized the public --directory forms on add/rehash only. No
-    # route was added and the top-level help does not advertise subcommand
-    # options.
+    # S4-2b authorized the public --directory forms on add/rehash only. Later
+    # route additions do not change that and the top-level help does not
+    # advertise subcommand options.
     parser = cli.build_parser()
     sub = next(
         action
         for action in parser._actions
         if action.__class__.__name__ == "_SubParsersAction"
     )
-    assert len(sub.choices) == 40
+    assert len(sub.choices) == 41
     assert "--directory" not in parser.format_help()
     for route in ("init", "migrate", "conditions", "add", "rehash", "validate", "inspect"):
         options = {

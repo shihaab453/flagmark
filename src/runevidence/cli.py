@@ -60,7 +60,7 @@ from .manifest import (LoadedManifest, ManifestLoadError, dump_manifest, dump_ra
                        load_manifest, load_raw, parse_manifest_source,
                        resolve_manifest_path, save_manifest, save_raw,
                        validate_manifest)
-from . import adapter_tags, authoring, capture
+from . import adapter_tags, authoring, batch_authoring, capture
 from .conditions_authoring import FIELDS as CONDITIONS_FIELDS, ConditionsError, author_conditions
 from .migrate import TARGET_VERSIONS, MigrationError, migrate_manifest
 from .models import (
@@ -1192,6 +1192,135 @@ def _authoring_entry_id(args: argparse.Namespace, entry: dict) -> str | None:
     else:
         print(f"ERROR: {message}\nNothing was written.")
     return None
+
+
+def _batch_failure(message: str, as_json: bool, *, code: str | None = None) -> int:
+    if as_json:
+        document = {
+            "format": batch_authoring.BATCH_FORMAT,
+            "ok": False,
+            "error": message,
+            "exit_code": EXIT_INVALID,
+        }
+        if code is not None:
+            document["code"] = code
+        print(json.dumps(document, ensure_ascii=True, allow_nan=False, indent=2))
+    else:
+        print(f"ERROR: {message}\nNothing was written.")
+    return EXIT_INVALID
+
+
+def _batch_counts(mapping: dict[str, int]) -> dict[str, int]:
+    return {section: int(mapping.get(section, 0)) for section in batch_authoring.SECTIONS}
+
+
+def cmd_author_batch(args: argparse.Namespace) -> int:
+    try:
+        payload = batch_authoring.read_batch_file(Path(args.file))
+    except batch_authoring.BatchAuthoringError as exc:
+        return _batch_failure(str(exc), args.json)
+    try:
+        with _writer_lock(args.path, enabled=not args.dry_run) as manifest_path:
+            loaded = _load_or_report(manifest_path, args.json)
+            if loaded is None:
+                return EXIT_INVALID
+            raw = load_raw(loaded)
+            try:
+                plan = batch_authoring.plan_batch(loaded, raw, payload)
+            except batch_authoring.BatchAuthoringError as exc:
+                return _batch_failure(str(exc), args.json)
+            changed = _batch_counts(plan.changed)
+            unchanged = _batch_counts(plan.unchanged)
+            result = {
+                "format": batch_authoring.BATCH_FORMAT,
+                "ok": True,
+                "dry_run": bool(args.dry_run),
+                "written": False,
+                "changed": changed,
+                "unchanged": unchanged,
+                "backup": None,
+                "exit_code": EXIT_OK,
+            }
+            if plan.total_changed == 0:
+                if args.json:
+                    print(json.dumps(result, ensure_ascii=True, allow_nan=False, indent=2))
+                else:
+                    print(
+                        f"{loaded.path} already contains the requested state; "
+                        "nothing was written."
+                    )
+                return EXIT_OK
+            if args.dry_run:
+                if args.json:
+                    print(json.dumps(result, ensure_ascii=True, allow_nan=False, indent=2))
+                else:
+                    print("\n".join(plan.lines))
+                    print(
+                        f"Would add {plan.total_changed} entities "
+                        f"({changed['runs']} runs, {changed['artifacts']} artifacts, "
+                        f"{changed['results']} results, {changed['evidence']} claims, "
+                        f"{changed['relationships']} relationships)."
+                    )
+                    print("Dry run: nothing was written.")
+                return EXIT_OK
+            try:
+                current = loaded.path.read_bytes()
+            except OSError as exc:
+                return _batch_failure(str(exc), args.json)
+            if current != loaded.source_bytes:
+                return _batch_failure(
+                    "Manifest changed since it was loaded. Review the current manifest and retry.",
+                    args.json,
+                )
+            backup: Path | None = None
+            try:
+                backup = _write_backup_generation(loaded.path, loaded.source_bytes)
+                save_raw(plan.raw, loaded.path, expected_bytes=loaded.source_bytes)
+            except OSError as exc:
+                message = str(exc)
+                if args.json:
+                    failure = {
+                        "format": batch_authoring.BATCH_FORMAT,
+                        "ok": False,
+                        "error": message,
+                        "exit_code": EXIT_INVALID,
+                    }
+                    if backup is not None:
+                        failure["backup"] = str(backup)
+                    print(json.dumps(failure, ensure_ascii=True, allow_nan=False, indent=2))
+                elif backup is None:
+                    print(f"ERROR: {message}\nNothing was written.")
+                else:
+                    print(
+                        f"ERROR: {message}\n"
+                        "The manifest was not replaced; the previous manifest is "
+                        f"saved in {backup}."
+                    )
+                return EXIT_INVALID
+            result["written"] = True
+            result["backup"] = str(backup)
+            if args.json:
+                print(json.dumps(result, ensure_ascii=True, allow_nan=False, indent=2))
+            else:
+                print("\n".join(plan.lines))
+                print(
+                    f"Added {plan.total_changed} entities "
+                    f"({changed['runs']} runs, {changed['artifacts']} artifacts, "
+                    f"{changed['results']} results, {changed['evidence']} claims, "
+                    f"{changed['relationships']} relationships)."
+                )
+                if plan.total_unchanged:
+                    print(f"{plan.total_unchanged} requested entities were already present.")
+                print(
+                    f"Wrote {loaded.path}\n"
+                    f"Saved the previous manifest to {backup}\n"
+                    f"Next: flagmark experiment validate {args.path}"
+                )
+            return EXIT_OK
+    except _WriterBusy:
+        return _batch_failure(BUSY_TEXT, args.json, code="BUSY")
+    except _WriterLockUnavailable:
+        return _batch_failure(LOCK_UNAVAILABLE_TEXT, args.json, code="LOCK_UNAVAILABLE")
 
 
 def cmd_result(args: argparse.Namespace) -> int:
@@ -4351,6 +4480,16 @@ def build_parser() -> argparse.ArgumentParser:
                    default="new-flags", help="review condition triggering exit 1 (default: new-flags)")
     p.add_argument("--json", action="store_true", help="complete machine-readable gate and unfiltered review")
     p.set_defaults(func=cmd_review_gate)
+
+    p = sub.add_parser(
+        "author-batch",
+        help="transactionally add runs, existing-file artifacts, results, claims and relationships from one JSON document",
+    )
+    p.add_argument("path", type=Path, help=f"experiment folder (containing {MANIFEST_FILENAME}) or manifest file")
+    p.add_argument("--file", required=True, help="one batch JSON object; see docs/authoring-files.md")
+    p.add_argument("--dry-run", action="store_true", help="validate and show additions, write nothing")
+    p.add_argument("--json", action="store_true", help="machine-readable summary")
+    p.set_defaults(func=cmd_author_batch)
 
     p = sub.add_parser("result", help="add, edit or remove a recorded result")
     p.add_argument("action", choices=("add", "edit", "remove"))

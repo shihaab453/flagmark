@@ -237,3 +237,179 @@ result names the run, a relationship uses it, or a claim cites it.
   "conditions": {"evaluation_split": "test", "source_revision": "9f2c1ab"}
 }
 ```
+
+## Transactional batch authoring (`flagmark experiment author-batch PATH --file BATCH.json`)
+
+`author-batch` adds multiple runs, existing-file artifacts, results, evidence claims and
+relationships to an existing manifest in one atomic operation. It is strictly additive: it never
+edits or removes an existing entry, never rehashes files, and refuses the whole batch if any item
+is invalid. The command spelling is also available through `runevidence author-batch`; the
+`flagmark experiment` form is recommended for new usage.
+
+The batch input is one UTF-8 JSON object without duplicate object keys. Its only allowed
+top-level keys are the optional `"format"` (which, when present, must be
+`"runevidence-author-batch-v1"`) and the optional section lists `"runs"`, `"artifacts"`,
+`"results"`, `"evidence"` and `"relationships"`. Each section must be a JSON array of objects.
+Unknown top-level or entry keys are refused, as are duplicate IDs across the whole batch and
+against the existing manifest.
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "runs": [
+    {
+      "id": "summary-run",
+      "name": "Summary across four training lineages",
+      "role": "analysis-summary",
+      "analysis_summary": {
+        "source_artifacts": ["results-summary"],
+        "contributing_runs": ["train-a", "train-b"],
+        "notes": "Median across the recorded training lineages."
+      }
+    }
+  ],
+  "artifacts": [
+    {"id": "results-summary", "path": "results/summary.json", "kind": "metrics"}
+  ],
+  "results": [
+    {
+      "id": "median-loss",
+      "run_id": "summary-run",
+      "name": "median_loss",
+      "value": 0.8709,
+      "artifact_id": "results-summary",
+      "locator": "/decision/median_drop"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "claim-median-loss",
+      "claim": "The summary records median loss 0.8709.",
+      "supports": ["median-loss"],
+      "contradicts": [],
+      "source": "results/summary.json"
+    }
+  ],
+  "relationships": []
+}
+```
+
+### Entry shapes, ordering and validation
+
+- `runs` accepts `id`, optional `name`, `started_at`, `params`, `metadata`, `conditions` and the
+  batch-only shorthand fields `role`, `analysis_summary` and `provenance_pins`. The shorthand is
+  merged into `metadata` under `role`, `analysis_summary` and `provenance_pins`; a conflicting
+  existing value under the same metadata key is refused. See "Analysis-summary metadata
+  convention" below for the persistent shape.
+- `artifacts` names files that already exist inside the experiment folder with `id`, `path`, and
+  optional `kind`, `run_id` and `metadata`. The path must be a safe manifest-relative spelling
+  with no absolute root, `..`, `.` or empty component. The command reads the file through the
+  protected bounded reader, computes `sha256` and `size_bytes` itself, and refuses the manifest
+  itself, FlagMark backups, missing or non-regular files, escaping or symlinked parents,
+  directories, and files over the 50 MiB reader limit. Caller-supplied digest and size fields are
+  not accepted; they are not in the allowed key set.
+- `results` accepts `id`, `run_id`, `name`, optional `value`, `artifact_id`, `locator`, `metadata`
+  and `metric_definition`. A non-null locator must be a JSON Pointer string (empty or starting
+  with `/`) naming a `.json` artifact, and `artifact_id` is required with it. Batch authoring
+  refuses structured locator objects (`jsonl`, `csv-cell`, TensorBoard and other future kinds).
+  The pointer must resolve to a single scalar equal to the recorded `value` (using FlagMark's
+  normal value comparator) before anything is written. When the artifact has a `run_id`, the
+  result's `run_id` must match it. Results on existing artifacts also verify that the artifact's
+  current bytes still match its recorded digest unless it is volatile; a missing file is refused
+  even without a locator, and a locator on an existing artifact with no recorded digest is
+  refused.
+- `evidence` accepts the existing claim shape (`id`, `claim`, optional `supports`, `contradicts`,
+  `source`, `metadata`). Every support/contradicts ID must exist in the final manifest after the
+  batch is applied, and the existing link-kind rules are enforced.
+- `relationships` accepts `source`, `target`, `type` and optional `note`, with the existing ID
+  references and link-kind rules.
+
+Sections are applied in the fixed dependency order `runs`, `artifacts`, `results`, `evidence`,
+`relationships`; ID-bearing entries within each section are placed in sorted ID order and
+relationships are sorted by `source`, `target`, `type`, then their canonical JSON, so an
+absent note, `null` note and empty-string note sort deterministically and have distinct bytes. The resulting manifest is therefore
+independent of JSON object-key order and input array order. New entries are appended after
+existing entries, which keeps their original order untouched.
+
+All cross-references are checked against the final intended manifest before the single atomic
+replacement. The write uses the existing POSIX cooperative writer admission lock where supported,
+the stale-byte check and staged replacement. A real apply writes the previous manifest as the
+next `.bak` generation from the loaded snapshot before the replacement; if the replacement then
+fails, the manifest is unchanged and that backup remains. A dry run takes no lock, creates no
+backup and writes nothing; a real apply re-checks everything under the lock. The batch file is
+capped at 4 MiB and 10,000 entries. Non-finite numbers and text that cannot be encoded as UTF-8
+are refused. Nested JSON object keys are sorted canonically (including object-valued result
+values) so output bytes do not depend on object-key order.
+
+### Reruns, dry run and machine output
+
+Repeating a batch whose entire requested state already exists is a no-op: exit `0`, no write and
+no backup. Individual entries that already exist unchanged are counted in `unchanged`; an ID that
+exists with different content or in another section is refused instead of overwritten. Equality is
+JSON-type strict, so a boolean is not treated as equal to the number `1` or `0`, and `1` is not
+`1.0`. An unchanged result that names an artifact is still re-verified against the current source
+artifact before the batch is accepted (including a locator value check when it has a locator),
+and a changed or missing source file is therefore a conflict refusal, never silently accepted.
+
+`--dry-run` reports the proposed additions and counts and writes nothing. `--json` emits one stable
+document:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": true,
+  "dry_run": true,
+  "written": false,
+  "changed": {"runs": 7, "artifacts": 0, "results": 17, "evidence": 3, "relationships": 0},
+  "unchanged": {"runs": 0, "artifacts": 5, "results": 0, "evidence": 0, "relationships": 0},
+  "backup": null,
+  "exit_code": 0
+}
+```
+
+A refusal before the replacement emits `{"format": "runevidence-author-batch-v1", "ok": false,
+"error": "...", "exit_code": 2}` and writes nothing. If the staged replacement itself fails after
+the backup generation was written, the manifest is unchanged and the failure object adds
+`"backup": "PATH"` naming the saved previous manifest; the text form says the manifest was not
+replaced and names the backup. The text form on success prints one proposed line per new entity,
+`Wrote PATH`, the backup path when written, and `Next: flagmark experiment validate PATH`; exit
+codes remain `0` for success/no-op/dry run and `2` for a refusal or failure.
+
+## Analysis-summary metadata convention
+
+An aggregate or analysis output is still stored as an existing `Run`, `Result` and `Artifact`
+without a schema change. To distinguish it honestly from a training execution, new runs written
+through batch authoring (or directly authored with the same metadata shape) may record:
+
+```json
+{
+  "id": "summary-run",
+  "name": "Summary across four training lineages",
+  "metadata": {
+    "role": "analysis-summary",
+    "analysis_summary": {
+      "source_artifacts": ["results-summary"],
+      "contributing_runs": ["train-a", "train-b"],
+      "notes": "Median across the recorded training lineages."
+    },
+    "provenance_pins": [
+      {"name": "analysis_code_sha256", "sha256": "0123...64hex", "artifact_id": "analysis-script"}
+    ]
+  }
+}
+```
+
+- `role: "analysis-summary"` marks the run as an analysis/aggregation record rather than a
+  training execution. It does not manufacture missing training-run IDs or claim execution.
+- `analysis_summary.source_artifacts` names the aggregate source artifacts in the manifest;
+  `analysis_summary.contributing_runs` may list only run IDs actually recorded in the manifest,
+  and may be omitted when the contributing runs are unknown or absent. `notes` is optional free
+  text. Batch authoring validates these references and rejects malformed shorthand.
+- Each summary metric remains an ordinary `Result` whose `artifact_id` and `locator` point to its
+  aggregate source file; the run's `metadata` never replaces that locator evidence.
+- `provenance_pins` is a list of declared upstream digest pins (`name`, 64-hex `sha256`, optional
+  `artifact_id` naming a present manifest artifact, optional `notes`). A pin without an artifact
+  ID, or whose named artifact is absent or unverified, is a declared claim only. Only a pin whose
+  named artifact bytes are present, actually checked and equal to the declared digest is
+  recorded-and-byte-verified; batch authoring validates the pin shape and that any named
+  `artifact_id` exists.

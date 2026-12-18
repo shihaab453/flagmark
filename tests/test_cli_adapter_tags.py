@@ -872,7 +872,7 @@ def test_route_is_registered_last_and_pinned():
     assert ROUTES[-1] == "rescan"
     assert ROUTES[-2] == "adapter-tags"
     assert ROUTES.count("adapter-tags") == 1
-    assert len(ROUTES) == 40
+    assert len(ROUTES) == 41
     parser = build_parser()
     sub = next(
         action
@@ -881,7 +881,7 @@ def test_route_is_registered_last_and_pinned():
     )
     assert list(sub.choices)[-1] == "rescan"
     assert list(sub.choices)[-2] == "adapter-tags"
-    assert len(sub.choices) == 40
+    assert len(sub.choices) == 41
     assert set(sub.choices) == set(ROUTES)
     route = sub.choices["adapter-tags"]
     options = {option for action in route._actions for option in action.option_strings}
