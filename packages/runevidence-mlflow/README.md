@@ -61,6 +61,16 @@ flagmark experiment validate --strict .
 The legacy `runevidence init --adapter mlflow .` and `runevidence validate
 --strict .` forms remain supported with the same arguments and exit codes.
 
+MLflow metric histories are plain text files, so the adapter records each metric
+Result without a source locator; no schema 0.3-0.11 locator kind covers this
+layout. `validate --strict` still checks artifact hashes and recorded structure,
+and for schema 0.1/0.2 MLflow summaries it re-reads the recorded summary value,
+while the additive `claim-review` report lists these results under
+`source_values.unverified_results` with `source_values.passed: false` and
+`assurance` counts them as unsupported or unknown upstream evidence. A
+`claim-review --gate` run exits `0` unless claim text review or artifact
+integrity fails; inspect `assurance` for locator-verified source values.
+
 The MLflow library is not needed here, but the process that writes the store
 runs it. MLflow 3.18.1 refuses to create or open a local file store unless its
 own environment sets `MLFLOW_ALLOW_FILE_STORE=true`, and with no `mlruns/`
@@ -139,10 +149,11 @@ MLflow metric files are lines of `timestamp value step` or, in older stores,
 `metrics/`, so `metrics/train/loss` becomes `train/loss`.
 
 One Result is recorded per readable metric file, linked to the metric file's
-artifact id. There is no locator because FlagMark compares locator values
-only for JSON files. The recorded value is the row with the greatest
-`(step, timestamp, value)`, not the last line on disk. Result metadata keeps the
-chosen `step` and `timestamp_ms`.
+artifact id. There is no locator because no schema 0.3-0.11 locator kind covers
+the headerless space-separated metric history layout (the text-table `csv-cell`
+kind needs a CSV header row); see the note under [Use](#use). The recorded value
+is the row with the greatest `(step, timestamp, value)`, not the last line on
+disk. Result metadata keeps the chosen `step` and `timestamp_ms`.
 
 `validate` detects changed metric bytes through their hash. For schema 0.1/0.2
 MLflow summaries, `rehash` re-reads the recorded summary after accepting the

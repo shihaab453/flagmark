@@ -29,8 +29,13 @@ flagmark experiment claim-review experiment --before /tmp/review-before.json --g
 ```
 
 `--gate` exits `1` when any claim needs human text review or artifact integrity failed; it exits
-`0` when no review candidate was detected. Without `--gate`, the report is informational and
-exits `0` unless loading or usage failed (`2`).
+`0` when no review candidate was detected. Locator-less or otherwise unverified results that do
+not also fail an integrity check (for example MLflow adapter metrics) do not change `--gate`; the
+report still shows `source_values.passed: false` and lists those results under
+`source_values.unverified_results`, and `assurance` is the report to inspect for locator-verified
+source values. A recorded value mismatch or other integrity error still fails `--gate` through
+artifact integrity. Without `--gate`, the report is informational and exits `0` unless loading or
+usage failed (`2`).
 
 Without `--before`, the report runs the integrity checks and uses a labelled heuristic: a
 numeric literal in claim text that matches no directly supporting result but is close to one
