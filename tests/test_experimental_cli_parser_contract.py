@@ -189,6 +189,9 @@ HISTORICAL_39_ROUTE_CLI_HASH = frozenset({
     "3831f364f6ffcb73a28c900ae975fd16fa9f43ffcebed6fbfb9aa4210031b0b0",  # CRLF
 })
 HISTORICAL_READER_HASHES = (
+    # Route-surface author-batch update (2026-12-18): 40-route reader assertion
+    # updated for author-batch; superseded by READER_HASH.
+    "7e513295a60cad41ab756d8708cdbadb5e2406c2f75753347d390954a655a64e",
     # Capture (2026-11-16): the 30-route reader assertion was updated for capture.
     # Historical only; superseded by READER_HASH.
     "f4b5d38e5d258a4ded9f6821255efbd72266dfa767038596667a4b273f559dec",
@@ -246,7 +249,7 @@ HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH = frozenset({
 # PC3R2 corrected loader plus the PC4, Stage 2b, Stage 3d-2c1 and Stage 3d-3
 # route-set reconciliations.
 # Exactly one LF digest string: never a collection, no CRLF or historical alternative.
-READER_HASH = "7e513295a60cad41ab756d8708cdbadb5e2406c2f75753347d390954a655a64e"
+READER_HASH = "81703927b38cb330c017881e4549666a4db2f98c8f07aefa691a93631cb6b68e"
 # Exact registration order. Any missing, extra, duplicated or reordered route fails.
 ROUTES = ("validate", "validate-batch", "inspect", "compare", "comparability", "assess", "leaderboard", "stats", "matrix", "run", "db-export", "db-check", "db-query", "db-import", "runs", "claim",
           "lineage", "impact", "coverage", "coverage-gate", "fingerprint", "fingerprint-compare",
