@@ -2,7 +2,8 @@
 
 `claim-review` and `assurance` are read-only reports over one recorded manifest.
 Neither command edits `runevidence.json`, rewrites claim prose, fetches URLs, executes referenced
-files, or declares a claim scientifically valid.
+files, or declares a claim scientifically valid. For a worked example, see the
+[Celeste-RL tutorial](tutorial-celeste-rl.md).
 
 ## Claim review after evidence changes
 

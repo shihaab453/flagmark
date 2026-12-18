@@ -238,6 +238,10 @@ result names the run, a relationship uses it, or a claim cites it.
 }
 ```
 
+For a complete worked example on public Celeste-RL files, including fixture generation,
+batch authoring, intended metric changes and provenance assurance, see the
+[Celeste-RL tutorial](tutorial-celeste-rl.md).
+
 ## Transactional batch authoring (`flagmark experiment author-batch PATH --file BATCH.json`)
 
 `author-batch` adds multiple runs, existing-file artifacts, results, evidence claims and
