@@ -114,27 +114,35 @@ def _write_runs_json_document(
     exit_code: int,
     encode,
     encode_chunks,
+    array_key: str = "runs",
+    list_fields=(),
+    trailing=(),
 ) -> None:
-    """Write one runs envelope and its rows incrementally.
+    """Write one streamed JSON envelope and its array items incrementally.
 
     The layout matches one ``json.dumps(document, indent=2)`` call: fields in
-    header order, then ``"runs": []`` or each row encoded with the caller's
-    encoder at two-space indentation and shifted four spaces under the array,
-    then ``exit_code`` and one trailing newline. Header scalar fields are small
-    and use ``encode``; each row is consumed from the caller's incremental
-    chunk iterator ``encode_chunks(row)`` (for example
+    header order, then the array under ``array_key`` (default ``"runs"``),
+    then optional trailing fields, then ``exit_code`` and one trailing newline.
+    Header scalar fields are small and use ``encode``. A header field whose key
+    is named in ``list_fields`` is a list written item by item: empty as
+    ``[]``, non-empty with four-space items, commas and a two-space closing
+    bracket, matching nested ``json.dumps(..., indent=2)`` output for scalar
+    items. Each array item is consumed from the caller's incremental chunk
+    iterator ``encode_chunks(item)`` (for example
     ``JSONEncoder.iterencode``), written chunk by chunk, and never built as a
-    whole-row string or a whole-row indented copy. A chunk with no newline is
+    whole-item string or a whole-item indented copy. A chunk with no newline is
     written as-is without copying or replacing; only chunks containing a
     newline receive the four-space continuation indent. One large scalar token
     is still emitted by the encoder as one chunk, which is an accepted size
     limit, not a bound. CPython's list encoder yields a separator and the
     encoded item in one chunk, so a list-contained large scalar also takes the
     newline-replace path and copies that chunk; this is disclosed next to the
-    single-token limit, not avoided. Each chunk, chunk iterator and row
-    reference is released before the next row is requested. The caller keeps
-    its own encoder flags and envelope fields. The explicit flush surfaces a
-    write or flush failure inside the route.
+    single-token limit, not avoided. ``trailing`` is an ordered sequence of
+    ``(key, value)`` fields written after the array, or a zero-argument
+    callable returning that sequence after the array has been consumed. Each
+    chunk, chunk iterator and item reference is released before the next item
+    is requested. The caller keeps its own encoder flags and envelope fields.
+    The explicit flush surfaces a write or flush failure inside the route.
     """
     stream.write("{")
     first = True
@@ -144,12 +152,26 @@ def _write_runs_json_document(
         stream.write("\n  ")
         stream.write(encode(key))
         stream.write(": ")
-        stream.write(encode(value))
+        if key in list_fields:
+            stream.write("[")
+            first_item = True
+            for item in value:
+                if not first_item:
+                    stream.write(",")
+                stream.write("\n    ")
+                stream.write(encode(item))
+                del item
+                first_item = False
+            if not first_item:
+                stream.write("\n  ")
+            stream.write("]")
+        else:
+            stream.write(encode(value))
         first = False
     if not first:
         stream.write(",")
     stream.write("\n  ")
-    stream.write(encode("runs"))
+    stream.write(encode(array_key))
     stream.write(": [")
     first_row = True
     for row in rows:
@@ -168,6 +190,13 @@ def _write_runs_json_document(
     if not first_row:
         stream.write("\n  ")
     stream.write("]")
+    trailing_fields = trailing() if callable(trailing) else trailing
+    for key, value in trailing_fields:
+        stream.write(",")
+        stream.write("\n  ")
+        stream.write(encode(key))
+        stream.write(": ")
+        stream.write(encode(value))
     stream.write(",")
     stream.write("\n  ")
     stream.write(encode("exit_code"))
