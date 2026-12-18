@@ -460,6 +460,36 @@ def test_batch_refuses_result_on_changed_existing_artifact(tmp_path: Path, capsy
     assert (root / MANIFEST).read_bytes() == before
 
 
+def test_batch_locator_reads_use_one_bytearray_buffer(tmp_path: Path, capsys, monkeypatch):
+    """New and existing batch artifact locators parse the buffer without copying."""
+    root = make_root(tmp_path)
+    seen = []
+    real = batch_authoring.parse_json_document
+
+    def capture(data):
+        seen.append(type(data))
+        return real(data)
+
+    monkeypatch.setattr(batch_authoring, "parse_json_document", capture)
+    assert main(["author-batch", str(root), "--file", write_batch(root, base_batch())]) == 0
+    capsys.readouterr()
+    existing = {
+        "format": BATCH_FORMAT,
+        "results": [{
+            "id": "accuracy-late",
+            "run_id": "run-a",
+            "name": "accuracy2",
+            "value": 0.75,
+            "artifact_id": "summary",
+            "locator": "/metrics/accuracy",
+        }],
+    }
+    assert main(["author-batch", str(root), "--file", write_batch(root, existing, "existing.json")]) == 0
+
+    assert len(seen) >= 2
+    assert all(kind is bytearray for kind in seen)
+
+
 def test_batch_refuses_oversized_artifact(tmp_path: Path, capsys, monkeypatch):
     root = make_root(tmp_path)
     before = (root / MANIFEST).read_bytes()

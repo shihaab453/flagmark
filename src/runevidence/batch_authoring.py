@@ -428,7 +428,7 @@ def _validate_run_metadata(
 
 
 def _validate_locator(
-    result: dict[str, Any], artifact: dict[str, Any], artifact_bytes: bytes,
+    result: dict[str, Any], artifact: dict[str, Any], artifact_bytes: bytes | bytearray,
     root: Path,
 ) -> None:
     locator = result.get("locator")
@@ -467,10 +467,10 @@ def _validate_locator(
 def _result_artifact_source(
     entry: dict[str, Any],
     artifact_entries: dict[str, dict[str, Any]],
-    artifact_bytes: dict[str, bytes],
+    artifact_bytes: dict[str, bytes | bytearray],
     existing_artifacts: dict[str, dict[str, Any]],
     root: Path,
-) -> tuple[dict[str, Any], Optional[bytes]]:
+) -> tuple[dict[str, Any], Optional[bytes | bytearray]]:
     artifact_id = entry["artifact_id"]
     locator = entry.get("locator")
     if artifact_id in artifact_entries:
@@ -500,7 +500,7 @@ def _result_artifact_source(
                 f"artifact {artifact_id!r} bytes do not match its recorded sha256; "
                 "run rehash or restore it before adding results"
             )
-    data = bytes(read.snapshot.data) if locator is not None else None
+    data = read.snapshot.data if locator is not None else None
     del read
     return artifact, data
 
@@ -633,7 +633,7 @@ def _plan_batch(
         if isinstance(a, dict) and isinstance(a.get("path"), str) and "id" in a
     }
     artifact_entries: dict[str, dict[str, Any]] = {}
-    artifact_bytes: dict[str, bytes] = {}
+    artifact_bytes: dict[str, bytes | bytearray] = {}
     batch_paths: dict[str, str] = {}
     root = loaded.root
     locator_artifact_ids = {
@@ -694,7 +694,7 @@ def _plan_batch(
         generated = artifact_to_dict(artifact, schema_version=loaded.manifest.schema_version)
         artifact_entries[ident] = generated
         if ident in locator_artifact_ids:
-            artifact_bytes[ident] = bytes(snapshot.data)
+            artifact_bytes[ident] = snapshot.data
         del read, snapshot
 
     # Resolve existing vs new for every ID-bearing section.

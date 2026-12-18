@@ -233,7 +233,7 @@ def _read_run(root: Path, run_dir: str) -> tuple[dict, dict, dict, dict]:
             unreadable.append(rel)
             reasons[rel] = f"cannot be read safely inside the selected root ({read.state})"
             return None
-        data = bytes(read.snapshot.data)
+        data = read.snapshot.data
         try:
             parsed = parse_json_document(data)
         except ProfileError as exc:
