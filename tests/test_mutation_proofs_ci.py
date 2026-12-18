@@ -119,6 +119,12 @@ def test_the_job_runs_the_runner_against_the_shipped_registry() -> None:
         if isinstance(step.get("run"), str)
     ]
     assert COMMAND in commands, commands
+    install = [
+        step["run"]
+        for step in job["steps"]
+        if step.get("name") == "Install package and test dependencies"
+    ]
+    assert len(install) == 1 and '"PyYAML>=6"' in install[0], install
     entries = json.loads(REGISTRY.read_text(encoding="utf-8"))
     assert isinstance(entries, list) and entries, "the shipped registry is empty"
 
