@@ -96,7 +96,7 @@ class Adapter(ABC):
         """True when this adapter can re-read ``result`` from its source bytes."""
         return False
 
-    def read_summary(self, data: bytes) -> Optional[Summary]:
+    def read_summary(self, data: bytes | bytearray) -> Optional[Summary]:
         """Parse one summary from ``data``.
 
         Return None for any malformed, non-finite, blank-row, over-cap or

@@ -148,7 +148,7 @@ _DIR_FLAGS = (
 _DIR_FD = bool(getattr(os, "O_DIRECTORY", 0)) and os.open in getattr(os, "supports_dir_fd", set())
 
 
-def _consume(fd: int, cap: int) -> tuple[Optional[bytes], str]:
+def _consume(fd: int, cap: int) -> tuple[Optional[bytes | bytearray], str]:
     try:
         info = os.fstat(fd)
     except OSError as exc:
@@ -166,7 +166,7 @@ def _consume(fd: int, cap: int) -> tuple[Optional[bytes], str]:
         return None, _state(exc)
     if len(buffer) > cap:
         return None, "over-cap"
-    return bytes(buffer), "ok"
+    return buffer, "ok"
 
 
 _REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
@@ -179,7 +179,7 @@ def _is_link_or_reparse(info: os.stat_result) -> bool:
     return bool(_REPARSE_POINT and getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
 
 
-def _read_direct(root: Path, parts: tuple[str, ...], cap: int) -> tuple[Optional[bytes], str]:
+def _read_direct(root: Path, parts: tuple[str, ...], cap: int) -> tuple[Optional[bytes | bytearray], str]:
     """Platforms without dir_fd: walk every component with lstat.
 
     Nothing here is a descriptor walk, so it cannot rule out a replacement
@@ -217,13 +217,14 @@ def _read_direct(root: Path, parts: tuple[str, ...], cap: int) -> tuple[Optional
         os.close(fd)
 
 
-def read_bounded(root: Path, rel_path: str, cap: int = MAX_METRIC_BYTES) -> tuple[Optional[bytes], str]:
+def read_bounded(root: Path, rel_path: str, cap: int = MAX_METRIC_BYTES) -> tuple[Optional[bytes | bytearray], str]:
     """Read at most ``cap`` bytes from ``root/rel_path`` without following links.
 
     Every parent component is opened relative to its verified parent with
     ``O_NOFOLLOW|O_DIRECTORY``, so an in-root symlinked parent cannot redirect
     the read. The leaf is opened with ``O_NOFOLLOW|O_NONBLOCK``, so a symlink is
-    refused and a FIFO cannot block. Returns ``(bytes, "ok")`` or
+    refused and a FIFO cannot block. Returns ``(buffer, "ok")`` with the
+    single ``bytearray`` buffer read (no immutable ``bytes`` copy) or
     ``(None, state)`` where state is ``missing``, ``not-regular``, ``over-cap``
     or ``unreadable``."""
     normalized = rel_path.replace("\\", "/")

@@ -237,7 +237,7 @@ class MlflowAdapter(Adapter):
         """A result with the delivered MLflow summary shape is ours to re-read."""
         return summary_shape(manifest, result)
 
-    def read_summary(self, data: bytes) -> Optional[Summary]:
+    def read_summary(self, data: bytes | bytearray) -> Optional[Summary]:
         parsed = _parse_summary(data)
         if parsed is None:
             return None
@@ -653,7 +653,7 @@ _LINE_BREAK = re.compile(
 )
 
 
-def _parse_row(raw: bytes) -> tuple[tuple[int, int, float], tuple[float, int, int]] | None:
+def _parse_row(raw: bytes | bytearray) -> tuple[tuple[int, int, float], tuple[float, int, int]] | None:
     """One metric row as ``(key, (value, step, timestamp))``, or None if bad."""
     try:
         line = raw.decode("utf-8")
@@ -687,7 +687,7 @@ def _parse_row(raw: bytes) -> tuple[tuple[int, int, float], tuple[float, int, in
     return (step, timestamp, value), (value, step, timestamp)
 
 
-def _parse_summary_checked(data: bytes) -> tuple[Optional[tuple[float, int, int]], Optional[str]]:
+def _parse_summary_checked(data: bytes | bytearray) -> tuple[Optional[tuple[float, int, int]], Optional[str]]:
     """The best row plus a refusal reason (``over-cap`` or ``malformed``)."""
     if len(data) > MAX_METRIC_BYTES:
         return None, "over-cap"
@@ -723,7 +723,7 @@ def _parse_summary_checked(data: bytes) -> tuple[Optional[tuple[float, int, int]
     return best[1], None
 
 
-def _parse_summary(data: bytes) -> Optional[tuple[float, int, int]]:
+def _parse_summary(data: bytes | bytearray) -> Optional[tuple[float, int, int]]:
     """The best row in a history, or None if it is malformed or over a cap.
 
     Iterates the same line boundaries as ``str.splitlines()`` without building
