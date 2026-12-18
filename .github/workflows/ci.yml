@@ -683,7 +683,7 @@ jobs:
       - name: Install package and test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ".[dev]"
+          python -m pip install ".[dev]" "PyYAML>=6"
       - name: Run the mutation proofs
         run: python scripts/check_mutation_proofs.py --tree . --registry scripts/mutation_proofs.json
 
