@@ -232,8 +232,8 @@ HISTORICAL_READER_DIGEST_23 = (
 # != plugin safety.
 CLI_HASH = frozenset({
     # transactional batch authoring (2026-12-18): 41-route surface.
-    "66be52eace98d76a68be79348172c556fe1cdce2cc502cf0e546bfbb8381bf8e",  # LF
-    "a3d2e179df96e386d1a4242d45c08351b8f6c2572f6709630e3128abd421fb34",  # CRLF
+    "f9be408188bcd8660d8cda6e4e56da97db1561925d371b7a5e03edb7cce76373",  # LF
+    "f5c806412a68364ad4243f28639efc0597c22fbf658e734bc31bf7423c4dfa60",  # CRLF
 })
 # Exact reviewed 40-route CLI bytes before the private-directory containment
 # change to the database import suffix rule. HISTORICAL RECORD for that

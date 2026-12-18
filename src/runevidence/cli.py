@@ -1279,12 +1279,15 @@ def cmd_author_batch(args: argparse.Namespace) -> int:
             except OSError as exc:
                 message = str(exc)
                 if args.json:
-                    print(json.dumps({
+                    failure = {
                         "format": batch_authoring.BATCH_FORMAT,
                         "ok": False,
                         "error": message,
                         "exit_code": EXIT_INVALID,
-                    }, ensure_ascii=True, allow_nan=False, indent=2))
+                    }
+                    if backup is not None:
+                        failure["backup"] = str(backup)
+                    print(json.dumps(failure, ensure_ascii=True, allow_nan=False, indent=2))
                 else:
                     print(f"ERROR: {message}\nNothing was written.")
                     if backup is not None:

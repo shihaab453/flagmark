@@ -330,10 +330,12 @@ existing entries, which keeps their original order untouched.
 
 All cross-references are checked against the final intended manifest before the single atomic
 replacement. The write uses the existing POSIX cooperative writer admission lock where supported,
-the stale-byte check and staged replacement, and saves the previous manifest as the next
-`.bak` generation only when a real change is written. A dry run takes no lock, creates no backup
-and writes nothing; a real apply re-checks everything under the lock. The batch file is capped at
-4 MiB and 10,000 entries.
+the stale-byte check and staged replacement. A real apply writes the previous manifest as the
+next `.bak` generation from the loaded snapshot before the replacement; if the replacement then
+fails, the manifest is unchanged and that backup remains. A dry run takes no lock, creates no
+backup and writes nothing; a real apply re-checks everything under the lock. The batch file is
+capped at 4 MiB and 10,000 entries. Non-finite numbers are refused. Nested JSON object keys are
+sorted canonically so output bytes do not depend on object-key order.
 
 ### Reruns, dry run and machine output
 

@@ -309,7 +309,8 @@ def test_batch_refuses_escaping_symlink_artifact(tmp_path: Path, capsys):
     batch["evidence"] = []
     batch["relationships"] = []
     assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
-    assert "experiment folder" in capsys.readouterr().out or "escapes" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "experiment folder" in out or "escapes" in out
     assert (root / MANIFEST).read_bytes() == before
 
 
@@ -335,12 +336,19 @@ def test_batch_is_order_independent_and_refuses_stale_manifest(tmp_path: Path, c
     first = make_root(tmp_path / "one")
     second = make_root(tmp_path / "two")
     batch_a = base_batch()
+    reordered_runs = list(reversed(base_batch()["runs"]))
+    reordered_runs[0]["params"] = {"seed": 1}
+    reordered_runs[0]["analysis_summary"] = {
+        "notes": "derived from the summary file",
+        "contributing_runs": ["run-a"],
+        "source_artifacts": ["summary"],
+    }
     reordered = {
         "relationships": list(reversed(base_batch()["relationships"])),
         "evidence": list(reversed(base_batch()["evidence"])),
         "results": list(reversed(base_batch()["results"])),
         "artifacts": list(reversed(base_batch()["artifacts"])),
-        "runs": list(reversed(base_batch()["runs"])),
+        "runs": reordered_runs,
         "format": BATCH_FORMAT,
     }
     assert main(["author-batch", str(first), "--file", write_batch(first, batch_a)]) == 0
@@ -418,3 +426,103 @@ def test_batch_refuses_writer_lock_contention(tmp_path: Path, capsys):
     assert "ERROR (BUSY)" in out
     assert (root / MANIFEST).read_bytes() == before
     assert not (root / (MANIFEST + ".bak")).exists()
+
+def test_batch_refuses_result_on_changed_existing_artifact(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    batch = base_batch()
+    batch["runs"] = []
+    batch["results"] = []
+    batch["evidence"] = []
+    batch["relationships"] = []
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 0
+    capsys.readouterr()
+    (root / "docs" / "summary.json").write_text('{"metrics": {"accuracy": 0.9}}\n', encoding="utf-8")
+    before = (root / MANIFEST).read_bytes()
+    late = base_batch()
+    late["artifacts"] = []
+    late["runs"] = []
+    late["evidence"] = []
+    late["relationships"] = []
+    late["results"] = [{
+        "id": "late-result",
+        "run_id": "run-a",
+        "name": "accuracy",
+        "value": 0.9,
+        "artifact_id": "summary",
+        "locator": "/metrics/accuracy",
+    }]
+    # run-a was never added in this fresh root, so add it in the same batch.
+    late["runs"] = [{"id": "run-a", "name": "run a"}]
+    assert main(["author-batch", str(root), "--file", write_batch(root, late)]) == 2
+    out = capsys.readouterr().out
+    assert "bytes do not match its recorded sha256" in out
+    assert (root / MANIFEST).read_bytes() == before
+
+
+def test_batch_refuses_oversized_artifact(tmp_path: Path, capsys, monkeypatch):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    monkeypatch.setattr(batch_authoring, "MAX_JSON_BYTES", 10)
+    batch = base_batch()
+    batch["runs"] = []
+    batch["results"] = []
+    batch["evidence"] = []
+    batch["relationships"] = []
+    batch["artifacts"] = [{"id": "summary", "path": "docs/summary.json"}]
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+    assert "exceeds the 50 MiB batch artifact limit" in capsys.readouterr().out
+    assert (root / MANIFEST).read_bytes() == before
+
+
+def test_batch_refuses_project_and_cross_section_id_clashes(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    for batch, needle in (
+        ({"runs": [{"id": "p", "name": "collides with project"}]}, "already used by project"),
+        ({"results": [{"id": "p", "run_id": "p", "name": "x", "value": 1}]}, "already used by project"),
+    ):
+        assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+        assert needle in capsys.readouterr().out
+        assert (root / MANIFEST).read_bytes() == before
+
+def test_batch_refuses_absolute_inside_root_nonfinite_and_self_tracking(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    batch = base_batch()
+    batch["artifacts"] = [{"id": "summary", "path": str(root / "docs" / "summary.json")}]
+    batch["runs"] = []
+    batch["results"] = []
+    batch["evidence"] = []
+    batch["relationships"] = []
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+    assert "safe manifest-relative path" in capsys.readouterr().out
+
+    for bad_value in ("NaN", "Infinity", "-Infinity", "1e400"):
+        raw = json.dumps(base_batch(), indent=2).replace('"seed": 1', f'"seed": {bad_value}')
+        assert main(["author-batch", str(root), "--file", write_batch(root, raw)]) == 2
+        assert "non-finite" in capsys.readouterr().out
+        assert (root / MANIFEST).read_bytes() == before
+
+    custom = root / "custom.json"
+    custom.write_bytes(before)
+    self_batch = {"artifacts": [{"id": "self", "path": "custom.json"}]}
+    assert main(["author-batch", str(custom), "--file", write_batch(root, self_batch)]) == 2
+    assert "own manifest" in capsys.readouterr().out
+    assert custom.read_bytes() == before
+
+
+def test_batch_refuses_locator_on_artifact_without_digest_schema_0_3(tmp_path: Path, capsys):
+    root = make_root(tmp_path, schema="0.3")
+    document = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    document["runs"] = [{"id": "run-a", "name": "run"}]
+    document["artifacts"] = [{"id": "summary", "path": "docs/summary.json"}]
+    (root / MANIFEST).write_text(dump_raw(document), encoding="utf-8")
+    before = (root / MANIFEST).read_bytes()
+    batch = base_batch()
+    batch["runs"] = []
+    batch["artifacts"] = []
+    batch["evidence"] = []
+    batch["relationships"] = []
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+    assert "has no recorded sha256" in capsys.readouterr().out
+    assert (root / MANIFEST).read_bytes() == before

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import stat
 from dataclasses import dataclass, field
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import authoring
-from .checks.files import _read_snapshot_parts, _targeted_parts
+from .checks.files import _is_absolute, _read_snapshot_parts, _targeted_parts
 from .checks.results import MAX_JSON_BYTES, _MISSING, resolve_pointer, values_match
 from .locator_profiles import ProfileError, parse_json_document
 from .manifest import LoadedManifest, artifact_to_dict, validate_manifest
@@ -103,13 +104,38 @@ def read_batch_file(path: Path) -> dict[str, Any]:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise BatchAuthoringError(f"cannot read {path}: {exc}") from None
+    def reject_constant(token: str) -> None:
+        raise ValueError(f"non-finite JSON number {token!r} is not accepted")
+
     try:
-        parsed = json.loads(text, object_pairs_hook=_unique_object)
+        parsed = json.loads(
+            text, object_pairs_hook=_unique_object, parse_constant=reject_constant
+        )
     except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise BatchAuthoringError(f"cannot read {path}: {exc}") from None
     if not isinstance(parsed, dict):
         raise BatchAuthoringError("the batch file must contain one JSON object")
+    _reject_nonfinite(parsed, "batch")
     return parsed
+
+
+def _reject_nonfinite(value: Any, where: str) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise BatchAuthoringError(f"{where} contains a non-finite number")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _reject_nonfinite(item, f"{where}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _reject_nonfinite(item, f"{where}[{index}]")
+
+
+def _sort_nested(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _sort_nested(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_sort_nested(item) for item in value]
+    return value
 
 
 def _require_dict(value: Any, where: str) -> dict[str, Any]:
@@ -240,9 +266,9 @@ def _normalise_run(raw: dict[str, Any], where: str) -> dict[str, Any]:
     entry: dict[str, Any] = {"id": run_id}
     for key in ("name", "started_at", "params", "conditions"):
         if key in raw:
-            entry[key] = copy.deepcopy(raw[key])
+            entry[key] = _sort_nested(copy.deepcopy(raw[key]))
     if metadata_given or shorthand_seen:
-        entry["metadata"] = metadata
+        entry["metadata"] = _sort_nested(metadata)
     return entry
 
 
@@ -255,7 +281,10 @@ def _normalise_result(raw: dict[str, Any], where: str) -> dict[str, Any]:
     for key in ("id", "run_id", "name", "value", "artifact_id", "locator",
                 "metadata", "metric_definition"):
         if key in raw:
-            entry[key] = copy.deepcopy(raw[key])
+            value = copy.deepcopy(raw[key])
+            if key in ("metadata", "metric_definition"):
+                value = _sort_nested(value)
+            entry[key] = value
     if "artifact_id" in entry:
         _text(entry, "artifact_id", where)
     if "locator" in entry and entry["locator"] is not None:
@@ -289,7 +318,7 @@ def _normalise_evidence(raw: dict[str, Any], where: str) -> dict[str, Any]:
     if "metadata" in raw:
         if not isinstance(raw["metadata"], dict):
             raise BatchAuthoringError(f"{where} needs 'metadata' to be an object")
-        entry["metadata"] = copy.deepcopy(raw["metadata"])
+        entry["metadata"] = _sort_nested(copy.deepcopy(raw["metadata"]))
     return entry
 
 
@@ -528,14 +557,27 @@ def plan_batch(
     artifact_bytes: dict[str, bytes] = {}
     batch_paths: dict[str, str] = {}
     root = loaded.root
+    locator_artifact_ids = {
+        entry["artifact_id"]
+        for entry in normalised["results"]
+        if entry.get("locator") is not None and isinstance(entry.get("artifact_id"), str)
+    }
     for entry in sorted(normalised["artifacts"], key=lambda item: item["id"]):
         ident = entry["id"]
         raw_path = entry["path"]
+        if _is_absolute(raw_path.replace("\\", "/")):
+            raise _artifact_error(ident, "refused-path", raw_path)
         parts, state = _targeted_parts(root, raw_path)
         if state != "ok":
             raise _artifact_error(ident, state, raw_path)
         rel = "/".join(parts)
-        if is_own_file(rel):
+        same_as_manifest = rel == loaded.path.name
+        if not same_as_manifest:
+            try:
+                same_as_manifest = os.path.samefile(root / rel, loaded.path)
+            except OSError:
+                same_as_manifest = False
+        if is_own_file(rel) or same_as_manifest:
             raise BatchAuthoringError(
                 f"artifact {ident!r} path {raw_path!r} is FlagMark's own manifest or backup"
             )
@@ -557,7 +599,6 @@ def plan_batch(
         if read.state != "ok" or read.snapshot is None or read.snapshot.data is None:
             raise _artifact_error(ident, read.state, raw_path)
         snapshot = read.snapshot
-        data = bytes(snapshot.data)
         try:
             artifact = Artifact(
                 id=ident,
@@ -566,13 +607,15 @@ def plan_batch(
                 size_bytes=snapshot.size,
                 kind=entry.get("kind"),
                 run_id=entry.get("run_id"),
-                metadata=entry.get("metadata", {}),
+                metadata=_sort_nested(entry.get("metadata", {})),
             )
         except Exception as exc:
             raise BatchAuthoringError(f"artifact {ident!r} is invalid: {exc}") from None
         generated = artifact_to_dict(artifact, schema_version=loaded.manifest.schema_version)
         artifact_entries[ident] = generated
-        artifact_bytes[ident] = data
+        if ident in locator_artifact_ids:
+            artifact_bytes[ident] = bytes(snapshot.data)
+        del read, snapshot
 
     # Resolve existing vs new for every ID-bearing section.
     final_runs = {r["id"] for r in raw.get("runs", []) if isinstance(r, dict) and "id" in r}
@@ -612,7 +655,7 @@ def plan_batch(
                 unchanged_counts["artifacts"] += 1
                 continue
             raise BatchAuthoringError(
-                f"artifact {ident!r} already exists with different path or content"
+                f"artifact {ident!r} already exists with different path, content or metadata"
             )
         new_entries["artifacts"].append(generated)
         final_artifacts.add(ident)
@@ -628,7 +671,6 @@ def plan_batch(
             _validate_run_metadata(
                 metadata, f"run {entry['id']!r}", final_artifacts, final_runs
             )
-        run_id = entry.get("run_id")
     for entry in new_entries["artifacts"]:
         run_id = entry.get("run_id")
         if run_id is not None and run_id not in final_runs:
@@ -665,6 +707,11 @@ def plan_batch(
                 data = artifact_bytes[artifact_id]
             else:
                 artifact = existing_artifacts[artifact_id]
+                if entry.get("locator") is not None and artifact.get("sha256") is None:
+                    raise BatchAuthoringError(
+                        f"artifact {artifact_id!r} has no recorded sha256; a locator needs "
+                        "a recorded digest to verify its value"
+                    )
                 read = _read_snapshot_parts(
                     root,
                     _targeted_parts(root, artifact["path"])[0],
