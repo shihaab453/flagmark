@@ -94,6 +94,153 @@ WRAPPED_NESTED_REPORT = """\
 </testsuites>
 """
 
+FOREIGN_JUNIT_REPORTS = (
+    (
+        "namespaced",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites xmlns:x="urn:test">
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <x:failure message="namespaced failure"/>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "namespace-qualified element(s)",
+    ),
+    (
+        "wrong-case",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <Failure message="wrong case"/>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "unexpected element(s) Failure",
+    ),
+    (
+        "wrapper-root",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<wrapper>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+</wrapper>
+""",
+        "root element 'wrapper'",
+    ),
+    (
+        "testcase-under-testsuites",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testcase classname="outer" name="stray">
+    <failure message="stray failure"/>
+  </testcase>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+</testsuites>
+""",
+        "has a testcase under 'testsuites'",
+    ),
+    (
+        "failure-under-testsuite",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+    <failure message="stray failure"/>
+  </testsuite>
+</testsuites>
+""",
+        "has a failure under 'testsuite'",
+    ),
+    (
+        "testcase-inside-testcase",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="outer" name="a">
+      <testcase classname="inner" name="b">
+        <failure message="nested failure"/>
+      </testcase>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "has a testcase under 'testcase'",
+    ),
+    (
+        "failure-inside-skipped",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <skipped type="pytest.skip" message="skip">
+        <failure message="nested failure"/>
+      </skipped>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "has a failure under 'skipped'",
+    ),
+    (
+        "failure-inside-properties",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <properties>
+      <failure message="nested failure"/>
+    </properties>
+    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+</testsuites>
+""",
+        "has a failure under 'properties'",
+    ),
+    (
+        "testsuites-inside-testsuites",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuites>
+    <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+      <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+    </testsuite>
+  </testsuites>
+</testsuites>
+""",
+        "nests a testsuites element",
+    ),
+    (
+        "testsuites-inside-testcase",
+        """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <testsuites/>
+    </testcase>
+  </testsuite>
+</testsuites>
+""",
+        "nests a testsuites element",
+    ),
+)
+
+
 STRAY_TESTCASE_REPORT = """\
 <?xml version="1.0" encoding="utf-8"?>
 <testsuites>
@@ -130,6 +277,17 @@ SKIPPED_OUTSIDE_REPORT = """\
 <testsuites>
   <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="2">
     <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
+  </testsuite>
+</testsuites>
+"""
+
+SKIPPED_ELEMENT_MISMATCH_REPORT = """\
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="tests.test_scale_memory" name="test_one_plain">
+      <skipped type="pytest.skip" message="skip"/>
+    </testcase>
   </testsuite>
 </testsuites>
 """
@@ -337,6 +495,27 @@ def test_a_nested_testsuite_behind_a_wrapper_is_still_refused(tmp_path):
     assert _pages(root) == before
 
 
+@pytest.mark.parametrize(
+    "name,text,expected", FOREIGN_JUNIT_REPORTS, ids=[case[0] for case in FOREIGN_JUNIT_REPORTS]
+)
+def test_a_foreign_or_wrapped_junit_element_is_refused(tmp_path, name, text, expected):
+    """Namespaced, wrong-case or wrapper-root shapes cannot hide a failure."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_fixture_tree(root)
+    report = _report(root, text)
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert expected in result.stdout
+    assert "reads pytest's flat report shape only" in result.stdout
+    assert "Traceback" not in result.stdout
+    assert "Traceback" not in result.stderr
+    assert _pages(root) == before
+
+
 def test_a_stray_testcase_outside_a_testsuite_is_refused(tmp_path):
     """A failed testcase directly under testsuites cannot hide from the record."""
     root = tmp_path / "repo"
@@ -348,7 +527,7 @@ def test_a_stray_testcase_outside_a_testsuite_is_refused(tmp_path):
     result = _run(root, "--record", str(report))
 
     assert result.returncode == 2
-    assert "testcase element(s) outside a testsuite" in result.stdout
+    assert "has a testcase under 'testsuites'" in result.stdout
     assert "reads pytest's flat report shape only" in result.stdout
     assert _pages(root) == before
 
@@ -364,7 +543,7 @@ def test_a_failure_outside_a_testcase_is_refused(tmp_path):
     result = _run(root, "--record", str(report))
 
     assert result.returncode == 2
-    assert "failure or error element(s) outside a testcase" in result.stdout
+    assert "has a failure under 'testsuite'" in result.stdout
     assert "reads pytest's flat report shape only" in result.stdout
     assert _pages(root) == before
 
@@ -467,6 +646,23 @@ def test_a_report_whose_arithmetic_does_not_hold_is_refused(tmp_path):
     assert result.returncode == 2
     assert "records 2 passed + 0 skipped = 2" in result.stdout
     assert "the tree selects 1" in result.stdout
+    assert _pages(root) == before
+
+
+def test_a_skipped_element_must_match_the_declared_skipped_count(tmp_path):
+    """A testcase skipped element with suite skipped=0 is not counted as passed."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    report = _report(tmp_path, SKIPPED_ELEMENT_MISMATCH_REPORT)
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    assert result.returncode == 2
+    assert "does not add up" in result.stdout
+    assert "declares 0 skipped but carries 1 skipped testcase element" in result.stdout
+    assert "1 passed, 0 skipped" not in result.stdout
     assert _pages(root) == before
 
 

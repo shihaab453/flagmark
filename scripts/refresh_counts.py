@@ -512,6 +512,7 @@ def _suite_arithmetic_problems(
     declared_tests: int,
     declared_skipped: int,
     cases: int,
+    skipped_elements: int,
 ) -> list[str]:
     """Check one suite's own arithmetic before any totals are summed.
 
@@ -519,9 +520,11 @@ def _suite_arithmetic_problems(
     counts are impossible can cancel against another suite's surplus and leave
     an aggregate that adds up. Each suite therefore has to hold on its own:
     its ``tests`` count includes its subtests, so it can never be smaller than
-    the testcase elements it carries, and its ``skipped`` count can never be
-    larger than those elements. The offending suite is named with its own
-    count when there is more than one.
+    the testcase elements it carries, its ``skipped`` count can never be larger
+    than those elements, and the declared skipped count must match the skipped
+    testcase elements carried, so a skipped element cannot be counted as
+    passed. The offending suite is named with its own count when there is more
+    than one.
     """
     where = _suite_where(suite, position, total)
     subtests = declared_tests - cases
@@ -539,6 +542,12 @@ def _suite_arithmetic_problems(
             f"{where} declares {declared_skipped} skipped but carries only {cases} "
             f"{_plural(cases, 'testcase element')}, so the passed total would "
             f"be {passed}"
+        )
+    if declared_skipped != skipped_elements:
+        problems.append(
+            f"{where} declares {declared_skipped} skipped but carries "
+            f"{skipped_elements} skipped "
+            f"{_plural(skipped_elements, 'testcase element')}"
         )
     return problems
 
@@ -602,21 +611,130 @@ def _declared_encoding(path: Path) -> str | None:
     return match.group(1).decode("ascii", "replace") if match else None
 
 
+ALLOWED_JUNIT_ELEMENTS = frozenset(
+    {
+        "testsuites",
+        "testsuite",
+        "properties",
+        "property",
+        "testcase",
+        "failure",
+        "error",
+        "skipped",
+        "system-out",
+        "system-err",
+    }
+)
+
+
+def _check_report_structure(root: ElementTree.Element, path: Path) -> None:
+    """Refuse a report whose elements are outside pytest's flat shape.
+
+    A namespace-qualified or differently cased ``Failure`` element would not be
+    matched by the failure scan and could make a red report look green. A root
+    wrapper, a testcase outside a testsuite or a failure outside a testcase
+    could likewise hide entries from the scans. Element names and parent
+    positions are both checked before any counts are read.
+    """
+    if root.tag not in {"testsuites", "testsuite"}:
+        raise CountError(
+            f"the JUnit report {path} has root element {root.tag!r}; this tool "
+            f"reads pytest's flat report shape only"
+        )
+    namespaced = sorted(
+        {
+            element.tag
+            for element in root.iter()
+            if isinstance(element.tag, str) and element.tag.startswith("{")
+        }
+    )
+    if namespaced:
+        raise CountError(
+            f"the JUnit report {path} carries namespace-qualified element(s) "
+            f"{', '.join(namespaced)}; this tool reads pytest's flat report shape only"
+        )
+    unexpected = sorted(
+        {
+            element.tag
+            for element in root.iter()
+            if isinstance(element.tag, str)
+            and element.tag not in ALLOWED_JUNIT_ELEMENTS
+        }
+    )
+    if unexpected:
+        raise CountError(
+            f"the JUnit report {path} has unexpected element(s) "
+            f"{', '.join(unexpected)}; this tool reads pytest's flat report shape only"
+        )
+    parents = {
+        child: parent for parent in root.iter() for child in parent
+    }
+    for element in root.iter():
+        if element is root:
+            continue
+        parent = parents.get(element)
+        parent_tag = parent.tag if parent is not None else None
+        tag = element.tag
+        if tag == "testsuites":
+            raise CountError(
+                f"the JUnit report {path} nests a testsuites element; this tool "
+                f"reads pytest's flat report shape only"
+            )
+        if tag == "testsuite" and parent_tag != "testsuites":
+            raise CountError(
+                f"the JUnit report {path} has a testsuite under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag == "testcase" and parent_tag != "testsuite":
+            raise CountError(
+                f"the JUnit report {path} has a testcase under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag in {"failure", "error", "skipped"} and parent_tag != "testcase":
+            raise CountError(
+                f"the JUnit report {path} has a {tag} under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag == "properties" and parent_tag not in {"testsuite", "testcase"}:
+            raise CountError(
+                f"the JUnit report {path} has properties under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag == "property" and parent_tag != "properties":
+            raise CountError(
+                f"the JUnit report {path} has a property under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+        if tag in {"system-out", "system-err"} and parent_tag not in {
+            "testsuites",
+            "testsuite",
+            "testcase",
+        }:
+            raise CountError(
+                f"the JUnit report {path} has {tag} under {parent_tag!r}; "
+                f"this tool reads pytest's flat report shape only"
+            )
+
+
 def record_from_junit(path: Path) -> Record:
     """Read passed, skipped and subtests from a green pytest JUnit XML report.
 
     pytest writes one ``testcase`` element per test; ``pytest-subtests`` counts
     each subtest in the suite's ``tests`` attribute but writes no element, so
     ``tests - testcases`` is the subtest total. Only the flat report pytest
-    writes is read: any testsuite inside another testsuite, however deeply it
-    sits, is refused rather than summed twice, any testcase outside a testsuite
-    and any failure or error element outside a testcase are refused rather than
-    ignored, and a report carrying any failure or error is refused before its
+    writes is read: the root must be ``testsuites`` or ``testsuite``, every
+    element must use pytest's unqualified core names, and each element must sit
+    in its pytest parent position, so a namespace-qualified or wrong-case
+    failure element, a root wrapper, a testcase outside a testsuite or a
+    failure outside a testcase cannot hide an entry; any testsuite inside
+    another testsuite, however deeply it sits, is refused rather than summed
+    twice, and a report carrying any failure or error is refused before its
     counts are used. Every declared count is
     checked as a non-negative integer before the arithmetic, so a malformed
     report cannot write a page or raise a traceback, and each testsuite is
     checked on its own before the sums are taken, so a suite whose counts are
-    impossible cannot hide behind another suite's surplus.
+    impossible cannot hide behind another suite's surplus; a suite's declared
+    skipped count must also match the skipped testcase elements it carries.
 
     The rule for a declared encoding is the narrow one the XML parser applies:
     the report is read only when Python and the parser both decode the encoding
@@ -664,6 +782,7 @@ def record_from_junit(path: Path) -> Record:
                 f"the JUnit report {path} nests a testsuite inside a testsuite; "
                 f"this tool reads pytest's flat report shape only"
             )
+    _check_report_structure(root, path)
     all_cases = list(root.iter("testcase"))
     direct_cases = sum(len(suite.findall("testcase")) for suite in suites)
     if len(all_cases) != direct_cases:
@@ -683,11 +802,13 @@ def record_from_junit(path: Path) -> Record:
         skipped += declared_skipped
         suite_cases = suite.findall("testcase")
         cases += len(suite_cases)
+        skipped_elements = 0
         for case in suite_cases:
             if case.find("failure") is not None:
                 failure_elements += 1
             if case.find("error") is not None:
                 error_elements += 1
+            skipped_elements += len(case.findall("skipped"))
         problems.extend(
             _suite_arithmetic_problems(
                 suite,
@@ -696,6 +817,7 @@ def record_from_junit(path: Path) -> Record:
                 declared_tests,
                 declared_skipped,
                 len(suite_cases),
+                skipped_elements,
             )
         )
     all_failures = sum(1 for _ in root.iter("failure"))
