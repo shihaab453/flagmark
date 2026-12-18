@@ -556,6 +556,48 @@ def test_a_report_whose_declaration_is_supported_still_records(tmp_path):
     assert "1 passed, 0 skipped" in page
 
 
+WIDE_ENCODING_FORMS = (
+    "utf-32-le-bom",
+    "utf-32-be-bom",
+    "utf-32-le-nobom",
+    "utf-32-be-nobom",
+    "utf-16-le-mismatch",
+    "utf-16-be-mismatch",
+)
+
+
+@pytest.mark.parametrize("encoding_form", WIDE_ENCODING_FORMS)
+def test_a_wide_encoded_report_without_readable_declaration_is_refused_by_name(
+    tmp_path, encoding_form
+):
+    """A UTF-16 or UTF-32 byte-order mark or NUL pattern names its encoding."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_checkout(root)
+    body = GREEN_REPORT.split("?>", 1)[1].lstrip()
+    payloads = {
+        "utf-32-le-bom": b"\xff\xfe\x00\x00" + body.encode("utf-32-le"),
+        "utf-32-be-bom": b"\x00\x00\xfe\xff" + body.encode("utf-32-be"),
+        "utf-32-le-nobom": body.encode("utf-32-le"),
+        "utf-32-be-nobom": body.encode("utf-32-be"),
+        "utf-16-le-mismatch": b"\xff\xfe" + GREEN_REPORT.encode("utf-16-le"),
+        "utf-16-be-mismatch": b"\xfe\xff" + GREEN_REPORT.encode("utf-16-be"),
+    }
+    report = tmp_path / "wide.xml"
+    report.write_bytes(payloads[encoding_form])
+    before = _pages(root)
+
+    result = _run(root, "--record", str(report))
+
+    encoding = "UTF-32" if encoding_form.startswith("utf-32") else "UTF-16"
+    assert result.returncode == 2
+    assert f"the report bytes use {encoding} encoding" in result.stdout
+    assert "write it with UTF-8" in result.stdout
+    assert "Traceback" not in result.stdout
+    assert "Traceback" not in result.stderr
+    assert _pages(root) == before
+
+
 def test_an_uncounted_failure_or_error_element_is_refused(tmp_path):
     """The element scan refuses what the suite attributes do not declare."""
     root = tmp_path / "repo"
