@@ -28,6 +28,11 @@ class MyToolAdapter(Adapter):
 `Discovery` is a small dataclass: `root`, `files` (POSIX paths relative to
 root) and a free-form `details` dict passed from `discover` to `extract`.
 
+Adapters that verify metric summaries also implement `claims_summary(manifest,
+result)` and `read_summary(data)`. The core passes `read_summary` the bounded
+snapshot as `bytes` or a `bytearray`, so treat `data` as read-only bytes-like
+input and accept both types.
+
 The reference implementation is `src/runevidence/adapters/generic.py`
 (about 60 lines). For a complete separate package (its own `pyproject.toml`,
 entry point, tests and example), copy the layout of
