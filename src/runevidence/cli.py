@@ -46,7 +46,7 @@ from pydantic import ValidationError
 
 from . import __version__
 from . import adapters as adapters_module
-from . import run_comparability
+from . import run_assurance, run_claim_review, run_comparability
 from . import rescan as rescan_core
 from .adapters import AdapterError, available_adapters, get_adapter
 from .tag_filter import InvalidTagPattern, TagFilter, TagPatternTooExpensive
@@ -105,6 +105,8 @@ from .run_inventory import format_runs, runs_manifest
 from .run_details import RunDetailsError, run_details, format_run_details
 from .run_claim import ClaimDetailsError, claim_details, format_claim_details
 from .run_lineage import LineageError, claim_lineage, format_claim_lineage
+from .run_assurance import AssuranceError
+from .run_claim_review import ClaimReviewError
 from .run_impact import ImpactError, claim_impact, format_claim_impact
 from .run_impact_diff import ImpactDiffError, compare_claim_impact, format_impact_diff
 from .run_coverage import CoverageError, claim_coverage, format_claim_coverage
@@ -1069,6 +1071,58 @@ def cmd_impact_diff(args: argparse.Namespace) -> int:
         print(json.dumps(result, ensure_ascii=True, allow_nan=False, indent=2))
     else:
         print(format_impact_diff(result))
+    return EXIT_OK
+
+
+def cmd_claim_review(args: argparse.Namespace) -> int:
+    after = _load_or_report(args.path, args.json)
+    if after is None:
+        return EXIT_INVALID
+    before = None
+    before_path = None
+    if args.before is not None:
+        before = _load_or_report(args.before, args.json)
+        if before is None:
+            return EXIT_INVALID
+        before_path = str(before.path)
+    try:
+        data = run_claim_review.claim_review(
+            after, before,
+            after_path=str(after.path), before_path=before_path,
+        )
+    except ClaimReviewError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "exit_code": EXIT_INVALID, "error": str(exc)}, indent=2))
+        else:
+            print(f"ERROR: {exc}")
+        return EXIT_INVALID
+    if args.json:
+        print(json.dumps(data, ensure_ascii=True, allow_nan=False, indent=2))
+    else:
+        print(run_claim_review.format_claim_review(data))
+    if args.gate and (
+        data["claim_review"]["outstanding"] > 0 or not data["integrity"]["passed"]
+    ):
+        return 1
+    return EXIT_OK
+
+
+def cmd_assurance(args: argparse.Namespace) -> int:
+    loaded = _load_or_report(args.path, args.json)
+    if loaded is None:
+        return EXIT_INVALID
+    try:
+        data = run_assurance.assurance(loaded, manifest_path=str(loaded.path))
+    except AssuranceError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "exit_code": EXIT_INVALID, "error": str(exc)}, indent=2))
+        else:
+            print(f"ERROR: {exc}")
+        return EXIT_INVALID
+    if args.json:
+        print(json.dumps(data, ensure_ascii=True, allow_nan=False, indent=2))
+    else:
+        print(run_assurance.format_assurance(data))
     return EXIT_OK
 
 
@@ -4480,6 +4534,25 @@ def build_parser() -> argparse.ArgumentParser:
                    default="new-flags", help="review condition triggering exit 1 (default: new-flags)")
     p.add_argument("--json", action="store_true", help="complete machine-readable gate and unfiltered review")
     p.set_defaults(func=cmd_review_gate)
+
+    p = sub.add_parser(
+        "claim-review",
+        help="read-only claim review after recorded evidence changes, with optional authoritative before snapshot",
+    )
+    p.add_argument("path", type=Path, help=f"experiment folder or {MANIFEST_FILENAME} file")
+    p.add_argument("--before", type=Path, help="earlier manifest snapshot for old/new value review")
+    p.add_argument("--json", action="store_true", help="machine-readable review report")
+    p.add_argument("--gate", action="store_true",
+                   help="exit 1 when claim review is outstanding or artifact integrity fails")
+    p.set_defaults(func=cmd_claim_review)
+
+    p = sub.add_parser(
+        "assurance",
+        help="read-only summary of byte-verified artifacts, verified locators and merely declared provenance",
+    )
+    p.add_argument("path", type=Path, help=f"experiment folder or {MANIFEST_FILENAME} file")
+    p.add_argument("--json", action="store_true", help="machine-readable assurance report")
+    p.set_defaults(func=cmd_assurance)
 
     p = sub.add_parser(
         "author-batch",
