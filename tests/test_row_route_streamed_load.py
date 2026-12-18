@@ -30,6 +30,7 @@ import pytest
 
 import runevidence
 import runevidence.manifest as manifest_module
+import runevidence.run_inventory as run_inventory_module
 import runevidence.rungraph_cli as cli_module
 import runevidence.workspace as workspace_module
 import runevidence.workspace_consumers as consumers_module
@@ -226,9 +227,9 @@ counts = {
     "trac_route_peak": None,
     "trac_retain_peak": None,
     "trac_retain_count": 0,
-    "alias_params": None,
-    "alias_metadata": None,
-    "alias_summaries": None,
+    "alias_earlier_live": [],
+    "alias_after_live": None,
+    "alias_tracked": {"params": 0, "metadata": 0, "conditions": 0, "summaries": 0},
 }
 
 import runevidence
@@ -248,6 +249,7 @@ _memory = os.environ.get("RUNEVIDENCE_ROW_TRACEMALLOC") == "1"
 _large = os.environ.get("RUNEVIDENCE_ROW_LARGE_MANIFEST")
 _retain = os.environ.get("RUNEVIDENCE_ROW_RETAIN_ROOT")
 _alias = os.environ.get("RUNEVIDENCE_ROW_ALIAS") == "1"
+_alias_route = os.environ.get("RUNEVIDENCE_ROW_ALIAS_ROUTE", "json")
 
 
 def _live_manifests():
@@ -301,42 +303,75 @@ if _pin:
     gc.disable()
 
 if _alias:
+    import runevidence.run_inventory as run_inventory_module
+
     _alias_root = Path(os.environ["RUNEVIDENCE_ROW_ROOT"])
-    _alias_root, _alias_path, _alias_document, _alias_members = (
-        workspace_module._load_workspace_core(_alias_root)
-    )
-    _alias_entries = []
     _alias_refs = []
+    _real_summarize = run_inventory_module.summarize_metadata
+    _real_inventory_rows = run_inventory_module.inventory_rows
+
+    class _TrackedDict(dict):
+        pass
+
+    def _record_alias_entry():
+        live = {}
+        for kind, ref in _alias_refs:
+            if ref() is not None:
+                live[kind] = live.get(kind, 0) + 1
+        counts["alias_earlier_live"].append(live)
 
     def _alias_parse(path, source):
+        counts["pms"] += 1
         counts["entry_live"].append(len(_live_manifests()))
+        _record_alias_entry()
         loaded = _real_parse(path, source)
         run = loaded.manifest.runs[0]
-        _alias_entries.append((run.params, run.metadata))
-        _alias_refs.append(weakref.ref(loaded.manifest))
+        for attribute in ("params", "metadata"):
+            wrapped = _TrackedDict(getattr(run, attribute))
+            setattr(run, attribute, wrapped)
+            _alias_refs.append((attribute, weakref.ref(wrapped)))
+            counts["alias_tracked"][attribute] += 1
         return loaded
 
+    def _alias_summarize(metadata):
+        result = _real_summarize(metadata)
+        if result:
+            wrapped = _TrackedDict(result)
+            _alias_refs.append(("summaries", weakref.ref(wrapped)))
+            counts["alias_tracked"]["summaries"] += 1
+            return wrapped
+        return result
+
+    def _alias_inventory_rows(*args, **kwargs):
+        rows = _real_inventory_rows(*args, **kwargs)
+        for row in rows:
+            conditions = row.get("conditions")
+            if conditions is not None:
+                wrapped = _TrackedDict(conditions)
+                row["conditions"] = wrapped
+                _alias_refs.append(("conditions", weakref.ref(wrapped)))
+                counts["alias_tracked"]["conditions"] += 1
+        return rows
+
     manifest_module.parse_manifest_source = _alias_parse
+    run_inventory_module.summarize_metadata = _alias_summarize
+    run_inventory_module.inventory_rows = _alias_inventory_rows
+    _alias_arguments = [
+        "runs",
+        str(_alias_root),
+        "--metadata",
+        "--summaries",
+    ]
+    if _alias_route != "text":
+        _alias_arguments.append("--json")
     gc.disable()
-    _alias_envelope = consumers_module._runs_streamed(
-        _alias_root, _alias_members, include_metadata=True, include_summaries=True
-    )
+    _code = cli_module.main(_alias_arguments)
     gc.enable()
-    _alias_rows = _alias_envelope["runs"]
-    counts["refs_alive_after"] = sum(1 for ref in _alias_refs if ref() is not None)
-    counts["alias_params"] = any(
-        row["params"] is params
-        for row in _alias_rows
-        if row.get("params")
-        for params, _metadata in _alias_entries
-    )
-    counts["alias_metadata"] = any(
-        row.get("metadata") is metadata
-        for row in _alias_rows
-        for _params, metadata in _alias_entries
-    )
-    counts["alias_summaries"] = any(row.get("summaries") for row in _alias_rows)
-    _code = 0
+    live_after = {}
+    for kind, ref in _alias_refs:
+        if ref() is not None:
+            live_after[kind] = live_after.get(kind, 0) + 1
+    counts["alias_after_live"] = live_after
 elif os.environ.get("RUNEVIDENCE_ROW_POSITIVE") == "1":
     workspace_module.load_workspace(Path(os.environ["RUNEVIDENCE_ROW_ROOT"]))
     _code = 0
@@ -430,6 +465,7 @@ def _invoke(
     positive: bool = False,
     retain_root: Path | None = None,
     alias: bool = False,
+    alias_route: str = "json",
 ) -> Result:
     if count_path.exists():
         count_path.unlink()
@@ -450,6 +486,7 @@ def _invoke(
         environment["RUNEVIDENCE_ROW_RETAIN_ROOT"] = str(retain_root)
     if alias:
         environment["RUNEVIDENCE_ROW_ALIAS"] = "1"
+        environment["RUNEVIDENCE_ROW_ALIAS_ROUTE"] = alias_route
         environment["RUNEVIDENCE_ROW_ROOT"] = str(root)
     completed = subprocess.run(
         [sys.executable, "-c", _CHILD, *arguments],
@@ -836,8 +873,8 @@ def test_streamed_routes_release_before_the_next_parse(
     assert result.counts["refs_alive_after"] == 0, (route, result.counts)
 
 
-def test_runs_rows_keep_the_alias_after_the_manifest_dies(tmp_path):
-    """A runs row holds params and metadata by reference while the model is dead."""
+def test_runs_json_releases_member_payloads_before_the_next_parse(tmp_path):
+    """No earlier params, metadata, conditions or summaries survive to the next parse."""
     root = tmp_path / "fixture"
     _reset(root)
     _rows_fixture(root, SCENARIO_ROWS)
@@ -852,10 +889,48 @@ def test_runs_rows_keep_the_alias_after_the_manifest_dies(tmp_path):
     assert result.returncode == 0, result.stderr
     counts = result.counts
     assert counts["entry_live"] == [0] * SCENARIO_ROWS, counts["entry_live"]
-    assert counts["refs_alive_after"] == 0, counts
-    assert counts["alias_params"] is True, counts
-    assert counts["alias_metadata"] is True, counts
-    assert counts["alias_summaries"] is True, counts
+    assert counts["alias_earlier_live"] == [{} for _ in range(SCENARIO_ROWS)], counts
+    assert counts["alias_after_live"] == {}, counts
+    assert counts["alias_tracked"] == {
+        "params": SCENARIO_ROWS,
+        "metadata": SCENARIO_ROWS,
+        "conditions": SCENARIO_ROWS,
+        "summaries": SCENARIO_ROWS,
+    }, counts["alias_tracked"]
+
+
+def test_runs_json_release_pin_detects_text_route_retention(tmp_path):
+    """Negative control: the retaining text route keeps all four kinds live."""
+    root = tmp_path / "fixture"
+    _reset(root)
+    _rows_fixture(root, SCENARIO_ROWS)
+    result = _invoke(
+        REPO,
+        ["runs", str(root), "--metadata", "--summaries"],
+        root=root,
+        count_path=tmp_path / "counts-alias-text.json",
+        forbid_load=True,
+        alias=True,
+        alias_route="text",
+    )
+    assert result.returncode == 0, result.stderr
+    counts = result.counts
+    earlier = counts["alias_earlier_live"]
+    assert len(earlier) == SCENARIO_ROWS, earlier
+    assert earlier[0] == {}, earlier
+    last = earlier[-1]
+    assert last == {
+        "params": SCENARIO_ROWS - 1,
+        "metadata": SCENARIO_ROWS - 1,
+        "conditions": SCENARIO_ROWS - 1,
+        "summaries": SCENARIO_ROWS - 1,
+    }, earlier
+    assert counts["alias_tracked"] == {
+        "params": SCENARIO_ROWS,
+        "metadata": SCENARIO_ROWS,
+        "conditions": SCENARIO_ROWS,
+        "summaries": SCENARIO_ROWS,
+    }, counts["alias_tracked"]
 
 
 def test_compare_target_parse_holds_one_baseline(tmp_path: Path):
@@ -1052,6 +1127,8 @@ def test_one_latest_rows_call_site_is_the_row_seam():
         "_stats_streamed",
         "_leaderboard_streamed",
         "_runs_streamed",
+        "_runs_json_rows",
+        "_runs_json_stream",
     ):
         assert not _calls(_function(source, name), "_latest_rows"), name
     for name in (
@@ -1130,12 +1207,106 @@ def test_runs_stream_keeps_no_manifest_in_a_container():
     assert deletes, "the runs stream must drop the model each iteration"
 
 
+def test_runs_json_rows_keeps_no_manifest_in_a_container():
+    """The JSON row stream sorts members, drops the model and never stores it."""
+    source = _module_source()
+    function = _function(source, "_runs_json_rows")
+    storing = {"append", "extend", "insert", "add", "update", "setdefault"}
+    for node in ast.walk(function):
+        if isinstance(node, ast.Call):
+            name = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else getattr(node.func, "attr", "")
+            )
+            if name in storing:
+                for argument in node.args:
+                    assert not _mentions_manifest_directly(argument), ast.dump(node)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            assert not _mentions_manifest_directly(node.value), ast.dump(node)
+        if isinstance(node, ast.Return) and node.value is not None:
+            assert not _mentions_manifest_directly(node.value), ast.dump(node)
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            assert not _mentions_manifest_directly(node.value), ast.dump(node)
+    loops = [node for node in ast.walk(function) if isinstance(node, ast.For)]
+    assert any(
+        isinstance(loop.iter, ast.Call)
+        and isinstance(loop.iter.func, ast.Name)
+        and loop.iter.func.id == "sorted"
+        for loop in loops
+    ), ast.dump(function)
+    deletes = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Delete)
+        and any(
+            isinstance(target, ast.Name) and target.id == "manifest"
+            for target in node.targets
+        )
+    ]
+    assert deletes, "the JSON row stream must drop the model each member"
+
+
+def test_runs_json_rows_clears_digest_before_each_member_and_on_failure():
+    """Each member starts with no digest and a failed read or parse drops it."""
+    source = _module_source()
+    function = _function(source, "_runs_json_rows")
+    loops = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.For)
+        and isinstance(node.iter, ast.Call)
+        and isinstance(node.iter.func, ast.Name)
+        and node.iter.func.id == "sorted"
+    ]
+    assert len(loops) == 1, ast.dump(function)
+    loop = loops[0]
+    initializers = [
+        node
+        for node in loop.body[:3]
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "digest"
+        and isinstance(node.value, ast.Constant)
+        and node.value.value is None
+    ]
+    assert initializers, ast.dump(loop)
+    tries = [node for node in loop.body if isinstance(node, ast.Try)]
+    assert len(tries) == 1, ast.dump(loop)
+    assert len(tries[0].handlers) == 1, ast.dump(tries[0])
+    handler = tries[0].handlers[0]
+    handler_deletes_digest = any(
+        isinstance(node, ast.Delete)
+        and any(
+            isinstance(target, ast.Name) and target.id == "digest"
+            for target in node.targets
+        )
+        for node in handler.body
+    )
+    assert handler_deletes_digest, ast.dump(handler)
+
+
+def test_runs_json_writer_releases_chunks_rows_and_flushes():
+    """The shared writer deletes chunk, chunks and row and flushes explicitly."""
+    source = Path(run_inventory_module.__file__).read_text(encoding="utf-8")
+    function = _function(source, "_write_runs_json_document")
+    deleted = {
+        target.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Delete)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    assert {"chunk", "chunks", "row"} <= deleted, deleted
+    assert _calls(function, "flush"), "the writer must flush explicitly"
+
+
 @pytest.mark.parametrize(
     "name,private",
     [
         ("cmd_compare", "_compare_streamed"),
         ("cmd_matrix", "_matrix_streamed"),
-        ("cmd_runs", "_runs_streamed"),
         ("cmd_stats", "_stats_streamed"),
         ("cmd_leaderboard", "_leaderboard_streamed"),
     ],
@@ -1150,6 +1321,19 @@ def test_the_cli_route_calls_the_private_stream(name: str, private: str):
     assert not _calls(function, "read_member_manifest"), name
     assert not _calls(function, "parse_manifest_source"), name
     assert not _calls(function, "_streamed_manifests"), name
+
+
+def test_cmd_runs_calls_the_private_runs_streams():
+    source = Path(cli_module.__file__).read_text(encoding="utf-8")
+    function = _function(source, "cmd_runs")
+    names = [call.func.id for call in _calls(function, "_load_workspace_core")]
+    assert len(names) == 1
+    assert len(_calls(function, "_runs_streamed")) == 2
+    assert len(_calls(function, "_runs_json_stream")) == 1
+    assert not _calls(function, "load_workspace")
+    assert not _calls(function, "read_member_manifest")
+    assert not _calls(function, "parse_manifest_source")
+    assert not _calls(function, "_streamed_manifests")
 
 
 def test_the_public_loader_and_type_are_unchanged():
