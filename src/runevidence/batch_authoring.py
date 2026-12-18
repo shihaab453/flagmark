@@ -25,7 +25,7 @@ from .checks.files import _is_absolute, _read_snapshot_parts, _targeted_parts
 from .checks.results import MAX_JSON_BYTES, _MISSING, resolve_pointer, values_match
 from .locator_profiles import ProfileError, parse_json_document
 from .manifest import LoadedManifest, artifact_to_dict, dump_raw, validate_manifest
-from .models import Artifact, is_own_file
+from .models import Artifact, is_excluded_at_discovery
 
 BATCH_FORMAT = "runevidence-author-batch-v1"
 MAX_BATCH_FILE_BYTES = 4 * 1024 * 1024
@@ -656,9 +656,10 @@ def _plan_batch(
                 same_as_manifest = os.path.samefile(root / rel, loaded.path)
             except OSError:
                 same_as_manifest = False
-        if is_own_file(rel) or same_as_manifest:
+        if is_excluded_at_discovery(rel) or same_as_manifest:
             raise BatchAuthoringError(
-                f"artifact {ident!r} path {raw_path!r} is FlagMark's own manifest or backup"
+                f"artifact {ident!r} path {raw_path!r} is FlagMark's own manifest, "
+                "workspace document or backup"
             )
         if ident in existing_ids and existing_ids[ident] != "artifacts":
             raise BatchAuthoringError(

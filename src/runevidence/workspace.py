@@ -22,9 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .adapters.generic import valid_slug
 from .findings import Code, Finding, Severity
 from .manifest import ManifestLoadError, load_manifest
-from .models import ID_PATTERN, MANIFEST_FILENAME, Manifest, RelationshipType
+from .models import ID_PATTERN, MANIFEST_FILENAME, WORKSPACE_FILENAME, Manifest, RelationshipType
 
-WORKSPACE_FILENAME = "rungraph.json"
 WORKSPACE_FORMAT = "rungraph-workspace"
 WORKSPACE_VERSION = "0.1"
 MAX_WORKSPACE_BYTES = 16 * 1024 * 1024

@@ -75,6 +75,7 @@ from .models import (
     TensorboardTf2ImageLocator,
     TensorValue,
     Tf2HistogramValue,
+    is_excluded_at_discovery,
     is_own_file,
 )
 from .tensorboard_events import (
@@ -1084,7 +1085,7 @@ def plan_add(
             except ScanLimitError as exc:
                 raise EditError(f"{str(given)!r} cannot be scanned: {exc}") from None
             for rel in tree:
-                if is_own_file(rel):
+                if is_excluded_at_discovery(rel):
                     continue
                 if _key(root / rel) in tracked:
                     plan.skipped.append(rel)

@@ -97,7 +97,7 @@ BACKUP_FILENAME = MANIFEST_FILENAME + ".bak"  # written by `init --force`
 # `init --force` never overwrites an earlier backup. The first one is
 # runevidence.json.bak (generation 1); later ones are runevidence.json.bak.2,
 # runevidence.json.bak.3, and so on. Nothing is ever deleted automatically.
-_BACKUP_RE = re.compile(r"^" + re.escape(BACKUP_FILENAME) + r"(?:\.([1-9][0-9]*))?$")
+_BACKUP_RE = re.compile(r"^" + re.escape(BACKUP_FILENAME) + r"(?:\.([1-9][0-9]*))?\Z")
 
 
 def backup_generation(name: str) -> Optional[int]:
@@ -113,6 +113,30 @@ def is_own_file(rel: str) -> bool:
     and every backup generation. They are never tracked as artifacts. A file
     with the same name in a subfolder is ordinary content."""
     return rel == MANIFEST_FILENAME or backup_generation(rel) is not None
+
+
+# `rungraph init` writes the workspace document beside the manifest, and
+# `rungraph init --force` keeps earlier generations as rungraph.json.bak and
+# rungraph.json.bak.N. The value is shared with the workspace layer.
+WORKSPACE_FILENAME = "rungraph.json"
+_WORKSPACE_BACKUP_RE = re.compile(
+    r"^" + re.escape(WORKSPACE_FILENAME) + r"(?:\.bak(?:\.[1-9][0-9]*)?)?\Z"
+)
+
+
+def is_workspace_file(rel: str) -> bool:
+    """True for the workspace document at the experiment root and its
+    ``init --force`` backups. A file with the same name in a subfolder is
+    ordinary content, and so is a ``.bak.0`` that is not a backup."""
+    return _WORKSPACE_BACKUP_RE.match(rel) is not None
+
+
+def is_excluded_at_discovery(rel: str) -> bool:
+    """True for the files adapters do not treat as experiment data when they
+    discover a folder: RunEvidence's manifest and backups, plus the workspace
+    document and its backups. ``is_own_file`` stays the narrower check for the
+    manifest surface, so existing manifests keep their recorded authority."""
+    return is_own_file(rel) or is_workspace_file(rel)
 
 # IDs are short, path-safe tokens so they can appear in CLI output and URLs.
 ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$"

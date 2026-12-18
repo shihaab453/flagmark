@@ -738,3 +738,15 @@ def test_batch_object_result_value_key_order_is_canonical(tmp_path: Path, capsys
         capsys.readouterr()
         outputs.append((root / MANIFEST).read_bytes())
     assert outputs[0] == outputs[1]
+
+
+def test_batch_refuses_workspace_document_artifact_path(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    (root / "rungraph.json").write_text('{"format": "rungraph-workspace"}\n', encoding="utf-8")
+    before = (root / MANIFEST).read_bytes()
+    for path in ("rungraph.json", "rungraph.json.bak", "rungraph.json.bak.2"):
+        batch = {"artifacts": [{"id": "workspace", "path": path}]}
+        assert main(["author-batch", str(root), "--file", write_batch(root, batch), "--dry-run", "--json"]) == 2
+        out = capsys.readouterr().out
+        assert "workspace document" in out
+        assert (root / MANIFEST).read_bytes() == before

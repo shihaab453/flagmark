@@ -71,7 +71,14 @@ from runevidence.checks.files import (
 )
 from runevidence.summaries import MAX_SAFE_INT, MIN_SAFE_INT, read_bounded, summary_shape
 from runevidence.hashing import sha256_file
-from runevidence.models import Artifact, Manifest, Project, Result, Run, is_own_file
+from runevidence.models import (
+    Artifact,
+    Manifest,
+    Project,
+    Result,
+    Run,
+    is_excluded_at_discovery,
+)
 
 MLRUNS_DIR = "mlruns"
 META_FILE = "meta.yaml"
@@ -326,9 +333,10 @@ def _walk_files(root: Path) -> Iterator[str]:
                 raise ScanLimitError(f"more than {MAX_SCAN_FILES} files were scanned")
             full = Path(dirpath) / name
             rel = full.relative_to(root).as_posix()
-            # Only the generated manifest and its backups at the selected root
-            # are omitted. A nested file with the same name is ordinary content.
-            if is_own_file(rel):
+            # Only the generated manifest, the workspace document and their
+            # backups at the selected root are omitted. A nested file with the
+            # same name is ordinary content.
+            if is_excluded_at_discovery(rel):
                 continue
             if full.is_symlink():
                 continue

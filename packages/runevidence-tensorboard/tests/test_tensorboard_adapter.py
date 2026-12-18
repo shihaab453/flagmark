@@ -326,6 +326,24 @@ def test_discovery_excludes_own_files_and_records_everything_else(tmp_path):
     assert ".tfevents/notes.txt" not in {run.name for run in manifest.runs}
 
 
+def test_discovery_excludes_the_root_workspace_document_and_its_backups(tmp_path):
+    root = tmp_path / "experiment"
+    _write_event_folder(root)
+    for name in ("rungraph.json", "rungraph.json.bak", "rungraph.json.bak.2"):
+        _write(root / name, b'{"format": "rungraph-workspace"}\n')
+    # Neither a zero generation nor a nested copy is the workspace document.
+    _write(root / "rungraph.json.bak.0", b"zero\n")
+    _write(root / "sub" / "rungraph.json", b'{"nested": true}\n')
+
+    discovery = TensorboardAdapter().discover(root)
+
+    assert "rungraph.json" not in discovery.files
+    assert "rungraph.json.bak" not in discovery.files
+    assert "rungraph.json.bak.2" not in discovery.files
+    assert "rungraph.json.bak.0" in discovery.files
+    assert "sub/rungraph.json" in discovery.files
+
+
 # --- identity ---------------------------------------------------------------
 
 
@@ -811,6 +829,85 @@ def test_cli_init_and_validate_accept_a_generated_event_folder(tmp_path, capsys)
     assert document["results"][0]["name"] == "loss @ 1"
 
     assert main(["validate", str(root), "--strict"]) == 0
+
+
+def test_workspace_document_is_omitted_from_init_rescan_and_inspect(tmp_path, capsys):
+    root = _write_event_folder(tmp_path / "project")
+    workspace = root / "rungraph.json"
+    _write(workspace, b'{"format": "rungraph-workspace"}\n')
+    _write(root / "rungraph.json.bak", b'{"generation": 1}\n')
+
+    assert main(["init", str(root), "--adapter", "tensorboard"]) == 0
+    capsys.readouterr()
+    document = json.loads((root / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    assert [artifact["path"] for artifact in document["artifacts"]] == [
+        "logs/events.out.tfevents.1",
+        "notes.txt",
+    ]
+
+    assert main(["rescan", str(root), "--adapter", "tensorboard", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "rungraph.json" not in out
+
+    assert main(["inspect", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "rungraph.json" not in out
+    assert "untracked-file" not in out
+
+    # `rungraph init` rewrites the document; the evidence manifest is green.
+    _write(workspace, b'{"format": "rungraph-workspace", "members": []}\n')
+    assert main(["validate", str(root), "--strict"]) == 0
+
+
+def test_a_recorded_workspace_document_fails_validate_and_rescan_preserves_it(
+    tmp_path, capsys
+):
+    root = _write_event_folder(tmp_path / "project")
+    workspace = root / "rungraph.json"
+    _write(workspace, b'{"format": "rungraph-workspace", "members": ["a"]}\n')
+
+    assert main(["init", str(root), "--adapter", "tensorboard"]) == 0
+    capsys.readouterr()
+    # The manifest shape discovery wrote before the exclusion. `add` rebuilds
+    # it without depending on the old discovery.
+    assert main(["add", str(root), str(workspace)]) == 0
+    capsys.readouterr()
+    document = json.loads((root / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    recorded = [
+        artifact
+        for artifact in document["artifacts"]
+        if artifact["path"] == "rungraph.json"
+    ]
+    assert len(recorded) == 1
+    before = recorded[0]
+
+    _write(workspace, b'{"format": "rungraph-workspace", "members": ["b"]}\n')
+    assert main(["validate", str(root), "--strict"]) == 1
+    out = capsys.readouterr().out
+    assert "hash-mismatch" in out
+    assert "rungraph.json" in out
+
+    assert main(["rescan", str(root), "--adapter", "tensorboard"]) == 0
+    out = capsys.readouterr().out
+    assert "authored-preserved" in out
+    assert (
+        "= rungraph.json rungraph.json: path excluded from discovery (preserved)"
+        in out
+    )
+    after = json.loads((root / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    preserved = [
+        artifact
+        for artifact in after["artifacts"]
+        if artifact["path"] == "rungraph.json"
+    ]
+    assert preserved == [before]
+
+    # The stale record stays fail-closed until the artifact is removed, and a
+    # later rescan does not record the document again.
+    assert main(["artifact", "remove", str(root), "--id", before["id"]]) == 0
+    assert main(["validate", str(root), "--strict"]) == 0
+    assert main(["rescan", str(root), "--adapter", "tensorboard", "--dry-run"]) == 0
+    assert "rungraph.json" not in capsys.readouterr().out
 
 
 def test_cli_init_volatile_event_artifact_is_refused_before_any_write(tmp_path, capsys):

@@ -36,14 +36,21 @@ def test_discover_skips_the_manifest_and_ignored_directories(tmp_path):
     root = tmp_path / "proj"
     write(root, "notes.txt")
     write(root, "runevidence.json", b"{}\n")
+    write(root, "rungraph.json", b"{}\n")
+    write(root, "rungraph.json.bak", b"{}\n")
     write(root, ".git/HEAD", b"ref: refs/heads/main\n")
     write(root, "__pycache__/mod.cpython-312.pyc")
     write(root, ".venv/pyvenv.cfg")
     write(root, "runs/train/metrics.json")
+    write(root, "sub/rungraph.json", b'{"nested": true}\n')
 
     discovery = GenericAdapter().discover(root)
 
-    assert discovery.files == ["notes.txt", "runs/train/metrics.json"]
+    assert discovery.files == [
+        "notes.txt",
+        "runs/train/metrics.json",
+        "sub/rungraph.json",
+    ]
     assert discovery.root == root
 
 
