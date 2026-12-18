@@ -188,8 +188,18 @@ Claim "claim-mixed-copy-retention": needs human text review [["dependency_change
 ```
 
 `claim-review` never rewrites prose. Update the claim by hand with `flagmark experiment evidence
-edit` (or restore the original metric), then rerun `validate --strict` and `claim-review`. Use
-`--gate` in CI to exit `1` while any claim needs human text review or artifact integrity fails.
+edit` (or restore the original metric), then rerun `validate --strict`. The `--before` report is a
+diff against that saved snapshot: it continues to list a claim whose recorded values and prose
+changed relative to the old snapshot, even after the prose is updated. To check the current
+manifest, run `flagmark experiment claim-review PATH` without `--before`; `--gate` there exits `1`
+only while a current-context review candidate or integrity failure remains. In a change-review
+job, compare the new manifest against the old snapshot with `--before ... --gate` while the
+change awaits human review, then refresh the saved baseline once the prose edit is accepted.
+
+Some human-readable write, check and footer messages still print legacy `runevidence` command
+names next to a `flagmark` invocation (for example `Next: runevidence validate` or a
+`runevidence rehash` hint). Behavior and exit codes are unchanged; use the
+`flagmark experiment ...` form shown in this tutorial.
 
 After this intended change, `flagmark experiment assurance` also shows the PPO summary's
 `clone_analysis` pin as `declared_mismatch` (the recorded clone digest changed while the
