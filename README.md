@@ -72,6 +72,16 @@ and `tar -xzf $env:TEMP\flagmark-demo.tar.gz -C $env:TEMP`, validate
 From a repository checkout, `examples/generic-experiment` is the same folder
 as `flagmark-example` in the archive.
 
+## Bulk authoring and claim review (unreleased candidate)
+
+The next candidate adds `flagmark experiment author-batch` for transactional multi-entry
+authoring, plus read-only `claim-review` and `assurance` reports. They are not in the published
+`0.2.0a1` package yet; install from a checkout to try them. The
+[Celeste-RL tutorial](https://github.com/shihaab453/flagmark/blob/main/docs/tutorial-celeste-rl.md)
+builds a real public research fixture from five pinned Celeste-RL files with one batch command,
+then demonstrates stale claim prose after an intended metric change and declared-versus-verified
+provenance pins.
+
 ## Install
 
 Prerequisite: Python 3.10 or newer and a terminal.
@@ -174,6 +184,9 @@ verdict CLI remains experimental, with a read-only readiness preflight.
 Documentation:
 
 - [Full CLI reference, routes, flags and exit codes](https://github.com/shihaab453/flagmark/blob/main/docs/cli-reference.md)
+- [Celeste-RL tutorial: bulk authoring a real research summary](https://github.com/shihaab453/flagmark/blob/main/docs/tutorial-celeste-rl.md)
+- [Authoring JSON files and transactional batch authoring](https://github.com/shihaab453/flagmark/blob/main/docs/authoring-files.md)
+- [Claim review and provenance assurance](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md)
 - [Release notes for 0.2.0a1](https://github.com/shihaab453/flagmark/blob/main/docs/release-notes-0.2.0a1.md)
 - [Migrating to FlagMark](https://github.com/shihaab453/flagmark/blob/main/docs/migration-to-flagmark.md)
 - [Manifest and schema reference, schemas 0.1 to 0.11](https://github.com/shihaab453/flagmark/blob/main/docs/manifest-and-schemas.md)
