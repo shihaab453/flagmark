@@ -240,8 +240,12 @@ an intentional change with `result edit` first. It accepts explicit exact IDs
 only and refuses `--all`, volatile and directory targets. A target that also
 reads a `jsonl`, `csv-cell`, JSON-pointer or locator-less result is refused
 with the fixed sentence `the artifact reads a <kind> result, which this command
-does not refresh`; result values on unrelated artifacts do not block. A
-position change with an equal value is accepted and prints:
+does not refresh`; result values on unrelated artifacts do not block. New
+observations in the refreshed bytes stay unrecorded: a refresh accepts new
+bytes, never new `(tag, step)` results, so `validate` stays green while the
+manifest still holds only what `init` or `rescan` recorded. Refresh is not a
+merge; run `rescan` to record the observations it left out. A position change
+with an equal value is accepted and prints:
 
 ```text
 <id>: accepted new event bytes; recorded TensorBoard locators are positional within their counting family, so a duplicate insertion or deletion can retarget an occurrence or a TF2 media element even when its value is unchanged
