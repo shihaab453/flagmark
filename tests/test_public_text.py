@@ -122,6 +122,21 @@ def test_the_checker_passes_on_its_own_source() -> None:
 
 
 @pytest.mark.parametrize(
+    "separator",
+    ("\x0c", "\x85", "\u2028"),
+    ids=("form-feed", "next-line", "line-separator"),
+)
+def test_non_newline_separators_do_not_shift_flagged_line_numbers(
+    tmp_path: Path, separator: str
+) -> None:
+    body = _body(tmp_path, f"Update the page\n\nbefore{separator}after \u2014 end\n")
+    result = _run(body)
+    assert result.returncode == 2
+    assert f"{body}:3:" in result.stdout
+    assert "em dash" in result.stdout
+
+
+@pytest.mark.parametrize(
     "line",
     (
         "The range goes from one \u2014 to two.",

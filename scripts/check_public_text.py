@@ -149,6 +149,22 @@ def _name_pattern(name: str) -> re.Pattern[str] | None:
     return re.compile(LEFT_EDGE + joined + RIGHT_EDGE, re.IGNORECASE)
 
 
+def _split_lines(text: str) -> list[str]:
+    """Split only on CRLF, LF and CR, keeping other Unicode separators inside a line.
+
+    ``str.splitlines`` also splits on form feed, U+0085 and U+2028, which inserts
+    phantom lines and shifts every later finding's line number. The normalized
+    CRLF and CR forms give the same line numbers as a text editor or Git diff.
+    """
+    if not text:
+        return []
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    if normalized.endswith("\n"):
+        lines.pop()
+    return lines
+
+
 def _load_names(path: Path) -> tuple[tuple[str, re.Pattern[str]], ...]:
     """Read the private name list, one name per line, skipping blanks and notes.
 
@@ -161,7 +177,7 @@ def _load_names(path: Path) -> tuple[tuple[str, re.Pattern[str]], ...]:
     except (OSError, UnicodeDecodeError) as exc:
         raise UsageError(f"cannot read {path}: {exc}") from exc
     names = []
-    for raw in text.splitlines():
+    for raw in _split_lines(text):
         name = raw.strip()
         if not name or name.startswith("#"):
             continue
@@ -279,7 +295,7 @@ def _scan(
     text: str, names: tuple[tuple[str, re.Pattern[str]], ...]
 ) -> dict[int, list[str]]:
     """Return every flagged line with its reasons, in a stable order."""
-    lines = text.splitlines()
+    lines = _split_lines(text)
     flagged = _name_findings(lines, names)
     for number, line in enumerate(lines, 1):
         if EM_DASH in line or EM_DASH_ENTITY.search(line):
