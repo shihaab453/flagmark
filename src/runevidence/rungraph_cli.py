@@ -37,8 +37,10 @@ from .workspace_consumers import (
     _matrix_json_stream,
     _matrix_streamed,
     _report_data_core,
+    _report_text,
     _runs_json_stream,
     _runs_streamed,
+    _runs_text_stream,
     _stats_streamed,
     compare_data,
     graph_data,
@@ -323,17 +325,6 @@ def cmd_graph(args: argparse.Namespace) -> int:
 
 
 _REPORT_TEXT_FINDINGS = 10
-_REPORT_TEXT_CLAIM = 200
-
-
-def _report_text(value: object, limit: int = _REPORT_TEXT_CLAIM) -> str:
-    if isinstance(value, (dict, list)):
-        escaped = json.dumps(value, ensure_ascii=True)
-    else:
-        escaped = json.dumps(str(value), ensure_ascii=True)[1:-1]
-    if len(escaped) > limit:
-        escaped = escaped[:limit] + "..."
-    return escaped
 
 
 from .markdown_text import md_text as _md
@@ -737,33 +728,22 @@ def cmd_runs(args: argparse.Namespace) -> int:
             # ``_main`` still catches WorkspaceError and would append an error
             # envelope after partial bytes; a non-WorkspaceError cannot match it.
             raise RuntimeError("runs stream failed after output began") from exc
-    data = _runs_streamed(
+    if args.member is not None and args.member not in members:
+        _runs_streamed(
+            root,
+            members,
+            args.member,
+            include_metadata=args.metadata,
+            include_summaries=args.summaries,
+        )
+        return _error("runs", "member", f"unknown member {args.member!r}")
+    return _runs_text_stream(
         root,
         members,
         args.member,
         include_metadata=args.metadata,
         include_summaries=args.summaries,
     )
-    if args.member is not None and args.member not in members:
-        return _error("runs", "member", f"unknown member {args.member!r}")
-    print(f"Runs ({len(data['runs'])}):")
-    for row in data["runs"]:
-        name = f" ({row['name']})" if row["name"] else ""
-        print(
-            f"  {row['member']} / {row['run']}{name}: "
-            f"{row['counts']['artifacts']} artifacts, {row['counts']['results']} results"
-        )
-        if row["params"]:
-            print(f"    params: {_report_text(row['params'], 240)}")
-        if row["conditions"] is not None:
-            print(f"    conditions: {_report_text(row['conditions'], 240)}")
-        if row["started_at"]:
-            print(f"    started: {_report_text(row['started_at'], 80)}")
-        if args.metadata:
-            print(f"    metadata: {_report_text(row['metadata'], 240)}")
-        if args.summaries and row.get("summaries"):
-            print(f"    summaries: {_report_text(row['summaries'], 240)}")
-    return EXIT_OK
 
 
 def cmd_stats(args: argparse.Namespace) -> int:
