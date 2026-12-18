@@ -117,9 +117,16 @@ def read_batch_file(path: Path) -> dict[str, Any]:
         raise BatchAuthoringError("the batch file must contain one JSON object")
     try:
         _reject_nonfinite(parsed, "batch")
+        json.dumps(parsed, ensure_ascii=False).encode("utf-8")
+    except BatchAuthoringError:
+        raise
     except RecursionError:
         raise BatchAuthoringError(
             "the batch file is nested too deeply to process safely"
+        ) from None
+    except (UnicodeEncodeError, TypeError, ValueError):
+        raise BatchAuthoringError(
+            "the batch file contains text that cannot be encoded as UTF-8"
         ) from None
     return parsed
 
@@ -287,7 +294,7 @@ def _normalise_result(raw: dict[str, Any], where: str) -> dict[str, Any]:
                 "metadata", "metric_definition"):
         if key in raw:
             value = copy.deepcopy(raw[key])
-            if key in ("metadata", "metric_definition"):
+            if key in ("metadata", "metric_definition", "value"):
                 value = _sort_nested(value)
             entry[key] = value
     if "artifact_id" in entry:

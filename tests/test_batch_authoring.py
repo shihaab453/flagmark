@@ -694,3 +694,47 @@ def test_batch_refuses_unencodable_surrogate_before_backup(tmp_path: Path, capsy
         assert "UTF-8" in data["error"]
         assert (root / MANIFEST).read_bytes() == before
         assert not (root / (MANIFEST + ".bak")).exists()
+
+def test_batch_refuses_surrogate_artifact_path_cleanly(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    batch = {"artifacts": [{"id": "bad", "path": "bad\ud800.json"}]}
+    path = write_batch(root, batch)
+    assert main(["author-batch", str(root), "--file", path, "--dry-run", "--json"]) == 2
+    out = capsys.readouterr().out
+    data = json.loads(out)
+    assert data["ok"] is False
+    assert "UTF-8" in data["error"]
+    assert "Traceback" not in out
+    assert (root / MANIFEST).read_bytes() == before
+    assert not (root / (MANIFEST + ".bak")).exists()
+
+
+def test_batch_object_result_value_key_order_is_canonical(tmp_path: Path, capsys):
+    value_a = {
+        "kind": "histogram",
+        "min": 0.0,
+        "max": 1.0,
+        "num": 2.0,
+        "sum": 0.5,
+        "sum_squares": 0.25,
+        "bucket_limit": [0.5],
+        "bucket": [2.0],
+    }
+    value_b = {key: value_a[key] for key in reversed(list(value_a))}
+    outputs = []
+    for index, value in enumerate((value_a, value_b)):
+        root = make_root(tmp_path / f"hist-{index}", schema="0.7")
+        batch = {
+            "runs": [{"id": "run-a", "name": "run a"}],
+            "results": [{
+                "id": "histogram-result",
+                "run_id": "run-a",
+                "name": "histogram result",
+                "value": value,
+            }],
+        }
+        assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 0
+        capsys.readouterr()
+        outputs.append((root / MANIFEST).read_bytes())
+    assert outputs[0] == outputs[1]

@@ -337,8 +337,9 @@ the stale-byte check and staged replacement. A real apply writes the previous ma
 next `.bak` generation from the loaded snapshot before the replacement; if the replacement then
 fails, the manifest is unchanged and that backup remains. A dry run takes no lock, creates no
 backup and writes nothing; a real apply re-checks everything under the lock. The batch file is
-capped at 4 MiB and 10,000 entries. Non-finite numbers are refused. Nested JSON object keys are
-sorted canonically so output bytes do not depend on object-key order.
+capped at 4 MiB and 10,000 entries. Non-finite numbers and text that cannot be encoded as UTF-8
+are refused. Nested JSON object keys are sorted canonically (including object-valued result
+values) so output bytes do not depend on object-key order.
 
 ### Reruns, dry run and machine output
 
