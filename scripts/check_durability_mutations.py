@@ -1278,6 +1278,21 @@ def _mutated_bytes(mutation) -> tuple[bytes, bytes]:
     return original, updated.encode("utf-8")
 
 
+def _is_test_target(relative: Path) -> bool:
+    """True when a mutation target names the assertion file, however spelled.
+
+    Comparing the raw relative paths is lexical, so a row written as
+    ``tests/../tests/test_docs_contract.py`` would be treated as a source and
+    read from the unmutated assertion file rather than its own mutated text.
+    Comparing the resolved paths under the repository root keeps that row on
+    the assertion-file path.
+    """
+    try:
+        return (REPO_ROOT / relative).resolve() == (REPO_ROOT / TEST).resolve()
+    except OSError:
+        return relative == TEST
+
+
 def _resolve_expected_lines(mutations) -> dict[int, str]:
     """Resolve every mutation's expected line before any target is written.
 
@@ -1309,7 +1324,7 @@ def _resolve_expected_lines(mutations) -> dict[int, str]:
             )
         labels.add(label)
         _, written = _mutated_bytes(mutation)
-        text = written.decode("utf-8") if relative == TEST else test_text
+        text = written.decode("utf-8") if _is_test_target(relative) else test_text
         line = _line_in_text(text, expected, TEST.name)
         earlier = resolved.get(line)
         if earlier is not None:
