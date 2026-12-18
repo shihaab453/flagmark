@@ -1,0 +1,789 @@
+"""Transactional additive batch authoring for one existing manifest.
+
+A batch is one small JSON document naming new runs, existing-file artifacts,
+results, evidence claims and relationships. Nothing is written unless the whole
+intended manifest validates, every artifact is read through the protected
+reader, every JSON-pointer locator resolves to its recorded scalar value, and
+all references and link kinds are valid. Existing entries are never edited or
+removed. Repeating the exact same batch is a no-op; conflicting IDs are
+refused rather than overwritten.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional
+
+from . import authoring
+from .checks.files import _read_snapshot_parts, _targeted_parts
+from .checks.results import MAX_JSON_BYTES, _MISSING, resolve_pointer, values_match
+from .locator_profiles import ProfileError, parse_json_document
+from .manifest import LoadedManifest, artifact_to_dict, validate_manifest
+from .models import Artifact, is_own_file
+
+BATCH_FORMAT = "runevidence-author-batch-v1"
+MAX_BATCH_FILE_BYTES = 4 * 1024 * 1024
+MAX_BATCH_ENTRIES = 10_000
+
+SECTIONS = ("runs", "artifacts", "results", "evidence", "relationships")
+_ALLOWED_TOP = {"format", *SECTIONS}
+_RUN_KEYS = {
+    "id", "name", "started_at", "params", "metadata", "conditions",
+    "role", "analysis_summary", "provenance_pins",
+}
+_RUN_SHORTHAND = {"role", "analysis_summary", "provenance_pins"}
+_ARTIFACT_KEYS = {"id", "path", "kind", "run_id", "metadata"}
+_RESULT_KEYS = {
+    "id", "run_id", "name", "value", "artifact_id", "locator",
+    "metadata", "metric_definition",
+}
+_EVIDENCE_KEYS = {"id", "claim", "supports", "contradicts", "source", "metadata"}
+_RELATIONSHIP_KEYS = {"source", "target", "type", "note"}
+_ANALYSIS_SUMMARY_KEYS = {"source_artifacts", "contributing_runs", "notes"}
+_PROVENANCE_PIN_KEYS = {"name", "sha256", "artifact_id", "notes"}
+
+
+class BatchAuthoringError(ValueError):
+    """The batch cannot be applied as asked; nothing was written."""
+
+
+@dataclass
+class BatchPlan:
+    raw: dict[str, Any]
+    changed: dict[str, int] = field(default_factory=dict)
+    unchanged: dict[str, int] = field(default_factory=dict)
+    lines: list[str] = field(default_factory=list)
+
+    @property
+    def total_changed(self) -> int:
+        return sum(self.changed.values())
+
+    @property
+    def total_unchanged(self) -> int:
+        return sum(self.unchanged.values())
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate object key {key!r}")
+        result[key] = value
+    return result
+
+
+def read_batch_file(path: Path) -> dict[str, Any]:
+    """Read one bounded UTF-8 batch JSON object with duplicate-key refusal."""
+    try:
+        info = path.stat()
+    except OSError as exc:
+        raise BatchAuthoringError(f"cannot read {path}: {exc}") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise BatchAuthoringError(f"cannot read {path}: not a regular file")
+    if info.st_size > MAX_BATCH_FILE_BYTES:
+        raise BatchAuthoringError(
+            f"cannot read {path}: batch file is larger than the "
+            f"{MAX_BATCH_FILE_BYTES}-byte limit"
+        )
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise BatchAuthoringError(f"cannot read {path}: {exc}") from None
+    if len(data) > MAX_BATCH_FILE_BYTES:
+        raise BatchAuthoringError(
+            f"cannot read {path}: batch file is larger than the "
+            f"{MAX_BATCH_FILE_BYTES}-byte limit"
+        )
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise BatchAuthoringError(f"cannot read {path}: {exc}") from None
+    try:
+        parsed = json.loads(text, object_pairs_hook=_unique_object)
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
+        raise BatchAuthoringError(f"cannot read {path}: {exc}") from None
+    if not isinstance(parsed, dict):
+        raise BatchAuthoringError("the batch file must contain one JSON object")
+    return parsed
+
+
+def _require_dict(value: Any, where: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise BatchAuthoringError(f"{where} must be a JSON object")
+    return value
+
+
+def _check_keys(entry: dict[str, Any], allowed: set[str], where: str) -> None:
+    unknown = sorted(set(entry) - allowed)
+    if unknown:
+        listed = ", ".join(repr(key) for key in unknown)
+        raise BatchAuthoringError(f"{where} has unknown key(s): {listed}")
+
+
+def _text(entry: dict[str, Any], key: str, where: str) -> str:
+    value = entry.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise BatchAuthoringError(f"{where} needs a non-empty string {key!r}")
+    return value
+
+
+def _optional_text(entry: dict[str, Any], key: str, where: str) -> Optional[str]:
+    if key not in entry or entry[key] is None:
+        return None
+    value = entry[key]
+    if not isinstance(value, str) or not value.strip():
+        raise BatchAuthoringError(f"{where} needs {key!r} to be a non-empty string or null")
+    return value
+
+
+def _optional_dict(entry: dict[str, Any], key: str, where: str) -> dict[str, Any]:
+    if key not in entry:
+        return {}
+    value = entry[key]
+    if not isinstance(value, dict):
+        raise BatchAuthoringError(f"{where} needs {key!r} to be an object")
+    return copy.deepcopy(value)
+
+
+def _string_list(value: Any, where: str) -> list[str]:
+    if not isinstance(value, list):
+        raise BatchAuthoringError(f"{where} must be a list of IDs")
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item:
+            raise BatchAuthoringError(f"{where} must contain non-empty string IDs")
+        result.append(item)
+    return result
+
+
+def _validate_analysis_summary(value: Any, where: str) -> dict[str, Any]:
+    summary = _require_dict(value, f"{where}.analysis_summary")
+    _check_keys(summary, _ANALYSIS_SUMMARY_KEYS, f"{where}.analysis_summary")
+    out: dict[str, Any] = {}
+    for key in ("source_artifacts", "contributing_runs"):
+        if key in summary:
+            out[key] = _string_list(summary[key], f"{where}.analysis_summary.{key}")
+    if "notes" in summary:
+        if not isinstance(summary["notes"], str):
+            raise BatchAuthoringError(f"{where}.analysis_summary.notes must be a string")
+        out["notes"] = summary["notes"]
+    return out
+
+
+def _validate_provenance_pins(value: Any, where: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise BatchAuthoringError(f"{where}.provenance_pins must be a list")
+    out: list[dict[str, Any]] = []
+    for index, raw in enumerate(value):
+        pin_where = f"{where}.provenance_pins[{index}]"
+        pin = _require_dict(raw, pin_where)
+        _check_keys(pin, _PROVENANCE_PIN_KEYS, pin_where)
+        name = _text(pin, "name", pin_where)
+        sha = _text(pin, "sha256", pin_where)
+        if len(sha) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in sha):
+            raise BatchAuthoringError(f"{pin_where}.sha256 must be 64 hex characters")
+        entry: dict[str, Any] = {"name": name, "sha256": sha.lower()}
+        if "artifact_id" in pin:
+            entry["artifact_id"] = _text(pin, "artifact_id", pin_where)
+        if "notes" in pin:
+            if not isinstance(pin["notes"], str):
+                raise BatchAuthoringError(f"{pin_where}.notes must be a string")
+            entry["notes"] = pin["notes"]
+        out.append(entry)
+    return out
+
+
+def _normalise_run(raw: dict[str, Any], where: str) -> dict[str, Any]:
+    _check_keys(raw, _RUN_KEYS, where)
+    run_id = _text(raw, "id", where)
+    metadata_given = "metadata" in raw
+    metadata = _optional_dict(raw, "metadata", where)
+    shorthand_seen = False
+    if "role" in raw:
+        shorthand_seen = True
+        role = _text(raw, "role", where)
+        if "role" in metadata and metadata["role"] != role:
+            raise BatchAuthoringError(f"{where} metadata.role conflicts with shorthand role")
+        metadata["role"] = role
+    if "analysis_summary" in raw:
+        shorthand_seen = True
+        summary = _validate_analysis_summary(raw["analysis_summary"], where)
+        if "analysis_summary" in metadata and metadata["analysis_summary"] != summary:
+            raise BatchAuthoringError(
+                f"{where} metadata.analysis_summary conflicts with shorthand analysis_summary"
+            )
+        metadata["analysis_summary"] = summary
+    if "provenance_pins" in raw:
+        shorthand_seen = True
+        pins = _validate_provenance_pins(raw["provenance_pins"], where)
+        if "provenance_pins" in metadata and metadata["provenance_pins"] != pins:
+            raise BatchAuthoringError(
+                f"{where} metadata.provenance_pins conflicts with shorthand provenance_pins"
+            )
+        metadata["provenance_pins"] = pins
+    if metadata_given and "role" in metadata:
+        if not isinstance(metadata["role"], str) or not metadata["role"].strip():
+            raise BatchAuthoringError(f"{where} metadata.role must be a non-empty string")
+    if metadata_given and "analysis_summary" in metadata:
+        metadata["analysis_summary"] = _validate_analysis_summary(
+            metadata["analysis_summary"], where
+        )
+    if metadata_given and "provenance_pins" in metadata:
+        metadata["provenance_pins"] = _validate_provenance_pins(
+            metadata["provenance_pins"], where
+        )
+    entry: dict[str, Any] = {"id": run_id}
+    for key in ("name", "started_at", "params", "conditions"):
+        if key in raw:
+            entry[key] = copy.deepcopy(raw[key])
+    if metadata_given or shorthand_seen:
+        entry["metadata"] = metadata
+    return entry
+
+
+def _normalise_result(raw: dict[str, Any], where: str) -> dict[str, Any]:
+    _check_keys(raw, _RESULT_KEYS, where)
+    _text(raw, "id", where)
+    _text(raw, "run_id", where)
+    _text(raw, "name", where)
+    entry: dict[str, Any] = {}
+    for key in ("id", "run_id", "name", "value", "artifact_id", "locator",
+                "metadata", "metric_definition"):
+        if key in raw:
+            entry[key] = copy.deepcopy(raw[key])
+    if "artifact_id" in entry:
+        _text(entry, "artifact_id", where)
+    if "locator" in entry and entry["locator"] is not None:
+        if not isinstance(entry["locator"], str):
+            raise BatchAuthoringError(
+                f"{where} uses an unsupported locator kind; batch authoring accepts "
+                "only a JSON-pointer string locator or null"
+            )
+        pointer = entry["locator"]
+        if pointer != "" and not pointer.startswith("/"):
+            raise BatchAuthoringError(
+                f"{where} locator {pointer!r} is not a JSON Pointer (it must be empty or start with '/')"
+            )
+    if "metadata" in entry and not isinstance(entry["metadata"], dict):
+        raise BatchAuthoringError(f"{where} needs 'metadata' to be an object")
+    return entry
+
+
+def _normalise_evidence(raw: dict[str, Any], where: str) -> dict[str, Any]:
+    _check_keys(raw, _EVIDENCE_KEYS, where)
+    _text(raw, "id", where)
+    _text(raw, "claim", where)
+    entry: dict[str, Any] = {"id": raw["id"], "claim": raw["claim"]}
+    for key in ("supports", "contradicts"):
+        if key in raw:
+            entry[key] = _string_list(raw[key], f"{where}.{key}")
+    if "source" in raw:
+        if raw["source"] is not None and not isinstance(raw["source"], str):
+            raise BatchAuthoringError(f"{where}.source must be a string or null")
+        entry["source"] = raw["source"]
+    if "metadata" in raw:
+        if not isinstance(raw["metadata"], dict):
+            raise BatchAuthoringError(f"{where} needs 'metadata' to be an object")
+        entry["metadata"] = copy.deepcopy(raw["metadata"])
+    return entry
+
+
+def _normalise_relationship(raw: dict[str, Any], where: str) -> dict[str, Any]:
+    _check_keys(raw, _RELATIONSHIP_KEYS, where)
+    _text(raw, "source", where)
+    _text(raw, "target", where)
+    _text(raw, "type", where)
+    entry: dict[str, Any] = {
+        "source": raw["source"],
+        "target": raw["target"],
+        "type": raw["type"],
+    }
+    if "note" in raw:
+        if raw["note"] is not None and not isinstance(raw["note"], str):
+            raise BatchAuthoringError(f"{where}.note must be a string or null")
+        entry["note"] = raw["note"]
+    return entry
+
+
+def _norm_existing_path(value: str) -> str:
+    out = value.replace("\\", "/")
+    while out.startswith("./"):
+        out = out[2:]
+    return out
+
+
+def _artifact_error(artifact_id: str, state: str, path: str) -> BatchAuthoringError:
+    if state == "missing":
+        return BatchAuthoringError(f"artifact {artifact_id!r} path {path!r} does not exist")
+    if state == "refused-path":
+        return BatchAuthoringError(
+            f"artifact {artifact_id!r} path {path!r} is not a safe manifest-relative path"
+        )
+    if state == "over-cap":
+        return BatchAuthoringError(
+            f"artifact {artifact_id!r} path {path!r} exceeds the 50 MiB batch artifact limit"
+        )
+    if state == "escapes-root":
+        return BatchAuthoringError(
+            f"artifact {artifact_id!r} path {path!r} resolves outside the experiment folder"
+        )
+    if state == "symlinked-parent":
+        return BatchAuthoringError(
+            f"artifact {artifact_id!r} path {path!r} uses a symbolic-link parent directory"
+        )
+    return BatchAuthoringError(
+        f"artifact {artifact_id!r} path {path!r} could not be read safely ({state})"
+    )
+
+
+def _read_artifact(root: Path, path: str, artifact_id: str, *, cap: int):
+    parts, state = _targeted_parts(root, path)
+    if state != "ok":
+        raise _artifact_error(artifact_id, state, path)
+    read = _read_snapshot_parts(root, parts, cap=cap)
+    if read.state != "ok" or read.snapshot is None or read.snapshot.data is None:
+        raise _artifact_error(artifact_id, read.state, path)
+    return parts, read.snapshot
+
+
+def _validate_run_metadata(
+    metadata: dict[str, Any], where: str,
+    final_artifacts: set[str], final_runs: set[str],
+) -> None:
+    if "role" in metadata:
+        if not isinstance(metadata["role"], str) or not metadata["role"].strip():
+            raise BatchAuthoringError(f"{where} metadata.role must be a non-empty string")
+    summary = metadata.get("analysis_summary")
+    if summary is not None:
+        summary = _require_dict(summary, f"{where} metadata.analysis_summary")
+        _check_keys(summary, _ANALYSIS_SUMMARY_KEYS, f"{where} metadata.analysis_summary")
+        for key, known, label in (
+            ("source_artifacts", final_artifacts, "artifact"),
+            ("contributing_runs", final_runs, "run"),
+        ):
+            if key in summary:
+                for ident in _string_list(summary[key], f"{where} metadata.analysis_summary.{key}"):
+                    if ident not in known:
+                        raise BatchAuthoringError(
+                            f"{where} metadata.analysis_summary.{key} names {ident!r}, "
+                            f"which is not a {label} in the final manifest"
+                        )
+        if "notes" in summary and not isinstance(summary["notes"], str):
+            raise BatchAuthoringError(f"{where} metadata.analysis_summary.notes must be a string")
+    pins = metadata.get("provenance_pins")
+    if pins is not None:
+        for index, pin in enumerate(_validate_provenance_pins(pins, f"{where} metadata")):
+            artifact_id = pin.get("artifact_id")
+            if artifact_id is not None and artifact_id not in final_artifacts:
+                raise BatchAuthoringError(
+                    f"{where} metadata.provenance_pins[{index}].artifact_id names "
+                    f"{artifact_id!r}, which is not an artifact in the final manifest"
+                )
+
+
+def _validate_locator(
+    result: dict[str, Any], artifact: dict[str, Any], artifact_bytes: bytes,
+    root: Path,
+) -> None:
+    locator = result.get("locator")
+    if locator is None:
+        return
+    artifact_id = artifact["id"]
+    path = artifact["path"]
+    if not path.replace("\\", "/").lower().endswith(".json"):
+        raise BatchAuthoringError(
+            f"result {result['id']!r} uses a JSON-pointer locator on non-JSON artifact {path!r}"
+        )
+    try:
+        document = parse_json_document(artifact_bytes)
+    except (ProfileError, ValueError, RecursionError, UnicodeDecodeError) as exc:
+        raise BatchAuthoringError(
+            f"result {result['id']!r} cannot read JSON artifact {path!r}: {exc}"
+        ) from None
+    actual = resolve_pointer(document, locator)
+    if actual is _MISSING:
+        raise BatchAuthoringError(
+            f"result {result['id']!r} locator {locator!r} was not found in artifact {path!r}"
+        )
+    if isinstance(actual, (dict, list)):
+        raise BatchAuthoringError(
+            f"result {result['id']!r} locator {locator!r} in artifact {path!r} "
+            "does not resolve to a single scalar"
+        )
+    recorded = result.get("value")
+    if not values_match(recorded, actual):
+        raise BatchAuthoringError(
+            f"result {result['id']!r} records {recorded!r} but artifact {path!r} "
+            f"at locator {locator!r} contains {actual!r}"
+        )
+
+
+def _find_existing(raw: dict[str, Any], section: str, entry_id: str) -> Optional[dict[str, Any]]:
+    for entry in raw.get(section, []):
+        if entry.get("id") == entry_id:
+            return entry
+    return None
+
+
+def _section_ids(raw: dict[str, Any]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    project = raw.get("project")
+    if isinstance(project, dict) and isinstance(project.get("id"), str):
+        found[project["id"]] = "project"
+    for section in ("runs", "artifacts", "results", "evidence"):
+        for entry in raw.get(section, []):
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                found[entry["id"]] = section
+    return found
+
+
+def plan_batch(
+    loaded: LoadedManifest, raw: dict[str, Any], payload: dict[str, Any],
+) -> BatchPlan:
+    """Validate and plan a whole additive batch against ``raw`` without writing."""
+    if not isinstance(payload, dict):
+        raise BatchAuthoringError("the batch file must contain one JSON object")
+    _check_keys(payload, _ALLOWED_TOP, "the batch file")
+    if "format" in payload and payload["format"] != BATCH_FORMAT:
+        raise BatchAuthoringError(
+            f"batch format must be {BATCH_FORMAT!r}, got {payload['format']!r}"
+        )
+    sections: dict[str, list[dict[str, Any]]] = {}
+    total = 0
+    for section in SECTIONS:
+        if section not in payload:
+            sections[section] = []
+            continue
+        value = payload[section]
+        if not isinstance(value, list):
+            raise BatchAuthoringError(f"batch section {section!r} must be a list")
+        entries: list[dict[str, Any]] = []
+        for index, item in enumerate(value):
+            if not isinstance(item, dict):
+                raise BatchAuthoringError(f"{section}[{index}] must be a JSON object")
+            entries.append(item)
+        total += len(entries)
+        if total > MAX_BATCH_ENTRIES:
+            raise BatchAuthoringError(
+                f"batch has more than the {MAX_BATCH_ENTRIES}-entry limit"
+            )
+        sections[section] = entries
+    if total == 0:
+        raise BatchAuthoringError("batch contains no entries to add")
+
+    existing_ids = _section_ids(raw)
+    seen_batch: dict[str, str] = {}
+    normalised: dict[str, list[dict[str, Any]]] = {
+        "runs": [], "artifacts": [], "results": [], "evidence": [],
+    }
+    relationships: list[dict[str, Any]] = []
+
+    for section, entries in sections.items():
+        for index, entry in enumerate(entries):
+            where = f"{section}[{index}]"
+            if section == "runs":
+                norm = _normalise_run(entry, where)
+            elif section == "artifacts":
+                _check_keys(entry, _ARTIFACT_KEYS, where)
+                _text(entry, "id", where)
+                _text(entry, "path", where)
+                if "kind" in entry and entry["kind"] is not None and not isinstance(entry["kind"], str):
+                    raise BatchAuthoringError(f"{where}.kind must be a string or null")
+                if "run_id" in entry and entry["run_id"] is not None and not isinstance(entry["run_id"], str):
+                    raise BatchAuthoringError(f"{where}.run_id must be a string or null")
+                if "metadata" in entry and not isinstance(entry["metadata"], dict):
+                    raise BatchAuthoringError(f"{where} needs 'metadata' to be an object")
+                norm = copy.deepcopy(entry)
+            elif section == "results":
+                norm = _normalise_result(entry, where)
+            elif section == "evidence":
+                norm = _normalise_evidence(entry, where)
+            else:
+                norm = _normalise_relationship(entry, where)
+                relationships.append(norm)
+                continue
+            ident = norm["id"]
+            if ident in seen_batch:
+                raise BatchAuthoringError(
+                    f"duplicate ID {ident!r} in batch ({seen_batch[ident]} and {section})"
+                )
+            seen_batch[ident] = section
+            normalised[section].append(norm)
+
+    # Artifacts need file reads before their final shape can be compared.
+    existing_artifacts = {
+        a["id"]: a for a in raw.get("artifacts", []) if isinstance(a, dict) and "id" in a
+    }
+    existing_paths = {
+        _norm_existing_path(a["path"]): a["id"]
+        for a in raw.get("artifacts", [])
+        if isinstance(a, dict) and isinstance(a.get("path"), str) and "id" in a
+    }
+    artifact_entries: dict[str, dict[str, Any]] = {}
+    artifact_bytes: dict[str, bytes] = {}
+    batch_paths: dict[str, str] = {}
+    root = loaded.root
+    for entry in sorted(normalised["artifacts"], key=lambda item: item["id"]):
+        ident = entry["id"]
+        raw_path = entry["path"]
+        parts, state = _targeted_parts(root, raw_path)
+        if state != "ok":
+            raise _artifact_error(ident, state, raw_path)
+        rel = "/".join(parts)
+        if is_own_file(rel):
+            raise BatchAuthoringError(
+                f"artifact {ident!r} path {raw_path!r} is FlagMark's own manifest or backup"
+            )
+        if ident in existing_ids and existing_ids[ident] != "artifacts":
+            raise BatchAuthoringError(
+                f"ID {ident!r} is already used by {existing_ids[ident]}"
+            )
+        if rel in batch_paths and batch_paths[rel] != ident:
+            raise BatchAuthoringError(
+                f"artifacts {batch_paths[rel]!r} and {ident!r} name the same path {rel!r}"
+            )
+        batch_paths[rel] = ident
+        existing_owner = existing_paths.get(_norm_existing_path(rel))
+        if existing_owner is not None and existing_owner != ident:
+            raise BatchAuthoringError(
+                f"artifact {ident!r} path {rel!r} is already tracked as {existing_owner!r}"
+            )
+        read = _read_snapshot_parts(root, parts, cap=MAX_JSON_BYTES)
+        if read.state != "ok" or read.snapshot is None or read.snapshot.data is None:
+            raise _artifact_error(ident, read.state, raw_path)
+        snapshot = read.snapshot
+        data = bytes(snapshot.data)
+        try:
+            artifact = Artifact(
+                id=ident,
+                path=rel,
+                sha256=snapshot.digest,
+                size_bytes=snapshot.size,
+                kind=entry.get("kind"),
+                run_id=entry.get("run_id"),
+                metadata=entry.get("metadata", {}),
+            )
+        except Exception as exc:
+            raise BatchAuthoringError(f"artifact {ident!r} is invalid: {exc}") from None
+        generated = artifact_to_dict(artifact, schema_version=loaded.manifest.schema_version)
+        artifact_entries[ident] = generated
+        artifact_bytes[ident] = data
+
+    # Resolve existing vs new for every ID-bearing section.
+    final_runs = {r["id"] for r in raw.get("runs", []) if isinstance(r, dict) and "id" in r}
+    final_artifacts = set(existing_artifacts)
+    final_results = {r["id"] for r in raw.get("results", []) if isinstance(r, dict) and "id" in r}
+    final_evidence = {e["id"] for e in raw.get("evidence", []) if isinstance(e, dict) and "id" in e}
+
+    new_entries: dict[str, list[dict[str, Any]]] = {section: [] for section in SECTIONS}
+    unchanged_counts = {section: 0 for section in SECTIONS}
+    changed_counts = {section: 0 for section in SECTIONS}
+    lines: list[str] = []
+
+    for entry in sorted(normalised["runs"], key=lambda item: item["id"]):
+        ident = entry["id"]
+        if ident in existing_ids:
+            if existing_ids[ident] != "runs":
+                raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
+            existing = _find_existing(raw, "runs", ident)
+            if existing == entry:
+                unchanged_counts["runs"] += 1
+                continue
+            raise BatchAuthoringError(
+                f"run {ident!r} already exists with different content"
+            )
+        new_entries["runs"].append(entry)
+        final_runs.add(ident)
+        changed_counts["runs"] += 1
+        lines.append(f"  run {ident}")
+
+    for ident in sorted(artifact_entries):
+        generated = artifact_entries[ident]
+        if ident in existing_ids:
+            if existing_ids[ident] != "artifacts":
+                raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
+            existing = _find_existing(raw, "artifacts", ident)
+            if existing == generated:
+                unchanged_counts["artifacts"] += 1
+                continue
+            raise BatchAuthoringError(
+                f"artifact {ident!r} already exists with different path or content"
+            )
+        new_entries["artifacts"].append(generated)
+        final_artifacts.add(ident)
+        changed_counts["artifacts"] += 1
+        lines.append(
+            f"  artifact {ident}: {generated['path']} sha256 {generated['sha256']}"
+        )
+
+    # Run metadata references may name artifacts/runs added in this batch.
+    for entry in new_entries["runs"]:
+        metadata = entry.get("metadata", {})
+        if isinstance(metadata, dict):
+            _validate_run_metadata(
+                metadata, f"run {entry['id']!r}", final_artifacts, final_runs
+            )
+        run_id = entry.get("run_id")
+    for entry in new_entries["artifacts"]:
+        run_id = entry.get("run_id")
+        if run_id is not None and run_id not in final_runs:
+            raise BatchAuthoringError(
+                f"artifact {entry['id']!r} run_id {run_id!r} is not in the final manifest"
+            )
+
+    for entry in sorted(normalised["results"], key=lambda item: item["id"]):
+        ident = entry["id"]
+        if ident in existing_ids:
+            if existing_ids[ident] != "results":
+                raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
+            existing = _find_existing(raw, "results", ident)
+            if existing == entry:
+                unchanged_counts["results"] += 1
+                continue
+            raise BatchAuthoringError(
+                f"result {ident!r} already exists with different content"
+            )
+        run_id = entry["run_id"]
+        if run_id not in final_runs:
+            raise BatchAuthoringError(
+                f"result {ident!r} run_id {run_id!r} is not in the final manifest"
+            )
+        artifact_id = entry.get("artifact_id")
+        artifact = None
+        if artifact_id is not None:
+            if artifact_id not in final_artifacts:
+                raise BatchAuthoringError(
+                    f"result {ident!r} artifact_id {artifact_id!r} is not in the final manifest"
+                )
+            if artifact_id in artifact_entries:
+                artifact = artifact_entries[artifact_id]
+                data = artifact_bytes[artifact_id]
+            else:
+                artifact = existing_artifacts[artifact_id]
+                read = _read_snapshot_parts(
+                    root,
+                    _targeted_parts(root, artifact["path"])[0],
+                    cap=MAX_JSON_BYTES,
+                )
+                if read.state != "ok" or read.snapshot is None or read.snapshot.data is None:
+                    raise _artifact_error(artifact_id, read.state, artifact["path"])
+                if artifact.get("sha256") is not None and not artifact.get("volatile"):
+                    if read.snapshot.digest != artifact["sha256"]:
+                        raise BatchAuthoringError(
+                            f"artifact {artifact_id!r} bytes do not match its recorded sha256; "
+                            "run rehash or restore it before adding results"
+                        )
+                data = bytes(read.snapshot.data)
+            if artifact.get("run_id") is not None and artifact["run_id"] != run_id:
+                raise BatchAuthoringError(
+                    f"result {ident!r} run_id {run_id!r} conflicts with artifact "
+                    f"{artifact_id!r} run_id {artifact['run_id']!r}"
+                )
+        locator = entry.get("locator")
+        if locator is not None:
+            if artifact_id is None:
+                raise BatchAuthoringError(
+                    f"result {ident!r} has a locator but no artifact_id"
+                )
+            _validate_locator(entry, artifact, data, root)
+        new_entries["results"].append(entry)
+        final_results.add(ident)
+        changed_counts["results"] += 1
+        lines.append(f"  result {ident}")
+
+    for entry in sorted(normalised["evidence"], key=lambda item: item["id"]):
+        ident = entry["id"]
+        if ident in existing_ids:
+            if existing_ids[ident] != "evidence":
+                raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
+            existing = _find_existing(raw, "evidence", ident)
+            if existing == entry:
+                unchanged_counts["evidence"] += 1
+                continue
+            raise BatchAuthoringError(
+                f"claim {ident!r} already exists with different content"
+            )
+        new_entries["evidence"].append(entry)
+        final_evidence.add(ident)
+        changed_counts["evidence"] += 1
+        lines.append(f"  claim {ident}")
+
+    existing_relationships = [
+        r for r in raw.get("relationships", []) if isinstance(r, dict)
+    ]
+    seen_batch_relationships: set[str] = set()
+    for rel in sorted(
+        relationships,
+        key=lambda r: (
+            r["source"], r["target"], r["type"],
+            "note" in r, r.get("note") or "",
+        ),
+    ):
+        marker = json.dumps(rel, sort_keys=True, ensure_ascii=False)
+        if marker in seen_batch_relationships:
+            raise BatchAuthoringError(f"duplicate relationship in batch: {rel['source']!r} -> {rel['target']!r}")
+        seen_batch_relationships.add(marker)
+        if rel in existing_relationships:
+            unchanged_counts["relationships"] += 1
+            continue
+        new_entries["relationships"].append(rel)
+        changed_counts["relationships"] += 1
+        lines.append(
+            f"  relationship {rel['source']} -> {rel['target']} ({rel['type']})"
+        )
+
+    working = copy.deepcopy(raw)
+    for section in ("runs", "artifacts", "results", "evidence"):
+        if new_entries[section]:
+            working.setdefault(section, []).extend(new_entries[section])
+    if new_entries["relationships"]:
+        working.setdefault("relationships", []).extend(new_entries["relationships"])
+
+    final_ids = _section_ids(working)
+    for section in ("results", "evidence"):
+        for entry in new_entries[section]:
+            ident = entry["id"]
+            if section == "results":
+                if entry["run_id"] not in final_runs:
+                    raise BatchAuthoringError(f"result {ident!r} run_id does not exist")
+                artifact_id = entry.get("artifact_id")
+                if artifact_id is not None and artifact_id not in final_artifacts:
+                    raise BatchAuthoringError(f"result {ident!r} artifact_id does not exist")
+            else:
+                for key in ("supports", "contradicts"):
+                    for target in entry.get(key, []) or []:
+                        if target not in final_ids:
+                            raise BatchAuthoringError(
+                                f"claim {ident!r} {key} names {target!r}, which is not in the manifest"
+                            )
+    for rel in new_entries["relationships"]:
+        for key in ("source", "target"):
+            if rel[key] not in final_ids:
+                raise BatchAuthoringError(
+                    f"relationship {key} {rel[key]!r} is not in the manifest"
+                )
+
+    try:
+        manifest = validate_manifest(working)
+        authoring._check_link_types(manifest)
+    except authoring.AuthoringError as exc:
+        raise BatchAuthoringError(str(exc)) from None
+    except Exception as exc:
+        raise BatchAuthoringError(f"the batch would produce an invalid manifest: {exc}") from None
+    for entry in new_entries["runs"]:
+        try:
+            authoring._validate_run_selectors(working, entry["id"])
+        except authoring.AuthoringError as exc:
+            raise BatchAuthoringError(str(exc)) from None
+
+    return BatchPlan(
+        raw=working,
+        changed=changed_counts,
+        unchanged=unchanged_counts,
+        lines=lines,
+    )

@@ -231,9 +231,9 @@ HISTORICAL_READER_DIGEST_23 = (
 # pin is an exact byte SHA-256. Nothing is normalized during checking. Static
 # != plugin safety.
 CLI_HASH = frozenset({
-    # private-directory containment (2026-11-30): 40-route surface.
-    "a71a38933b61e0e7108952b4c1314e0dfe3023013010528d2bc82a1ba283547a",  # LF
-    "2f8b07695f29f298ce3e7d5b2b26985fb5300d4873216b411e76b26a0d9cdc69",  # CRLF
+    # transactional batch authoring (2026-12-18): 41-route surface.
+    "66be52eace98d76a68be79348172c556fe1cdce2cc502cf0e546bfbb8381bf8e",  # LF
+    "a3d2e179df96e386d1a4242d45c08351b8f6c2572f6709630e3128abd421fb34",  # CRLF
 })
 # Exact reviewed 40-route CLI bytes before the private-directory containment
 # change to the database import suffix rule. HISTORICAL RECORD for that
@@ -251,7 +251,7 @@ READER_HASH = "7e513295a60cad41ab756d8708cdbadb5e2406c2f75753347d390954a655a64e"
 ROUTES = ("validate", "validate-batch", "inspect", "compare", "comparability", "assess", "leaderboard", "stats", "matrix", "run", "db-export", "db-check", "db-query", "db-import", "runs", "claim",
           "lineage", "impact", "coverage", "coverage-gate", "fingerprint", "fingerprint-compare",
           "coverage-diff", "review-diff", "impact-diff", "review-gate",
-          "result", "evidence", "artifact", "relationship",
+          "author-batch", "result", "evidence", "artifact", "relationship",
           "init", "migrate", "conditions", "capture", "rehash", "add", "schema", "adapters",
           "adapter-tags", "rescan")
 # Exact reviewed 39-route CLI bytes in LF and CRLF checkout forms: the surface
@@ -368,14 +368,14 @@ def test_pinned_parser_structure():
 
 def test_current_contract_preserves_historical_baselines():
     # Constant-only: records how the current contract relates to preserved history.
-    assert len(ROUTES) == len(set(ROUTES)) == 40
+    assert len(ROUTES) == len(set(ROUTES)) == 41
     assert set(HISTORICAL_SEVEN_ROUTES) <= set(ROUTES)
     assert [r for r in HISTORICAL_24_ROUTES if r != "comparability"] == list(HISTORICAL_23_ROUTES)
     assert [r for r in HISTORICAL_24_ROUTES if r not in ("validate-batch", "comparability")] == list(HISTORICAL_22_ROUTES)
     assert [r for r in HISTORICAL_25_ROUTES if r != "migrate"] == list(HISTORICAL_24_ROUTES)
-    assert [r for r in ROUTES if r not in ("migrate", "conditions", "assess", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_24_ROUTES)
+    assert [r for r in ROUTES if r not in ("migrate", "conditions", "assess", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_24_ROUTES)
     assert [r for r in HISTORICAL_25_ROUTES if r not in ("validate-batch", "comparability", "migrate")] == list(HISTORICAL_22_ROUTES)
-    assert [r for r in ROUTES if r not in ("conditions", "assess", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_25_ROUTES)
+    assert [r for r in ROUTES if r not in ("conditions", "assess", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_25_ROUTES)
     assert ROUTES[ROUTES.index("validate") + 1] == "validate-batch"
     assert ROUTES[ROUTES.index("compare") + 1] == "comparability"
     assert ROUTES[ROUTES.index("init") + 1] == "migrate"

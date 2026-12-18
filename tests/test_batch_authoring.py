@@ -1,0 +1,420 @@
+"""Transactional batch authoring, analysis-summary shorthand and refusals."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from runevidence import batch_authoring
+from runevidence.cli import main
+from runevidence.manifest import dump_raw
+
+MANIFEST = "runevidence.json"
+BATCH_FORMAT = "runevidence-author-batch-v1"
+
+
+def make_root(tmp_path: Path, *, schema: str = "0.1") -> Path:
+    root = tmp_path / "exp"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "summary.json").write_text(
+        json.dumps({"metrics": {"accuracy": 0.75, "loss": 0.25}, "decision": "A1"}, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (root / "docs" / "report.md").write_text("report\n", encoding="utf-8", newline="\n")
+    document = {
+        "schema_version": schema,
+        "project": {"id": "p", "name": "p"},
+        "runs": [],
+        "artifacts": [],
+        "results": [],
+        "evidence": [],
+    }
+    (root / MANIFEST).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return root
+
+
+def write_batch(root: Path, data: dict | str, name: str = "batch.json") -> str:
+    path = root / name
+    if isinstance(data, str):
+        path.write_text(data, encoding="utf-8")
+    else:
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return str(path)
+
+
+def base_batch() -> dict:
+    return {
+        "format": BATCH_FORMAT,
+        "runs": [
+            {
+                "id": "run-a",
+                "name": "training run",
+                "params": {"seed": 1},
+                "role": "analysis-summary",
+                "analysis_summary": {
+                    "source_artifacts": ["summary"],
+                    "contributing_runs": ["run-a"],
+                    "notes": "derived from the summary file",
+                },
+            }
+        ],
+        "artifacts": [
+            {"id": "summary", "path": "docs/summary.json", "kind": "metrics"},
+            {"id": "report", "path": "docs/report.md", "kind": "report"},
+        ],
+        "results": [
+            {
+                "id": "accuracy",
+                "run_id": "run-a",
+                "name": "accuracy",
+                "value": 0.75,
+                "artifact_id": "summary",
+                "locator": "/metrics/accuracy",
+            },
+            {
+                "id": "decision",
+                "run_id": "run-a",
+                "name": "decision",
+                "value": "A1",
+                "artifact_id": "summary",
+                "locator": "/decision",
+            },
+        ],
+        "evidence": [
+            {
+                "id": "claim-a",
+                "claim": "The summary records accuracy 0.75 and decision A1.",
+                "supports": ["accuracy", "decision"],
+                "contradicts": [],
+                "source": "docs/report.md",
+            }
+        ],
+        "relationships": [
+            {"source": "summary", "target": "run-a", "type": "produced_by", "note": "summary"}
+        ],
+    }
+
+
+def test_batch_adds_all_entity_kinds_transactionally(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    batch = base_batch()
+
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 0
+    out = capsys.readouterr().out
+    assert "Added 7 entities" in out
+    assert "Saved the previous manifest to" in out
+    assert "Next: flagmark experiment validate" in out
+    manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    assert [run["id"] for run in manifest["runs"]] == ["run-a"]
+    assert manifest["runs"][0]["metadata"]["role"] == "analysis-summary"
+    assert manifest["runs"][0]["metadata"]["analysis_summary"]["source_artifacts"] == ["summary"]
+    assert [a["id"] for a in manifest["artifacts"]] == ["report", "summary"]
+    summary = next(a for a in manifest["artifacts"] if a["id"] == "summary")
+    assert summary["sha256"] == hashlib.sha256((root / "docs/summary.json").read_bytes()).hexdigest()
+    assert [r["id"] for r in manifest["results"]] == ["accuracy", "decision"]
+    assert manifest["evidence"][0]["id"] == "claim-a"
+    assert manifest["relationships"] == [
+        {"source": "summary", "target": "run-a", "type": "produced_by", "note": "summary"}
+    ]
+    assert (root / (MANIFEST + ".bak")).read_bytes() == before
+    assert main(["validate", str(root), "--strict"]) == 0
+
+
+def test_batch_dry_run_is_nonmutating_and_json_is_stable(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    batch_path = write_batch(root, base_batch())
+    assert main(["author-batch", str(root), "--file", batch_path, "--dry-run", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["format"] == BATCH_FORMAT
+    assert payload["ok"] is True
+    assert payload["dry_run"] is True
+    assert payload["written"] is False
+    assert payload["backup"] is None
+    assert payload["changed"] == {
+        "runs": 1, "artifacts": 2, "results": 2, "evidence": 1, "relationships": 1
+    }
+    assert payload["unchanged"] == {
+        "runs": 0, "artifacts": 0, "results": 0, "evidence": 0, "relationships": 0
+    }
+    assert (root / MANIFEST).read_bytes() == before
+    assert not (root / (MANIFEST + ".bak")).exists()
+
+
+def test_batch_rerun_is_noop_and_conflicting_id_is_refused(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    batch_path = write_batch(root, base_batch())
+    assert main(["author-batch", str(root), "--file", batch_path]) == 0
+    capsys.readouterr()
+    before = (root / MANIFEST).read_bytes()
+    backup_before = (root / (MANIFEST + ".bak")).read_bytes()
+
+    assert main(["author-batch", str(root), "--file", batch_path]) == 0
+    out = capsys.readouterr().out
+    assert "already contains the requested state" in out
+    assert (root / MANIFEST).read_bytes() == before
+    assert (root / (MANIFEST + ".bak")).read_bytes() == backup_before
+
+    conflict = base_batch()
+    conflict["results"][0]["value"] = 0.5
+    assert main(["author-batch", str(root), "--file", write_batch(root, conflict)]) == 2
+    out = capsys.readouterr().out
+    assert "already exists with different content" in out
+    assert "Nothing was written" in out
+    assert (root / MANIFEST).read_bytes() == before
+
+
+def test_batch_late_invalid_item_writes_nothing(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    batch = base_batch()
+    batch["results"].append({
+        "id": "late-bad",
+        "run_id": "run-a",
+        "name": "late",
+        "value": 1.0,
+        "artifact_id": "summary",
+        "locator": "/metrics/missing",
+    })
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+    out = capsys.readouterr().out
+    assert "locator '/metrics/missing' was not found" in out
+    assert "Nothing was written" in out
+    assert (root / MANIFEST).read_bytes() == before
+    assert not (root / (MANIFEST + ".bak")).exists()
+
+
+def test_batch_value_mismatch_and_unsupported_locator_are_refused(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    batch = base_batch()
+    batch["results"][0]["value"] = 0.9
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+    assert "records 0.9" in capsys.readouterr().out
+    assert (root / MANIFEST).read_bytes() == before
+
+    batch = base_batch()
+    batch["results"][0]["locator"] = {"kind": "jsonl", "line": 1, "pointer": "/metrics/accuracy"}
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+    assert "unsupported locator kind" in capsys.readouterr().out
+    assert (root / MANIFEST).read_bytes() == before
+
+
+def test_batch_refuses_duplicate_ids_missing_refs_and_ownership_mismatch(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    cases = []
+    duplicate = base_batch()
+    duplicate["results"].append(dict(duplicate["results"][0]))
+    cases.append((duplicate, "duplicate ID", "duplicate ID"))
+    missing_run = base_batch()
+    missing_run["results"][0]["run_id"] = "missing"
+    cases.append((missing_run, "run_id 'missing'" if False else "is not in the final manifest", "run_id"))
+    missing_artifact = base_batch()
+    missing_artifact["results"][0]["artifact_id"] = "missing"
+    cases.append((missing_artifact, "is not in the final manifest", "artifact_id"))
+    bad_ref = base_batch()
+    bad_ref["evidence"][0]["supports"] = ["absent"]
+    cases.append((bad_ref, "names 'absent'", "supports"))
+    bad_rel = base_batch()
+    bad_rel["relationships"][0]["target"] = "absent"
+    cases.append((bad_rel, "is not in the manifest", "relationship"))
+    ownership = base_batch()
+    ownership["artifacts"][0]["run_id"] = "other-run"
+    ownership["runs"].append({"id": "other-run", "name": "other"})
+    cases.append((ownership, "conflicts", "ownership"))
+
+    for batch, needle, _label in cases:
+        assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+        out = capsys.readouterr().out
+        assert needle in out
+        assert (root / MANIFEST).read_bytes() == before
+        assert not (root / (MANIFEST + ".bak")).exists()
+
+
+def test_batch_refuses_unknown_keys_missing_fields_and_bad_json(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    unknown_top = base_batch()
+    unknown_top["extra"] = []
+    assert main(["author-batch", str(root), "--file", write_batch(root, unknown_top)]) == 2
+    assert "unknown key" in capsys.readouterr().out
+
+    unknown_entry = base_batch()
+    unknown_entry["results"][0]["unexpected"] = 1
+    assert main(["author-batch", str(root), "--file", write_batch(root, unknown_entry)]) == 2
+    assert "unknown key" in capsys.readouterr().out
+
+    missing_field = base_batch()
+    del missing_field["results"][0]["name"]
+    assert main(["author-batch", str(root), "--file", write_batch(root, missing_field)]) == 2
+    assert "non-empty string 'name'" in capsys.readouterr().out
+
+    for bad in ("{", "[]", '{"runs": [], "runs": []}', "\xff"):
+        path = root / "bad.json"
+        if bad == "\xff":
+            path.write_bytes(b"\xff")
+        else:
+            path.write_text(bad, encoding="utf-8")
+        assert main(["author-batch", str(root), "--file", str(path)]) == 2
+        out = capsys.readouterr().out
+        assert "cannot read" in out or "JSON object" in out
+        assert (root / MANIFEST).read_bytes() == before
+
+
+def test_batch_refuses_unsafe_artifact_paths(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"x": 1}\n', encoding="utf-8")
+    before = (root / MANIFEST).read_bytes()
+    cases = [
+        {"id": "outside", "path": "../outside.json"},
+        {"id": "absolute", "path": str(outside)},
+        {"id": "own", "path": MANIFEST},
+        {"id": "missing", "path": "docs/missing.json"},
+        {"id": "folder", "path": "docs"},
+    ]
+    for entry in cases:
+        batch = base_batch()
+        batch["artifacts"] = [entry]
+        batch["runs"] = []
+        batch["results"] = []
+        batch["evidence"] = []
+        batch["relationships"] = []
+        assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+        out = capsys.readouterr().out
+        assert "ERROR" in out and "Nothing was written" in out
+        assert (root / MANIFEST).read_bytes() == before
+        assert not (root / (MANIFEST + ".bak")).exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink shape")
+def test_batch_refuses_escaping_symlink_artifact(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"x": 1}\n', encoding="utf-8")
+    (root / "docs" / "link.json").symlink_to(outside)
+    before = (root / MANIFEST).read_bytes()
+    batch = base_batch()
+    batch["artifacts"] = [{"id": "link", "path": "docs/link.json"}]
+    batch["runs"] = []
+    batch["results"] = []
+    batch["evidence"] = []
+    batch["relationships"] = []
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+    assert "experiment folder" in capsys.readouterr().out or "escapes" in capsys.readouterr().out
+    assert (root / MANIFEST).read_bytes() == before
+
+
+def test_batch_refuses_over_budget_and_bad_input_shapes(tmp_path: Path, capsys, monkeypatch):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    monkeypatch.setattr(batch_authoring, "MAX_BATCH_FILE_BYTES", 50)
+    path = write_batch(root, base_batch())
+    assert main(["author-batch", str(root), "--file", path]) == 2
+    assert "larger than" in capsys.readouterr().out
+    monkeypatch.setattr(batch_authoring, "MAX_BATCH_FILE_BYTES", 4 * 1024 * 1024)
+    monkeypatch.setattr(batch_authoring, "MAX_BATCH_ENTRIES", 2)
+    assert main(["author-batch", str(root), "--file", path]) == 2
+    assert "entry limit" in capsys.readouterr().out
+    monkeypatch.setattr(batch_authoring, "MAX_BATCH_ENTRIES", 10_000)
+    for payload in ({"runs": {}}, {"runs": ["bad"]}, {"format": "other", "runs": []}):
+        assert main(["author-batch", str(root), "--file", write_batch(root, payload)]) == 2
+        capsys.readouterr()
+        assert (root / MANIFEST).read_bytes() == before
+
+
+def test_batch_is_order_independent_and_refuses_stale_manifest(tmp_path: Path, capsys, monkeypatch):
+    first = make_root(tmp_path / "one")
+    second = make_root(tmp_path / "two")
+    batch_a = base_batch()
+    reordered = {
+        "relationships": list(reversed(base_batch()["relationships"])),
+        "evidence": list(reversed(base_batch()["evidence"])),
+        "results": list(reversed(base_batch()["results"])),
+        "artifacts": list(reversed(base_batch()["artifacts"])),
+        "runs": list(reversed(base_batch()["runs"])),
+        "format": BATCH_FORMAT,
+    }
+    assert main(["author-batch", str(first), "--file", write_batch(first, batch_a)]) == 0
+    assert main(["author-batch", str(second), "--file", write_batch(second, reordered)]) == 0
+    assert (first / MANIFEST).read_bytes() == (second / MANIFEST).read_bytes()
+    capsys.readouterr()
+
+    root = make_root(tmp_path / "stale")
+    batch_path = write_batch(root, base_batch())
+    original_plan = batch_authoring.plan_batch
+
+    def racing_plan(loaded, raw, payload):
+        plan = original_plan(loaded, raw, payload)
+        (root / MANIFEST).write_text('{"changed": true}\n', encoding="utf-8")
+        return plan
+
+    monkeypatch.setattr(batch_authoring, "plan_batch", racing_plan)
+    before = (root / MANIFEST).read_bytes()
+    assert main(["author-batch", str(root), "--file", batch_path]) == 2
+    out = capsys.readouterr().out
+    assert "Manifest changed since it was loaded" in out
+    assert (root / MANIFEST).read_bytes() != before
+    assert not (root / (MANIFEST + ".bak")).exists()
+
+
+def test_batch_analysis_summary_shorthand_and_refusals(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    bad_cases = []
+    bad_batch = base_batch()
+    bad_batch["runs"][0]["analysis_summary"]["source_artifacts"] = ["absent"]
+    bad_cases.append(bad_batch)
+    bad_batch = base_batch()
+    bad_batch["runs"][0]["analysis_summary"]["contributing_runs"] = ["absent"]
+    bad_cases.append(bad_batch)
+    bad_batch = base_batch()
+    bad_batch["runs"][0]["provenance_pins"] = [
+        {"name": "analyzer", "sha256": "0" * 64, "artifact_id": "absent"}
+    ]
+    bad_cases.append(bad_batch)
+    bad_batch = base_batch()
+    bad_batch["runs"][0]["provenance_pins"] = [{"name": "analyzer", "sha256": "zz"}]
+    bad_cases.append(bad_batch)
+    bad_batch = base_batch()
+    bad_batch["runs"][0]["role"] = ""
+    bad_cases.append(bad_batch)
+    for batch in bad_cases:
+        assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
+        capsys.readouterr()
+        assert (root / MANIFEST).read_bytes() == before
+
+    pins = [{"name": "report-sha", "sha256": "a" * 64, "artifact_id": "report"}]
+    good = base_batch()
+    good["runs"][0]["provenance_pins"] = pins
+    good["runs"][0]["metadata"] = {"custom": True}
+    assert main(["author-batch", str(root), "--file", write_batch(root, good)]) == 0
+    manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    metadata = manifest["runs"][0]["metadata"]
+    assert metadata["role"] == "analysis-summary"
+    assert metadata["custom"] is True
+    assert metadata["provenance_pins"] == pins
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="POSIX folder flock only")
+def test_batch_refuses_writer_lock_contention(tmp_path: Path, capsys):
+    pytest.importorskip("fcntl")
+    from runevidence.directory_publication import builtin_writer_admission_lock
+
+    root = make_root(tmp_path)
+    batch_path = write_batch(root, base_batch())
+    before = (root / MANIFEST).read_bytes()
+    with builtin_writer_admission_lock(root):
+        assert main(["author-batch", str(root), "--file", batch_path]) == 2
+    out = capsys.readouterr().out
+    assert "ERROR (BUSY)" in out
+    assert (root / MANIFEST).read_bytes() == before
+    assert not (root / (MANIFEST + ".bak")).exists()
