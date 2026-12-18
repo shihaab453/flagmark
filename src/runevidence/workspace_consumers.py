@@ -574,43 +574,98 @@ def _compare_streamed(
     return _compare_envelope(rows, members, metric, latest)
 
 
-def _matrix_envelope(rows: list[dict[str, Any]], latest: bool) -> dict[str, Any]:
-    metrics = sorted({row["name"] for row in rows})
-    cells = []
-    missing = 0
-    nonnumeric = 0
-    ambiguous = 0
-    grouped: dict[tuple[str, str], dict[str, list[Any]]] = {}
-    for row in rows:
-        grouped.setdefault((row["member"], row["run"]), {}).setdefault(row["name"], []).append(row)
-    for (member, run), values in sorted(grouped.items()):
+def _matrix_metrics(rows: list[dict[str, Any]]) -> list[str]:
+    """The sorted distinct metric names across finalized matrix rows."""
+    return sorted({row["name"] for row in rows})
+
+
+def _matrix_cells(
+    rows: list[dict[str, Any]],
+    metrics: list[str],
+    latest: bool,
+    counts: dict[str, int],
+):
+    """Yield one matrix cell per sorted group and metric, updating counts.
+
+    Groups are emitted in sorted ``(member, run)`` order and metrics in the
+    given sorted order, with a cell for every missing combination. One group's
+    rows are collected at a time from the retained row list. ``counts`` receives
+    ``missing``, ``ambiguous`` and ``non_numeric`` increments matching the cell
+    states. A single row whose value is null, boolean, string, structured or a
+    non-finite float yields a ``non-numeric`` cell carrying that value; only an
+    absent metric yields ``missing`` and only more than one row for a metric in
+    the same group yields ``ambiguous``.
+    """
+    ordered = sorted(rows, key=lambda row: (row["member"], row["run"]))
+    index = 0
+    total = len(ordered)
+    while index < total:
+        member = ordered[index]["member"]
+        run = ordered[index]["run"]
+        values: dict[str, list[dict[str, Any]]] = {}
+        while (
+            index < total
+            and ordered[index]["member"] == member
+            and ordered[index]["run"] == run
+        ):
+            row = ordered[index]
+            values.setdefault(row["name"], []).append(row)
+            index += 1
         for metric in metrics:
             entries = values.get(metric)
             if entries is None:
-                missing += 1
-                cells.append({"member": member, "run": run, "metric": metric, "state": "missing"})
+                counts["missing"] += 1
+                yield {
+                    "member": member,
+                    "run": run,
+                    "metric": metric,
+                    "state": "missing",
+                }
             elif len(entries) > 1:
-                ambiguous += 1
-                cells.append({"member": member, "run": run, "metric": metric, "state": "ambiguous"})
+                counts["ambiguous"] += 1
+                yield {
+                    "member": member,
+                    "run": run,
+                    "metric": metric,
+                    "state": "ambiguous",
+                }
             else:
                 row = entries[0]
                 value = row["value"]
-                numeric = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+                numeric = (
+                    isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                )
                 if not numeric:
-                    nonnumeric += 1
-                cell = {"member": member, "run": run, "metric": metric, "state": "value" if numeric else "non-numeric", "value": value}
+                    counts["non_numeric"] += 1
+                cell: dict[str, Any] = {
+                    "member": member,
+                    "run": run,
+                    "metric": metric,
+                    "state": "value" if numeric else "non-numeric",
+                    "value": value,
+                }
                 if latest and row.get("step") is not None:
                     cell["step"] = row["step"]
-                cells.append(cell)
+                yield cell
+        del values
+    del ordered
+
+
+def _matrix_envelope(rows: list[dict[str, Any]], latest: bool) -> dict[str, Any]:
+    metrics = _matrix_metrics(rows)
+    counts = {"missing": 0, "non_numeric": 0, "ambiguous": 0}
+    cells = list(_matrix_cells(rows, metrics, latest, counts))
     return {
         "format": "rungraph-matrix",
         "version": "0.1",
         "metrics": metrics,
         "latest": latest,
         "cells": cells,
-        "missing": missing,
-        "non_numeric": nonnumeric,
-        "ambiguous": ambiguous,
+        "missing": counts["missing"],
+        "non_numeric": counts["non_numeric"],
+        "ambiguous": counts["ambiguous"],
         "exit_code": 0,
     }
 
@@ -623,6 +678,67 @@ def matrix_data(loaded: LoadedWorkspace, *, latest: bool = False) -> dict[str, A
 def _matrix_streamed(root, members, *, latest: bool = False) -> dict[str, Any]:
     rows = _finalize_rows(_stream_rows(root, members), latest)
     return _matrix_envelope(rows, latest)
+
+
+_WORKSPACE_MATRIX_ENCODER = json.JSONEncoder(
+    ensure_ascii=True, allow_nan=True, indent=2, sort_keys=False
+)
+
+
+def _encode_workspace_matrix_json(value: Any) -> str:
+    """The workspace matrix emitter's existing encoder flags, for scalars."""
+    return _WORKSPACE_MATRIX_ENCODER.encode(value)
+
+
+def _encode_workspace_matrix_json_chunks(value: Any):
+    """Yield one cell's encoded chunks with the workspace matrix flags."""
+    return _WORKSPACE_MATRIX_ENCODER.iterencode(value)
+
+
+def _matrix_json_stream(
+    root,
+    members,
+    *,
+    latest: bool = False,
+    out=None,
+) -> int:
+    """Stream the workspace matrix JSON envelope and return its exit code.
+
+    All members are read and parsed in declaration order, finalized through the
+    shared row seam, and reduced to the sorted metric universe before the first
+    output byte. Cells stream one at a time from the shared cell generator; the
+    header, cells array, counters and exit code are written through the shared
+    incremental writer with the existing ``_print_json`` flags, and the writer
+    flushes explicitly. Rows remain retained for the metric universe and cell
+    generation.
+    """
+    from .run_inventory import _write_runs_json_document
+
+    rows = _finalize_rows(_stream_rows(root, members), latest)
+    metrics = _matrix_metrics(rows)
+    counts = {"missing": 0, "non_numeric": 0, "ambiguous": 0}
+    stream = sys.stdout if out is None else out
+    _write_runs_json_document(
+        stream,
+        header=(
+            ("format", "rungraph-matrix"),
+            ("version", "0.1"),
+            ("metrics", metrics),
+            ("latest", latest),
+        ),
+        rows=_matrix_cells(rows, metrics, latest, counts),
+        exit_code=0,
+        encode=_encode_workspace_matrix_json,
+        encode_chunks=_encode_workspace_matrix_json_chunks,
+        array_key="cells",
+        list_fields=("metrics",),
+        trailing=lambda: (
+            ("missing", counts["missing"]),
+            ("non_numeric", counts["non_numeric"]),
+            ("ambiguous", counts["ambiguous"]),
+        ),
+    )
+    return 0
 
 
 def _leaderboard_envelope(

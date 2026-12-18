@@ -1124,6 +1124,10 @@ def test_one_latest_rows_call_site_is_the_row_seam():
         "_stream_rows",
         "_compare_streamed",
         "_matrix_streamed",
+        "_matrix_metrics",
+        "_matrix_cells",
+        "_matrix_envelope",
+        "_matrix_json_stream",
         "_stats_streamed",
         "_leaderboard_streamed",
         "_runs_streamed",
@@ -1149,11 +1153,51 @@ def test_every_streamed_route_shares_the_row_builder_and_seam():
     for name in (
         "_compare_streamed",
         "_matrix_streamed",
+        "_matrix_json_stream",
         "_stats_streamed",
         "_leaderboard_streamed",
     ):
         assert len(_calls(_function(source, name), "_finalize_rows")) == 1, name
+        assert len(_calls(_function(source, name), "_stream_rows")) == 1, name
     assert len(_calls(_function(source, "_runs_streamed"), "_finalize_rows")) == 0
+    assert len(_calls(_function(source, "_runs_json_stream"), "_finalize_rows")) == 0
+
+
+def test_matrix_cell_emission_has_one_generator_and_no_full_document_writer():
+    """Both matrix envelopes share one cell generator; the JSON stream has no
+    full cells list, whole-document serializer or error-envelope writer."""
+    source = _module_source()
+    cells = _function(source, "_matrix_cells")
+    assert any(isinstance(node, ast.Yield) for node in ast.walk(cells))
+    assert not _calls(cells, "_latest_rows")
+    for name in ("_matrix_envelope", "_matrix_json_stream"):
+        function = _function(source, name)
+        assert len(_calls(function, "_matrix_metrics")) == 1, name
+        assert len(_calls(function, "_matrix_cells")) == 1, name
+    stream = _function(source, "_matrix_json_stream")
+    assert len(_calls(stream, "_stream_rows")) == 1
+    assert len(_calls(stream, "_finalize_rows")) == 1
+    assert len(_calls(stream, "_write_runs_json_document")) == 1
+    assert not _calls(stream, "_matrix_envelope")
+    assert not _calls(stream, "matrix_data")
+    assert not _calls(stream, "dumps")
+    assert not _calls(stream, "_print_json")
+    assert not any(isinstance(node, ast.ListComp) for node in ast.walk(stream))
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "list"
+        for node in ast.walk(stream)
+    ), "the matrix JSON stream must not build a full cells list"
+    assignment_targets = {
+        target.id
+        for node in ast.walk(stream)
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    assert "cells" not in assignment_targets
+    assert not any(isinstance(node, ast.Yield) for node in ast.walk(stream))
 
 
 def _mentions_manifest_directly(node: ast.AST) -> bool:
@@ -1300,13 +1344,14 @@ def test_runs_json_writer_releases_chunks_rows_and_flushes():
     }
     assert {"chunk", "chunks", "row"} <= deleted, deleted
     assert _calls(function, "flush"), "the writer must flush explicitly"
+    assert not _calls(function, "dumps"), "the writer uses the caller's encoders"
+    assert not any(isinstance(node, ast.ListComp) for node in ast.walk(function))
 
 
 @pytest.mark.parametrize(
     "name,private",
     [
         ("cmd_compare", "_compare_streamed"),
-        ("cmd_matrix", "_matrix_streamed"),
         ("cmd_stats", "_stats_streamed"),
         ("cmd_leaderboard", "_leaderboard_streamed"),
     ],
@@ -1321,6 +1366,22 @@ def test_the_cli_route_calls_the_private_stream(name: str, private: str):
     assert not _calls(function, "read_member_manifest"), name
     assert not _calls(function, "parse_manifest_source"), name
     assert not _calls(function, "_streamed_manifests"), name
+
+
+def test_cmd_matrix_calls_both_private_matrix_paths():
+    source = Path(cli_module.__file__).read_text(encoding="utf-8")
+    function = _function(source, "cmd_matrix")
+    names = [call.func.id for call in _calls(function, "_load_workspace_core")]
+    assert len(names) == 1
+    assert len(_calls(function, "_matrix_streamed")) == 1
+    assert len(_calls(function, "_matrix_json_stream")) == 1
+    assert len(_calls(function, "_format_matrix")) == 1
+    assert not _calls(function, "matrix_data")
+    assert not _calls(function, "_print_json")
+    assert not _calls(function, "load_workspace")
+    assert not _calls(function, "read_member_manifest")
+    assert not _calls(function, "parse_manifest_source")
+    assert not _calls(function, "_streamed_manifests")
 
 
 def test_cmd_runs_calls_the_private_runs_streams():

@@ -34,6 +34,7 @@ from .workspace_consumers import (
     _compare_streamed,
     _graph_detail_stream,
     _leaderboard_streamed,
+    _matrix_json_stream,
     _matrix_streamed,
     _report_data_core,
     _runs_json_stream,
@@ -625,12 +626,19 @@ def cmd_matrix(args: argparse.Namespace) -> int:
         root, path, document, members = _load_workspace_core(Path(args.root))
     except WorkspaceError as exc:
         return _error("matrix", "workspace", str(exc))
-    data = _matrix_streamed(root, members, latest=args.latest)
     if args.text:
+        data = _matrix_streamed(root, members, latest=args.latest)
         print(_format_matrix(data))
-    else:
-        _print_json(data)
-    return EXIT_OK
+        return EXIT_OK
+    try:
+        return _matrix_json_stream(root, members, latest=args.latest)
+    except WorkspaceError as exc:
+        # WorkspaceError subclasses ValueError, so member read and parse
+        # failures are swallowed in _streamed_manifests and the workspace load
+        # sits outside this stream; no WorkspaceError escapes after the first
+        # byte today. Keep this defensive: _main catches WorkspaceError and
+        # would append an error envelope after partial bytes.
+        raise RuntimeError("matrix stream failed after output began") from exc
 
 
 def cmd_db_export(args: argparse.Namespace) -> int:
