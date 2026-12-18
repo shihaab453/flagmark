@@ -686,7 +686,13 @@ def test_a_record_naming_another_root_is_refused(tmp_path, monkeypatch):
 
 # A malformed record is refused and left for a person to inspect.
 
-MALFORMED_CASES = ("truncated", "missing-files", "path-not-a-string", "entry-not-an-object")
+MALFORMED_CASES = (
+    "truncated",
+    "missing-files",
+    "path-not-a-string",
+    "entry-not-an-object",
+    "bad-base64",
+)
 
 
 @POSIX_ONLY
@@ -712,6 +718,14 @@ def test_a_malformed_record_is_refused_and_left_in_place(
     elif case == "path-not-a-string":
         text = json.dumps(
             {"root": str(root), "files": [entry | {"path": 7}]}, sort_keys=True
+        )
+    elif case == "bad-base64":
+        text = json.dumps(
+            {
+                "root": str(root),
+                "files": [entry | {"original": "T1JJ!R0lOQUw="}],
+            },
+            sort_keys=True,
         )
     else:
         text = json.dumps({"root": str(root), "files": [7]}, sort_keys=True)

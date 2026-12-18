@@ -827,6 +827,8 @@ def _recover(record_path: Path) -> bool:
     or the complete mutation; the branch stays as defence in depth. A file that
     is not the original and not a prefix of the mutation is never overwritten.
     The warning names it, and the record stays in place for a person to inspect.
+    Each base64 field is decoded with ``validate=True`` so a malformed character
+    refuses the record instead of being silently discarded.
     """
     try:
         status = record_path.lstat()
@@ -869,8 +871,8 @@ def _recover(record_path: Path) -> bool:
         entries = [
             (
                 Path(entry["path"]),
-                base64.b64decode(entry["original"]),
-                base64.b64decode(entry["mutated"]),
+                base64.b64decode(entry["original"], validate=True),
+                base64.b64decode(entry["mutated"], validate=True),
             )
             for entry in files
         ]
