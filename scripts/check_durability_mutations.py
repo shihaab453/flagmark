@@ -178,7 +178,7 @@ raw byte reads, because a truncated write can cut a multi-byte character and
 that prefix must still be recognised and restored rather than refused for not
 decoding.
 
-Eight limits follow. The sweep does not probe the pid in the name, so only the
+Nine limits follow. The sweep does not probe the pid in the name, so only the
 run lock keeps a second run in the same checkout from removing a sibling a live
 run is about to rename in: the lock refuses that run before the sweep, so the
 gap is unreachable while the lock holds. The target check and the rename are
@@ -204,7 +204,10 @@ that opened a descriptor in that window would have it closed instead, and no
 node makes that window. And the fsync precedes the ``fchmod``, so a machine
 crash in that window can leave the replaced target at ``0600``; a ``SIGKILL``
 does not, because the ``fchmod`` has already reached the file before the
-rename.
+rename. The replace-failure cleanup calls ``stage.unlink(missing_ok=True)``
+without catching ``OSError``, so a refused removal after a failed
+``os.replace`` replaces the original replace error; the stage remains for the
+startup sweep and the run still exits nonzero.
 
 If the file holds the mutated bytes, the run restores the original, reports
 ``recovered <path> from an interrupted mutation``, and removes the record. If it
