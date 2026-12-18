@@ -119,13 +119,47 @@ def _write_array(out, items) -> None:
     out.write("]")
 
 
+class _DetailClaimView:
+    """The only view state the claim pass reads after the member loop."""
+
+    __slots__ = ("readable", "objects")
+
+    def __init__(self, readable, objects) -> None:
+        self.readable = readable
+        self.objects = objects
+
+
+def _referenced_member_ids(document) -> set[str]:
+    """Member ids named by document claims and relationships."""
+    referenced: set[str] = set()
+    for claim in document.claims:
+        for ref in (*claim.supports, *claim.contradicts):
+            if ref.member is not None:
+                referenced.add(ref.member)
+    for relationship in document.relationships:
+        for ref in (relationship.source, relationship.target):
+            if ref.member is not None:
+                referenced.add(ref.member)
+    return referenced
+
+
+def _claim_view(view, referenced: set[str]) -> _DetailClaimView:
+    """Keep only the readable flag and objects the claim pass can resolve."""
+    if view.readable is None or view.duplicates or view.member_id not in referenced:
+        objects = ()
+    else:
+        objects = view.objects
+    return _DetailClaimView(view.readable, objects)
+
+
 def _graph_detail_body(root, document, members, out) -> Graph:
     """One read, one parse and one model per member; emit its rows and release it."""
     from .manifest import ManifestLoadError, parse_manifest_source
     from .workspace import read_member_manifest
 
     graph = Graph()
-    views: dict[str, _MemberView] = {}
+    referenced = _referenced_member_ids(document)
+    views: dict[str, _DetailClaimView] = {}
     first = True
     for item in members.values():
         member_id = item.member.id
@@ -142,7 +176,7 @@ def _graph_detail_body(root, document, members, out) -> Graph:
         else:
             view = _member_index(item, manifest, digest)
             del source
-        views[member_id] = view
+        views[member_id] = _claim_view(view, referenced)
         node_keys = _build_member_block(graph, member_id, view)
         if manifest is not None and view.readable and not view.duplicates:
             lookup = _first_match_lookup(manifest)

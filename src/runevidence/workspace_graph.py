@@ -22,7 +22,7 @@ CLAIM_TYPES = {T.supports, T.contradicts}
 AT_RISK_CODES = {Code.claim_at_risk, Code.dangling_reference}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Node:
     id: str
     kind: str
@@ -32,7 +32,7 @@ class Node:
     label: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Edge:
     source: str
     target: str
@@ -40,7 +40,7 @@ class Edge:
     origin: str
 
 
-@dataclass
+@dataclass(slots=True)
 class Graph:
     nodes: dict[str, Node] = field(default_factory=dict)
     edges: list[Edge] = field(default_factory=list)
