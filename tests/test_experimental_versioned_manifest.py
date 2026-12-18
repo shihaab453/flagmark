@@ -355,8 +355,9 @@ def test_no_public_route_or_production_writer_reference():
                       "claim", "lineage", "impact", "coverage", "coverage-gate", "fingerprint",
                       "fingerprint-compare", "coverage-diff", "review-diff", "impact-diff", "review-gate",
                       "result", "evidence", "artifact", "relationship", "author-batch",
+                      "claim-review", "assurance",
                       "init", "migrate", "conditions", "capture", "rehash", "add", "schema", "adapters", "adapter-tags", "rescan"}
-    assert historical_seven <= current_public and len(current_public) == 41
+    assert historical_seven <= current_public and len(current_public) == 43
     assert set(choices) == current_public
     # The protected property: no private, experimental, staging or SQLite route is public.
     assert not [c for c in choices if c.startswith("_")
