@@ -40,7 +40,9 @@ no candidate was detected, not that the claim is scientifically valid.
 The report separately states:
 
 - **artifact integrity**: whether the current manifest's file checks passed;
-- **source values**: whether recorded result values matched their artifacts and locators;
+- **source values**: whether recorded result values matched their artifacts and locators; results
+  that were not verified (missing or changed source, no locator, unsupported or unverified source)
+  are listed with their status and reason under `source_values.unverified_results`;
 - **claim review**: how many claims need human text review;
 - **scientific validity**: always `not_evaluated`.
 

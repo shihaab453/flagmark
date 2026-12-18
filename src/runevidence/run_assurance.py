@@ -198,7 +198,7 @@ def _provenance_pins(
                 artifact = artifacts[artifact_id]
                 art_row = artifact_rows[artifact_id]
                 row["artifact_path"] = artifact.path
-                row["actual_artifact_sha256"] = artifact.sha256
+                row["recorded_artifact_sha256"] = artifact.sha256
                 if not art_row["byte_verified"]:
                     row.update({
                         "status": "declared_unverified",
@@ -395,11 +395,12 @@ def format_assurance(data: dict[str, Any]) -> str:
     for item in data["analysis_summaries"]:
         lines.append(f"  run {shown(item['run_id'])} ({shown(item.get('role'))}): {shown(item.get('name'))}")
         sources = ", ".join(
-            f"{src['id']} ({src['path']}) [{src['status']}]" for src in item["source_artifacts"]
+            f"{shown(src['id'])} ({shown(src['path'])}) {shown(src['status'])}"
+            for src in item["source_artifacts"]
         ) or "none recorded"
         lines.append(f"    source artifacts: {sources}")
         contributors = ", ".join(
-            f"{row['id']} ({'recorded' if row['recorded'] else 'not in manifest'})"
+            f"{shown(row['id'])} ({'recorded' if row['recorded'] else 'not in manifest'})"
             for row in item["contributing_runs"]
         ) or "none recorded"
         lines.append(f"    contributing runs: {contributors}")
@@ -429,7 +430,7 @@ def format_assurance(data: dict[str, Any]) -> str:
         lines.append(
             f"  run {shown(pin.get('run_id'))} pin {shown(pin.get('name'))}: {pin.get('status')}"
             f"{artifact} declared {shown(pin.get('declared_sha256'))}"
-            + (f" actual {shown(pin.get('actual_artifact_sha256'))}" if pin.get("actual_artifact_sha256") else "")
+            + (f" recorded {shown(pin.get('recorded_artifact_sha256'))}" if pin.get("recorded_artifact_sha256") else "")
             + (f" ({pin.get('reason')})" if pin.get("reason") else "")
         )
     if data.get("nonfinite_recorded_values"):

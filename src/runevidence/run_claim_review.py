@@ -20,6 +20,7 @@ from .manifest import LoadedManifest
 from .models import Manifest, RelationshipType, locator_to_json
 from .run_claim import _json_safe
 from .run_impact_diff import ImpactDiffError, compare_claim_impact
+from .run_assurance import _artifact_status, _result_status
 
 _NUMBER = re.compile(r"(?<![A-Za-z0-9_.])-?\d+(?:\.\d+)?(?![A-Za-z0-9_])")
 
@@ -63,6 +64,8 @@ def _numeric_literals(text: str) -> list[tuple[str, float]]:
             number = float(raw)
         except ValueError:
             continue
+        if not math.isfinite(number):
+            continue
         if (raw, number) not in found:
             found.append((raw, number))
     return found
@@ -98,9 +101,37 @@ def _integrity(after: LoadedManifest) -> tuple[dict[str, Any], dict[str, Any], l
     errors = [f for f in findings if f.severity is Severity.error]
     warnings = [f for f in findings if f.severity is Severity.warning]
     exit_code = report.exit_code(False)
-    result_ids = {r.id for r in after.manifest.results}
-    artifact_ids = {a.id for a in after.manifest.artifacts}
-    result_findings = [f for f in findings if f.subject in result_ids]
+    artifact_rows = {
+        artifact.id: _artifact_status(artifact, findings)
+        for artifact in sorted(after.manifest.artifacts, key=lambda item: item.id)
+    }
+    unverified_results: list[dict[str, Any]] = []
+    finding_rows: list[dict[str, str]] = []
+    seen_findings: set[tuple[str, str, str, str]] = set()
+    for result in sorted(after.manifest.results, key=lambda item: item.id):
+        row = _result_status(result, findings, artifact_rows)
+        if row["value_verified"]:
+            continue
+        unverified_results.append({
+            "id": result.id,
+            "status": row["status"],
+            "reason": row["reason"],
+            "artifact_id": result.artifact_id,
+            "artifact_path": row["artifact_path"],
+        })
+        related = list(row["findings"])
+        artifact_row = artifact_rows.get(result.artifact_id) if result.artifact_id else None
+        if artifact_row is not None:
+            related.extend(artifact_row["findings"])
+        for finding in related:
+            key = (
+                finding["code"], finding["severity"],
+                finding["subject"], finding["message"],
+            )
+            if key in seen_findings:
+                continue
+            seen_findings.add(key)
+            finding_rows.append(finding)
     integrity = {
         "checked": True,
         "passed": exit_code == 0,
@@ -110,16 +141,9 @@ def _integrity(after: LoadedManifest) -> tuple[dict[str, Any], dict[str, Any], l
     }
     source_values = {
         "checked": True,
-        "passed": not result_findings,
-        "findings": [
-            {
-                "code": f.code.value,
-                "severity": f.severity.value,
-                "subject": f.subject,
-                "message": f.message,
-            }
-            for f in result_findings
-        ],
+        "passed": not unverified_results,
+        "findings": finding_rows,
+        "unverified_results": unverified_results,
     }
     return integrity, source_values, findings
 
@@ -347,8 +371,13 @@ def _current_heuristic_review(
                 value = result.value
                 if not _is_number(value):
                     continue
-                difference = abs(number - value)
-                threshold = max(0.01, abs(value) * 0.01)
+                try:
+                    difference = abs(number - value)
+                    threshold = max(0.01, abs(value) * 0.01)
+                except OverflowError:
+                    continue
+                if not math.isfinite(difference):
+                    continue
                 if difference <= threshold and (
                     best_difference is None or difference < best_difference
                 ):
@@ -451,7 +480,7 @@ def format_claim_review(data: dict[str, Any]) -> str:
         ("Before manifest: " + shown(data["before_manifest"])) if data["before_manifest"] else "Before manifest: none (current heuristic mode)",
         f"Artifact integrity: {'passed' if integrity['passed'] else 'failed'} "
         f"(exit {integrity['exit_code']}, {integrity['errors']} errors, {integrity['warnings']} warnings)",
-        f"Source values: {'checked and passed' if source['passed'] else 'checked with findings'}",
+        f"Source values: {'checked and passed' if source['passed'] else 'checked with unverified or mismatched values'}",
         f"Claim review outstanding: {review['outstanding']} of {review['total_claims']}",
         "Scientific validity: not evaluated",
     ]

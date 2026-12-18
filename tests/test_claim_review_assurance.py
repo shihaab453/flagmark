@@ -260,7 +260,7 @@ def test_assurance_present_pins_verified_and_modified_source_mismatch(tmp_path: 
     assert pin["name"] == "analyzer"
     assert pin["status"] == "verified_present_bytes"
     assert pin["assurance_level"] == "recorded_and_byte_verified_present_artifact"
-    assert pin["actual_artifact_sha256"] == pin["declared_sha256"]
+    assert pin["recorded_artifact_sha256"] == pin["declared_sha256"]
     artifact = next(a for a in data["artifacts"] if a["id"] == "pin-source")
     assert artifact["status"] == "byte_verified" and artifact["byte_verified"] is True
 
@@ -302,7 +302,7 @@ def test_assurance_declared_mismatch_and_absent_pin_categories(tmp_path: Path, c
     pins = {p["name"]: p for p in data["provenance_pins"]}
     assert pins["wrong-digest"]["status"] == "declared_mismatch"
     assert pins["wrong-digest"]["mismatch"] is True
-    assert pins["wrong-digest"]["actual_artifact_sha256"] == pin_sha
+    assert pins["wrong-digest"]["recorded_artifact_sha256"] == pin_sha
     assert pins["no-artifact"]["status"] == "declared_unverified"
     assert pins["no-artifact"]["reason"] == "no present artifact_id names the pinned source"
     assert pins["absent-artifact"]["status"] == "declared_unverified"
@@ -399,3 +399,93 @@ def test_different_aggregate_layout_is_not_special_cased(tmp_path: Path, capsys)
     change = next(c for c in review["claims"][0]["changes"] if c["kind"] == "result")
     assert change["old_value"] == 0.52 and change["new_value"] == 0.53
     assert change["new_locator"] == "/arms/1/metric"
+
+def test_claim_review_does_not_call_missing_or_changed_source_passed(tmp_path: Path, capsys):
+    missing = make_experiment(tmp_path / "missing", capsys=capsys)
+    (missing / "docs" / "summary.json").unlink()
+    assert main(["claim-review", str(missing), "--json"]) == 0
+    missing_data = json.loads(capsys.readouterr().out)
+    assert missing_data["source_values"]["passed"] is False
+    assert missing_data["source_values"]["unverified_results"][0]["id"] == "median"
+    assert any(
+        row["subject"] == "summary"
+        for row in missing_data["source_values"]["findings"]
+    )
+    assert main(["claim-review", str(missing), "--gate"]) == 1
+    text = capsys.readouterr().out
+    assert "checked and passed" not in text
+    assert "checked with unverified or mismatched values" in text
+
+    changed = make_experiment(tmp_path / "changed", capsys=capsys)
+    summary = changed / "docs" / "summary.json"
+    summary.write_text(
+        summary.read_text(encoding="utf-8").replace("0.7772", "0.5"), encoding="utf-8"
+    )
+    assert main(["claim-review", str(changed), "--json"]) == 0
+    changed_data = json.loads(capsys.readouterr().out)
+    assert changed_data["source_values"]["passed"] is False
+    codes = {row["code"] for row in changed_data["source_values"]["findings"]}
+    assert "hash-mismatch" in codes
+    assert any(row["id"] == "median" for row in changed_data["source_values"]["unverified_results"])
+
+
+def test_claim_review_reports_result_without_locator_as_unchecked(tmp_path: Path, capsys):
+    root = make_experiment(tmp_path, capsys=capsys)
+    document = json.loads((root / "runevidence.json").read_text(encoding="utf-8"))
+    document["results"].append({
+        "id": "unlocated",
+        "run_id": "summary-run",
+        "name": "manual",
+        "value": 1,
+    })
+    (root / "runevidence.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    assert main(["claim-review", str(root), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["source_values"]["passed"] is False
+    row = next(
+        item for item in data["source_values"]["unverified_results"]
+        if item["id"] == "unlocated"
+    )
+    assert row["status"] == "no_locator"
+    assert "no recorded source locator" in row["reason"]
+
+
+def test_claim_review_handles_huge_integer_result_value_without_overflow(tmp_path: Path, capsys):
+    root = make_experiment(tmp_path, capsys=capsys)
+    document = json.loads((root / "runevidence.json").read_text(encoding="utf-8"))
+    document["results"].append({
+        "id": "huge",
+        "run_id": "summary-run",
+        "name": "huge",
+        "value": 10 ** 400,
+    })
+    document["evidence"].append({
+        "id": "claim-huge",
+        "claim": "The metric is close to 1.",
+        "supports": ["huge"],
+        "contradicts": [],
+    })
+    (root / "runevidence.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    assert main(["claim-review", str(root), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    claim = next(item for item in data["claims"] if item["id"] == "claim-huge")
+    assert claim["review_required"] is False
+
+
+def test_assurance_text_escapes_metadata_strings(tmp_path: Path, capsys):
+    root = make_experiment(tmp_path, capsys=capsys)
+    document = json.loads((root / "runevidence.json").read_text(encoding="utf-8"))
+    run = next(item for item in document["runs"] if item["id"] == "summary-run")
+    run["metadata"]["analysis_summary"]["source_artifacts"] = [
+        "bad\x1b[31mSPOOF\nsecond"
+    ]
+    run["metadata"]["analysis_summary"]["contributing_runs"] = [
+        "also\x1b[0mSPOOF\nsecond"
+    ]
+    (root / "runevidence.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    assert main(["assurance", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\\u001b" in out
+    assert "\nsecond" not in out
+    assert "\\nsecond" in out
