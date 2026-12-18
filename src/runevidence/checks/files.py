@@ -37,7 +37,7 @@ from ..models import (
     TensorboardTf2AudioLocator,
     TensorboardTf2HistogramLocator,
     TensorboardTf2ImageLocator,
-    is_own_file,
+    is_excluded_at_discovery,
 )
 
 # Locator classes ``rehash --refresh-locators`` can verify.
@@ -754,7 +754,9 @@ class _TreeIndex:
     def files(self) -> list[str]:
         if self._files is None:
             try:
-                self._files = [p for p in iter_files(self.root) if not is_own_file(p)]
+                self._files = [
+                    p for p in iter_files(self.root) if not is_excluded_at_discovery(p)
+                ]
             except ScanLimitError:
                 # Hints are advisory and never change a finding. A tree over
                 # the declared scan caps simply gets no moved-file hints.

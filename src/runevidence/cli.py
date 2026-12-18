@@ -75,7 +75,7 @@ from .models import (
     Manifest10,
     Manifest11,
     backup_generation,
-    is_own_file,
+    is_excluded_at_discovery,
     json_schema,
 )
 from .report import format_findings, format_markdown, format_overview, to_json
@@ -1652,7 +1652,7 @@ def _rescan_is_own_candidate(
     """Whether discovery yielded RunEvidence's own file, before any refusal."""
     if loaded.path.parent == root and rel == loaded.path.name:
         return True
-    if "/" not in rel and is_own_file(rel):
+    if "/" not in rel and is_excluded_at_discovery(rel):
         return True
     if loaded_real is None:
         return False

@@ -237,7 +237,14 @@ HISTORICAL_READER_DIGEST_23 = (
 # pin is an exact byte SHA-256. Nothing is normalized during checking. Static
 # != plugin safety.
 CLI_HASH = frozenset({
-    # claim review and assurance reporting (2026-12-18): 43-route surface.
+    # workspace document exclusion at discovery (2026-12-18): 43-route surface.
+    "ebaccbd0e207bc82719bca104a16dca4df2643608446afe73b654b778e4d0cfd",  # LF
+    "0197aec66f2b29fb04b389c7a5bb1a829d81dcb3ae5218ae80b352ecf567e180",  # CRLF
+})
+# Exact reviewed 43-route CLI bytes before the workspace document exclusion:
+# claim review and assurance reporting surface. HISTORICAL RECORD for that
+# snapshot only; never accepted as the current pin.
+HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH = frozenset({
     "2674596ae7ddc62e5919b8262b2d82d9ef282afca5228a221ebb4a1b80e4b914",  # LF
     "e935a00d5efe66709b63a8c06e7db57f82fa1e01a4ff8d66d28dc4bfebf9ebb3",  # CRLF
 })
@@ -342,6 +349,7 @@ def source(path, *, source_kind):
                   | HISTORICAL_40_ROUTE_PRE_EXPORT_TARGET_CLI_HASH
                   | HISTORICAL_40_ROUTE_PRE_RESCAN_RECOVERY_CLI_HASH
                   | HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH
+                  | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
                   | {HISTORICAL_SEVEN_ROUTE_CLI_HASH, *HISTORICAL_READER_HASHES})
     assert accepted.isdisjoint(historical), "historical digest offered as a current pin"
     data = (ROOT / path).read_bytes()
@@ -397,6 +405,7 @@ def test_current_contract_preserves_historical_baselines():
                                | HISTORICAL_40_ROUTE_PRE_EXPORT_TARGET_CLI_HASH
                                | HISTORICAL_40_ROUTE_PRE_RESCAN_RECOVERY_CLI_HASH
                                | HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH
+                               | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
                                | {HISTORICAL_SEVEN_ROUTE_CLI_HASH})
     assert type(READER_HASH) is str
     assert HISTORICAL_READER_DIGEST_23 in HISTORICAL_READER_HASHES

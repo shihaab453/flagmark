@@ -309,7 +309,8 @@ against the existing manifest.
   optional `kind`, `run_id` and `metadata`. The path must be a safe manifest-relative spelling
   with no absolute root, `..`, `.` or empty component. The command reads the file through the
   protected bounded reader, computes `sha256` and `size_bytes` itself, and refuses the manifest
-  itself, FlagMark backups, missing or non-regular files, escaping or symlinked parents,
+  itself, the workspace document (`rungraph.json`) and their backups at the experiment root,
+  missing or non-regular files, escaping or symlinked parents,
   directories, and files over the 50 MiB reader limit. Caller-supplied digest and size fields are
   not accepted; they are not in the allowed key set.
 - `results` accepts `id`, `run_id`, `name`, optional `value`, `artifact_id`, `locator`, `metadata`

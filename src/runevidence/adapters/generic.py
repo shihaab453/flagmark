@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from ..checks.files import ScanLimitError, _within, iter_files
 from ..hashing import sha256_file
-from ..models import Artifact, Manifest, Project, Run, is_own_file
+from ..models import Artifact, Manifest, Project, Run, is_excluded_at_discovery
 from .base import Adapter, AdapterError, Discovery
 
 RUNS_DIR = "runs"
@@ -47,7 +47,7 @@ class GenericAdapter(Adapter):
 
     def discover(self, root: Path) -> Discovery:
         try:
-            files = [p for p in iter_files(root) if not is_own_file(p)]
+            files = [p for p in iter_files(root) if not is_excluded_at_discovery(p)]
         except ScanLimitError as exc:
             raise AdapterError(f"{exc}; nothing was written") from None
         runs = sorted({PurePosixPath(p).parts[1] for p in files if _run_of(p)})
