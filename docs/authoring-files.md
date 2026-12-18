@@ -315,7 +315,9 @@ against the existing manifest.
   The pointer must resolve to a single scalar equal to the recorded `value` (using FlagMark's
   normal value comparator) before anything is written. When the artifact has a `run_id`, the
   result's `run_id` must match it. Results on existing artifacts also verify that the artifact's
-  current bytes still match its recorded digest unless it is volatile.
+  current bytes still match its recorded digest unless it is volatile; a missing file is refused
+  even without a locator, and a locator on an existing artifact with no recorded digest is
+  refused.
 - `evidence` accepts the existing claim shape (`id`, `claim`, optional `supports`, `contradicts`,
   `source`, `metadata`). Every support/contradicts ID must exist in the final manifest after the
   batch is applied, and the existing link-kind rules are enforced.
@@ -341,8 +343,11 @@ sorted canonically so output bytes do not depend on object-key order.
 
 Repeating a batch whose entire requested state already exists is a no-op: exit `0`, no write and
 no backup. Individual entries that already exist unchanged are counted in `unchanged`; an ID that
-exists with different content or in another section is refused instead of overwritten. A changed
-source file is therefore a conflict refusal, never silently accepted.
+exists with different content or in another section is refused instead of overwritten. Equality is
+JSON-type strict, so a boolean is not treated as equal to the number `1` or `0`. An unchanged
+result that has a locator is still re-verified against the current source artifact before the
+batch is accepted, and a changed source file is therefore a conflict refusal, never silently
+accepted.
 
 `--dry-run` reports the proposed additions and counts and writes nothing. `--json` emits one stable
 document:

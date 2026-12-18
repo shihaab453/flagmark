@@ -452,11 +452,67 @@ def _validate_locator(
         )
 
 
+def _result_artifact_source(
+    entry: dict[str, Any],
+    artifact_entries: dict[str, dict[str, Any]],
+    artifact_bytes: dict[str, bytes],
+    existing_artifacts: dict[str, dict[str, Any]],
+    root: Path,
+) -> tuple[dict[str, Any], Optional[bytes]]:
+    artifact_id = entry["artifact_id"]
+    locator = entry.get("locator")
+    if artifact_id in artifact_entries:
+        artifact = artifact_entries[artifact_id]
+        data = artifact_bytes.get(artifact_id) if locator is not None else None
+        if locator is not None and data is None:
+            raise BatchAuthoringError(
+                f"result {entry['id']!r} locator source bytes are unavailable"
+            )
+        return artifact, data
+    artifact = existing_artifacts[artifact_id]
+    if locator is not None and artifact.get("sha256") is None:
+        raise BatchAuthoringError(
+            f"artifact {artifact_id!r} has no recorded sha256; a locator needs "
+            "a recorded digest to verify its value"
+        )
+    read = _read_snapshot_parts(
+        root,
+        _targeted_parts(root, artifact["path"])[0],
+        cap=MAX_JSON_BYTES,
+    )
+    if read.state != "ok" or read.snapshot is None or read.snapshot.data is None:
+        raise _artifact_error(artifact_id, read.state, artifact["path"])
+    if artifact.get("sha256") is not None and not artifact.get("volatile"):
+        if read.snapshot.digest != artifact["sha256"]:
+            raise BatchAuthoringError(
+                f"artifact {artifact_id!r} bytes do not match its recorded sha256; "
+                "run rehash or restore it before adding results"
+            )
+    data = bytes(read.snapshot.data) if locator is not None else None
+    del read
+    return artifact, data
+
+
 def _find_existing(raw: dict[str, Any], section: str, entry_id: str) -> Optional[dict[str, Any]]:
     for entry in raw.get(section, []):
         if entry.get("id") == entry_id:
             return entry
     return None
+
+
+def _strict_equal(left: Any, right: Any) -> bool:
+    """JSON equality that does not treat booleans as numbers (True == 1)."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            _strict_equal(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _strict_equal(a, b) for a, b in zip(left, right)
+        )
+    return left == right
 
 
 def _section_ids(raw: dict[str, Any]) -> dict[str, str]:
@@ -634,7 +690,7 @@ def plan_batch(
             if existing_ids[ident] != "runs":
                 raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
             existing = _find_existing(raw, "runs", ident)
-            if existing == entry:
+            if existing is not None and _strict_equal(existing, entry):
                 unchanged_counts["runs"] += 1
                 continue
             raise BatchAuthoringError(
@@ -651,7 +707,7 @@ def plan_batch(
             if existing_ids[ident] != "artifacts":
                 raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
             existing = _find_existing(raw, "artifacts", ident)
-            if existing == generated:
+            if existing is not None and _strict_equal(existing, generated):
                 unchanged_counts["artifacts"] += 1
                 continue
             raise BatchAuthoringError(
@@ -680,61 +736,46 @@ def plan_batch(
 
     for entry in sorted(normalised["results"], key=lambda item: item["id"]):
         ident = entry["id"]
+        locator = entry.get("locator")
+        artifact_id = entry.get("artifact_id")
         if ident in existing_ids:
             if existing_ids[ident] != "results":
                 raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
             existing = _find_existing(raw, "results", ident)
-            if existing == entry:
-                unchanged_counts["results"] += 1
-                continue
-            raise BatchAuthoringError(
-                f"result {ident!r} already exists with different content"
-            )
+            if existing is None or not _strict_equal(existing, entry):
+                raise BatchAuthoringError(
+                    f"result {ident!r} already exists with different content"
+                )
+            if locator is not None:
+                if artifact_id is None:
+                    raise BatchAuthoringError(
+                        f"result {ident!r} has a locator but no artifact_id"
+                    )
+                if artifact_id not in final_artifacts:
+                    raise BatchAuthoringError(
+                        f"result {ident!r} artifact_id {artifact_id!r} is not in the final manifest"
+                    )
+                artifact, data = _result_artifact_source(
+                    entry, artifact_entries, artifact_bytes, existing_artifacts, root
+                )
+                _validate_locator(entry, artifact, data, root)
+            unchanged_counts["results"] += 1
+            continue
         run_id = entry["run_id"]
         if run_id not in final_runs:
             raise BatchAuthoringError(
                 f"result {ident!r} run_id {run_id!r} is not in the final manifest"
             )
-        artifact_id = entry.get("artifact_id")
         artifact = None
         data = None
-        locator = entry.get("locator")
         if artifact_id is not None:
             if artifact_id not in final_artifacts:
                 raise BatchAuthoringError(
                     f"result {ident!r} artifact_id {artifact_id!r} is not in the final manifest"
                 )
-            if artifact_id in artifact_entries:
-                artifact = artifact_entries[artifact_id]
-                if locator is not None:
-                    data = artifact_bytes.get(artifact_id)
-                    if data is None:
-                        raise BatchAuthoringError(
-                            f"result {ident!r} locator source bytes are unavailable"
-                        )
-            else:
-                artifact = existing_artifacts[artifact_id]
-                if locator is not None and artifact.get("sha256") is None:
-                    raise BatchAuthoringError(
-                        f"artifact {artifact_id!r} has no recorded sha256; a locator needs "
-                        "a recorded digest to verify its value"
-                    )
-                read = _read_snapshot_parts(
-                    root,
-                    _targeted_parts(root, artifact["path"])[0],
-                    cap=MAX_JSON_BYTES,
-                )
-                if read.state != "ok" or read.snapshot is None or read.snapshot.data is None:
-                    raise _artifact_error(artifact_id, read.state, artifact["path"])
-                if artifact.get("sha256") is not None and not artifact.get("volatile"):
-                    if read.snapshot.digest != artifact["sha256"]:
-                        raise BatchAuthoringError(
-                            f"artifact {artifact_id!r} bytes do not match its recorded sha256; "
-                            "run rehash or restore it before adding results"
-                        )
-                if locator is not None:
-                    data = bytes(read.snapshot.data)
-                del read
+            artifact, data = _result_artifact_source(
+                entry, artifact_entries, artifact_bytes, existing_artifacts, root
+            )
             if artifact.get("run_id") is not None and artifact["run_id"] != run_id:
                 raise BatchAuthoringError(
                     f"result {ident!r} run_id {run_id!r} conflicts with artifact "
@@ -757,7 +798,7 @@ def plan_batch(
             if existing_ids[ident] != "evidence":
                 raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
             existing = _find_existing(raw, "evidence", ident)
-            if existing == entry:
+            if existing is not None and _strict_equal(existing, entry):
                 unchanged_counts["evidence"] += 1
                 continue
             raise BatchAuthoringError(
@@ -783,7 +824,7 @@ def plan_batch(
         if marker in seen_batch_relationships:
             raise BatchAuthoringError(f"duplicate relationship in batch: {rel['source']!r} -> {rel['target']!r}")
         seen_batch_relationships.add(marker)
-        if rel in existing_relationships:
+        if any(_strict_equal(rel, existing) for existing in existing_relationships):
             unchanged_counts["relationships"] += 1
             continue
         new_entries["relationships"].append(rel)

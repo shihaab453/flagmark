@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import os
 import sys
@@ -552,3 +553,57 @@ def test_batch_locatorless_result_on_new_batch_artifact(tmp_path: Path, capsys):
     result = next(r for r in manifest["results"] if r["id"] == "summary-value")
     assert result["artifact_id"] == "summary"
     assert "locator" not in result
+
+def test_batch_strict_equality_refuses_boolean_for_numeric_result(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    (root / "docs" / "summary.json").write_text(
+        '{"metrics": {"accuracy": 1}, "decision": "A1"}\n', encoding="utf-8"
+    )
+    batch = base_batch()
+    batch["results"] = [{
+        "id": "accuracy",
+        "run_id": "run-a",
+        "name": "accuracy",
+        "value": 1,
+        "artifact_id": "summary",
+        "locator": "/metrics/accuracy",
+    }]
+    batch["evidence"] = [{
+        "id": "claim-accuracy",
+        "claim": "Accuracy is 1.",
+        "supports": ["accuracy"],
+        "contradicts": [],
+    }]
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 0
+    capsys.readouterr()
+    before = (root / MANIFEST).read_bytes()
+    bool_batch = copy.deepcopy(batch)
+    bool_batch["results"][0]["value"] = True
+    assert main(["author-batch", str(root), "--file", write_batch(root, bool_batch)]) == 2
+    assert "already exists with different content" in capsys.readouterr().out
+    assert (root / MANIFEST).read_bytes() == before
+
+
+def test_batch_rechecks_unchanged_result_locator_against_current_source(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    batch = base_batch()
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 0
+    capsys.readouterr()
+    before = (root / MANIFEST).read_bytes()
+    (root / "docs" / "summary.json").write_text(
+        '{"metrics": {"accuracy": 0.99}}\n', encoding="utf-8"
+    )
+    resubmit = {
+        "format": BATCH_FORMAT,
+        "results": copy.deepcopy(base_batch()["results"]),
+        "evidence": [{
+            "id": "claim-accuracy-late",
+            "claim": "Accuracy is still 0.9.",
+            "supports": ["accuracy"],
+            "contradicts": [],
+        }],
+    }
+    assert main(["author-batch", str(root), "--file", write_batch(root, resubmit)]) == 2
+    out = capsys.readouterr().out
+    assert "bytes do not match its recorded sha256" in out
+    assert (root / MANIFEST).read_bytes() == before
