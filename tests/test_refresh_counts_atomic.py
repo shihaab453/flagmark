@@ -39,6 +39,32 @@ def _load(name: str, path: Path):
 
 
 @POSIX_ONLY
+def test_symlinked_page_outside_the_root_is_refused(tmp_path, capsys):
+    module = _load("refresh_counts_atomic", REFRESH_COUNTS)
+    contract = _load("docs_contract_atomic", DOCS_CONTRACT)
+    root = tmp_path / "repo"
+    root.mkdir()
+    contract._write_fixture_tree(root)
+    page = root / module.SCALE_DOC
+    original = page.read_text(encoding="utf-8")
+    outside = tmp_path / "outside-scale.md"
+    outside.write_text(original, encoding="utf-8")
+    page.unlink()
+    page.symlink_to(outside)
+
+    counts = contract._fixture_counts(module)
+    record = contract._fixture_record(module)
+    result = module.refresh(root, counts, record)
+
+    printed = capsys.readouterr().out
+    assert result == 2
+    assert f"FAIL: {page} resolves outside the repository root" in printed
+    assert page.is_symlink()
+    assert outside.read_text(encoding="utf-8") == original
+    assert sorted(tmp_path.rglob("*.tmp")) == []
+
+
+@POSIX_ONLY
 def test_symlinked_page_stays_a_link_and_no_temporary_leaks(tmp_path, monkeypatch):
     module = _load("refresh_counts_atomic", REFRESH_COUNTS)
     contract = _load("docs_contract_atomic", DOCS_CONTRACT)
