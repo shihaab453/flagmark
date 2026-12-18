@@ -30,6 +30,14 @@ that accept the new form, such as `flagmark experiment validate` and
 `flagmark workspace validate`, are thin dispatchers over the same code and
 preserve exit status and side effects.
 
+Because the `flagmark` command delegates without rewriting text output, some
+human-readable write, check and footer messages still name the legacy
+`runevidence` form, for example `Next: runevidence validate PATH` or a
+`runevidence rehash` hint. Use `flagmark experiment validate PATH` or
+`flagmark experiment rehash PATH ...`; the hint text is preserved for
+compatibility with the legacy command. Machine-readable JSON formats and exit
+codes are unchanged.
+
 ## What changed
 
 - **Public product name.** RunEvidence / RunGraph is now presented publicly as
