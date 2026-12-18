@@ -570,8 +570,10 @@ def record_from_junit(path: Path) -> Record:
     each subtest in the suite's ``tests`` attribute but writes no element, so
     ``tests - testcases`` is the subtest total. Only the flat report pytest
     writes is read: any testsuite inside another testsuite, however deeply it
-    sits, is refused rather than summed twice, and a report carrying any failure
-    or error is refused before its counts are used. Every declared count is
+    sits, is refused rather than summed twice, any testcase outside a testsuite
+    and any failure or error element outside a testcase are refused rather than
+    ignored, and a report carrying any failure or error is refused before its
+    counts are used. Every declared count is
     checked as a non-negative integer before the arithmetic, so a malformed
     report cannot write a page or raise a traceback, and each testsuite is
     checked on its own before the sums are taken, so a suite whose counts are
@@ -612,6 +614,13 @@ def record_from_junit(path: Path) -> Record:
                 f"the JUnit report {path} nests a testsuite inside a testsuite; "
                 f"this tool reads pytest's flat report shape only"
             )
+    all_cases = list(root.iter("testcase"))
+    direct_cases = sum(len(suite.findall("testcase")) for suite in suites)
+    if len(all_cases) != direct_cases:
+        raise CountError(
+            f"the JUnit report {path} has testcase element(s) outside a "
+            f"testsuite; this tool reads pytest's flat report shape only"
+        )
     tests = failures = errors = skipped = 0
     failure_elements = error_elements = cases = 0
     problems: list[str] = []
@@ -638,6 +647,13 @@ def record_from_junit(path: Path) -> Record:
                 declared_skipped,
                 len(suite_cases),
             )
+        )
+    all_failures = sum(1 for _ in root.iter("failure"))
+    all_errors = sum(1 for _ in root.iter("error"))
+    if all_failures != failure_elements or all_errors != error_elements:
+        raise CountError(
+            f"the JUnit report {path} has failure or error element(s) outside a "
+            f"testcase; this tool reads pytest's flat report shape only"
         )
     if failures or errors or failure_elements or error_elements:
         raise CountError(
