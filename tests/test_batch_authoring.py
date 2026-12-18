@@ -648,3 +648,36 @@ def test_batch_rechecks_unchanged_locatorless_result_artifact(tmp_path: Path, ca
     out = capsys.readouterr().out
     assert "does not exist" in out or "missing" in out
     assert (root / MANIFEST).read_bytes() == before
+
+def test_batch_refuses_deeply_nested_metadata_without_traceback(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    nested = []
+    for _ in range(700):
+        nested = [nested]
+    batch = {"runs": [{"id": "deep", "name": "deep", "metadata": {"nested": nested}}]}
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch), "--dry-run", "--json"]) == 2
+    out = capsys.readouterr()
+    data = json.loads(out.out)
+    assert data["ok"] is False
+    assert "nested too deeply" in data["error"]
+    assert "Traceback" not in out.out and "Traceback" not in out.err
+    assert (root / MANIFEST).read_bytes() == before
+
+def test_batch_relationship_sort_distinguishes_null_and_empty_note(tmp_path: Path, capsys):
+    rels = [
+        {"source": "summary", "target": "run-a", "type": "produced_by", "note": None},
+        {"source": "summary", "target": "run-a", "type": "produced_by", "note": ""},
+    ]
+    outputs = []
+    for index, ordered in enumerate((rels, list(reversed(rels)))):
+        root = make_root(tmp_path / f"order-{index}")
+        batch = base_batch()
+        batch["relationships"] = ordered
+        batch_path = write_batch(root, batch)
+        assert main(["author-batch", str(root), "--file", batch_path]) == 0
+        capsys.readouterr()
+        outputs.append((root / MANIFEST).read_bytes())
+    assert outputs[0] == outputs[1]
+    assert b'"note": null' in outputs[0]
+    assert b'"note": ""' in outputs[0]

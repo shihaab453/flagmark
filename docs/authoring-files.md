@@ -326,7 +326,8 @@ against the existing manifest.
 
 Sections are applied in the fixed dependency order `runs`, `artifacts`, `results`, `evidence`,
 `relationships`; ID-bearing entries within each section are placed in sorted ID order and
-relationships are sorted by `(source, target, type, note)`. The resulting manifest is therefore
+relationships are sorted by `source`, `target`, `type`, then their canonical JSON, so an
+absent note, `null` note and empty-string note sort deterministically and have distinct bytes. The resulting manifest is therefore
 independent of JSON object-key order and input array order. New entries are appended after
 existing entries, which keeps their original order untouched.
 

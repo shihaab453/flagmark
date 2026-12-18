@@ -115,7 +115,12 @@ def read_batch_file(path: Path) -> dict[str, Any]:
         raise BatchAuthoringError(f"cannot read {path}: {exc}") from None
     if not isinstance(parsed, dict):
         raise BatchAuthoringError("the batch file must contain one JSON object")
-    _reject_nonfinite(parsed, "batch")
+    try:
+        _reject_nonfinite(parsed, "batch")
+    except RecursionError:
+        raise BatchAuthoringError(
+            "the batch file is nested too deeply to process safely"
+        ) from None
     return parsed
 
 
@@ -531,6 +536,17 @@ def plan_batch(
     loaded: LoadedManifest, raw: dict[str, Any], payload: dict[str, Any],
 ) -> BatchPlan:
     """Validate and plan a whole additive batch against ``raw`` without writing."""
+    try:
+        return _plan_batch(loaded, raw, payload)
+    except RecursionError:
+        raise BatchAuthoringError(
+            "the batch file is nested too deeply to process safely"
+        ) from None
+
+
+def _plan_batch(
+    loaded: LoadedManifest, raw: dict[str, Any], payload: dict[str, Any],
+) -> BatchPlan:
     if not isinstance(payload, dict):
         raise BatchAuthoringError("the batch file must contain one JSON object")
     _check_keys(payload, _ALLOWED_TOP, "the batch file")
@@ -818,7 +834,7 @@ def plan_batch(
         relationships,
         key=lambda r: (
             r["source"], r["target"], r["type"],
-            "note" in r, r.get("note") or "",
+            json.dumps(r, sort_keys=True, ensure_ascii=False),
         ),
     ):
         marker = json.dumps(rel, sort_keys=True, ensure_ascii=False)
