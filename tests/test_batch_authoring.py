@@ -526,3 +526,29 @@ def test_batch_refuses_locator_on_artifact_without_digest_schema_0_3(tmp_path: P
     assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
     assert "has no recorded sha256" in capsys.readouterr().out
     assert (root / MANIFEST).read_bytes() == before
+
+def test_batch_locatorless_result_on_new_batch_artifact(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    batch = base_batch()
+    batch["results"] = [{
+        "id": "summary-value",
+        "run_id": "run-a",
+        "name": "summary",
+        "value": 1,
+        "artifact_id": "summary",
+    }]
+    batch["evidence"] = [{
+        "id": "claim-summary",
+        "claim": "The summary value is recorded.",
+        "supports": ["summary-value"],
+        "contradicts": [],
+    }]
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch), "--dry-run"]) == 0
+    assert "Would add" in capsys.readouterr().out
+    assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 0
+    capsys.readouterr()
+    assert main(["validate", str(root), "--strict"]) == 0
+    manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    result = next(r for r in manifest["results"] if r["id"] == "summary-value")
+    assert result["artifact_id"] == "summary"
+    assert "locator" not in result

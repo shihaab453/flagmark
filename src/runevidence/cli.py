@@ -1288,10 +1288,14 @@ def cmd_author_batch(args: argparse.Namespace) -> int:
                     if backup is not None:
                         failure["backup"] = str(backup)
                     print(json.dumps(failure, ensure_ascii=True, allow_nan=False, indent=2))
-                else:
+                elif backup is None:
                     print(f"ERROR: {message}\nNothing was written.")
-                    if backup is not None:
-                        print(f"The previous manifest is saved in {backup}.")
+                else:
+                    print(
+                        f"ERROR: {message}\n"
+                        "The manifest was not replaced; the previous manifest is "
+                        f"saved in {backup}."
+                    )
                 return EXIT_INVALID
             result["written"] = True
             result["backup"] = str(backup)

@@ -360,8 +360,11 @@ document:
 }
 ```
 
-A refusal emits `{"format": "runevidence-author-batch-v1", "ok": false, "error": "...",
-"exit_code": 2}` and writes nothing. The text form prints one proposed line per new entity,
+A refusal before the replacement emits `{"format": "runevidence-author-batch-v1", "ok": false,
+"error": "...", "exit_code": 2}` and writes nothing. If the staged replacement itself fails after
+the backup generation was written, the manifest is unchanged and the failure object adds
+`"backup": "PATH"` naming the saved previous manifest; the text form says the manifest was not
+replaced and names the backup. The text form on success prints one proposed line per new entity,
 `Wrote PATH`, the backup path when written, and `Next: flagmark experiment validate PATH`; exit
 codes remain `0` for success/no-op/dry run and `2` for a refusal or failure.
 

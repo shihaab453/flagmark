@@ -697,6 +697,8 @@ def plan_batch(
             )
         artifact_id = entry.get("artifact_id")
         artifact = None
+        data = None
+        locator = entry.get("locator")
         if artifact_id is not None:
             if artifact_id not in final_artifacts:
                 raise BatchAuthoringError(
@@ -704,10 +706,15 @@ def plan_batch(
                 )
             if artifact_id in artifact_entries:
                 artifact = artifact_entries[artifact_id]
-                data = artifact_bytes[artifact_id]
+                if locator is not None:
+                    data = artifact_bytes.get(artifact_id)
+                    if data is None:
+                        raise BatchAuthoringError(
+                            f"result {ident!r} locator source bytes are unavailable"
+                        )
             else:
                 artifact = existing_artifacts[artifact_id]
-                if entry.get("locator") is not None and artifact.get("sha256") is None:
+                if locator is not None and artifact.get("sha256") is None:
                     raise BatchAuthoringError(
                         f"artifact {artifact_id!r} has no recorded sha256; a locator needs "
                         "a recorded digest to verify its value"
@@ -725,13 +732,14 @@ def plan_batch(
                             f"artifact {artifact_id!r} bytes do not match its recorded sha256; "
                             "run rehash or restore it before adding results"
                         )
-                data = bytes(read.snapshot.data)
+                if locator is not None:
+                    data = bytes(read.snapshot.data)
+                del read
             if artifact.get("run_id") is not None and artifact["run_id"] != run_id:
                 raise BatchAuthoringError(
                     f"result {ident!r} run_id {run_id!r} conflicts with artifact "
                     f"{artifact_id!r} run_id {artifact['run_id']!r}"
                 )
-        locator = entry.get("locator")
         if locator is not None:
             if artifact_id is None:
                 raise BatchAuthoringError(
