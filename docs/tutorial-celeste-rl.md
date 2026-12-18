@@ -4,15 +4,16 @@ This tutorial builds a FlagMark experiment from five public Celeste-RL aggregate
 files, authors 7 runs, 17 results and 3 claims with one `author-batch` command, and then walks
 through an intended metric change, stale claim prose and an honest provenance assurance report.
 
-> **Candidate documentation.** `author-batch`, `claim-review` and `assurance` are in the
-> unreleased `0.2.0a2` candidate. Published `flagmark==0.2.0a1` only has single-entry authoring.
-> Until the candidate is published, install FlagMark from this checkout:
+> **Candidate checkout documentation.** `author-batch`, `claim-review` and `assurance` are in
+> this candidate checkout only, not in the published `flagmark==0.2.0a1` package on PyPI. No
+> version bump has been approved yet, so installing from this checkout still reports
+> `flagmark 0.2.0a1`; use the checkout install below rather than `pip install flagmark==0.2.0a1`.
 >
 > ```bash
 > python -m venv /tmp/flagmark-candidate-venv
 > /tmp/flagmark-candidate-venv/bin/pip install .
 > export PATH="/tmp/flagmark-candidate-venv/bin:$PATH"
-> flagmark --version
+> flagmark --version    # prints flagmark 0.2.0a1 from this candidate checkout
 > ```
 
 The tutorial was run on Linux with Python 3.12 from a clean candidate-wheel install. Windows
@@ -42,8 +43,9 @@ python scripts/make_celeste_fixture.py --source /tmp/celeste-rl --out /tmp/flagm
 
 The generator checks the git commit and SHA-256 digest of the five selected public files,
 copies them under `/tmp/flagmark-celeste/experiment/docs/` and writes one
-`/tmp/flagmark-celeste/batch.json`. It refuses an existing output directory, a different commit,
-or any changed source file. It never writes to the Celeste-RL checkout.
+`/tmp/flagmark-celeste/batch.json`. It refuses an existing output path (including a symlink), an
+output path inside the Celeste-RL checkout, a different commit, or any changed source file. It
+never writes to the Celeste-RL checkout.
 
 The five files are:
 
@@ -188,6 +190,11 @@ Claim "claim-mixed-copy-retention": needs human text review [["dependency_change
 `claim-review` never rewrites prose. Update the claim by hand with `flagmark experiment evidence
 edit` (or restore the original metric), then rerun `validate --strict` and `claim-review`. Use
 `--gate` in CI to exit `1` while any claim needs human text review or artifact integrity fails.
+
+After this intended change, `flagmark experiment assurance` also shows the PPO summary's
+`clone_analysis` pin as `declared_mismatch` (the recorded clone digest changed while the
+declared pin stayed at the old digest), and `declared unverified provenance pins` becomes `9`.
+That is the honest distinction between declared provenance and verified present bytes.
 
 ## 5. What the green result does and does not mean
 

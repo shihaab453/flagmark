@@ -129,7 +129,7 @@ def test_celeste_fixture_flow_is_clean_and_honest(tmp_path: Path, capsys):
     assert assurance["scientific_validity"] == "not_evaluated"
 
 
-def test_celeste_fixture_generator_refuses_tampered_source_and_existing_output(tmp_path: Path):
+def test_celeste_fixture_generator_refuses_tampered_source_and_existing_output(tmp_path: Path, capsys):
     generator = load_generator()
     documents = synthetic_documents()
     hashes = {rel: hashlib.sha256(data).hexdigest() for rel, data in documents.items()}
@@ -146,3 +146,19 @@ def test_celeste_fixture_generator_refuses_tampered_source_and_existing_output(t
     existing.mkdir()
     with pytest.raises(generator.FixtureError, match="already exists"):
         generator.write_fixture(source, existing, expected_commit=None, expected_hashes=hashes)
+    inside = source / "generated"
+    with pytest.raises(generator.FixtureError, match="outside the Celeste-RL checkout"):
+        generator.write_fixture(source, inside, expected_commit=None, expected_hashes=hashes)
+    assert not inside.exists()
+    dangling = tmp_path / "dangling"
+    target = tmp_path / "not-created"
+    dangling.symlink_to(target)
+    with pytest.raises(generator.FixtureError, match="already exists"):
+        generator.write_fixture(source, dangling, expected_commit=None, expected_hashes=hashes)
+    assert not target.exists()
+    with pytest.raises(generator.FixtureError, match="cannot read git HEAD"):
+        generator.write_fixture(
+            source, tmp_path / "commit-check", expected_commit="0" * 40, expected_hashes=hashes
+        )
+    assert generator.main(["--source", str(source), "--out", str(tmp_path / "cli-out")]) == 2
+    assert "cannot read git HEAD" in capsys.readouterr().err

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -365,9 +366,14 @@ def write_fixture(
         raise FixtureError(f"Celeste-RL checkout not found: {source}")
     if expected_commit is not None:
         verify_git_commit(source, expected_commit)
-    out = out.resolve()
-    if out.exists():
+    if os.path.lexists(out):
         raise FixtureError(f"output path already exists: {out}")
+    resolved_out = out.resolve()
+    if resolved_out == source or source in resolved_out.parents:
+        raise FixtureError(
+            f"output path must be outside the Celeste-RL checkout: {resolved_out}"
+        )
+    out = resolved_out
 
     documents: dict[str, bytes] = {}
     for relative, expected in expected_hashes.items():
@@ -395,6 +401,7 @@ def write_fixture(
     batch = build_batch(documents)
     experiment = out / "experiment"
     try:
+        out.mkdir(parents=True, exist_ok=False)
         for relative, data in documents.items():
             target = experiment / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -404,6 +411,8 @@ def write_fixture(
             encoding="utf-8",
             newline="\n",
         )
+    except FileExistsError:
+        raise FixtureError(f"output path already exists: {out}") from None
     except OSError as exc:
         raise FixtureError(f"cannot write fixture under {out}: {exc}") from None
     return out
