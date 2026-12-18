@@ -24,7 +24,7 @@ from . import authoring
 from .checks.files import _is_absolute, _read_snapshot_parts, _targeted_parts
 from .checks.results import MAX_JSON_BYTES, _MISSING, resolve_pointer, values_match
 from .locator_profiles import ProfileError, parse_json_document
-from .manifest import LoadedManifest, artifact_to_dict, validate_manifest
+from .manifest import LoadedManifest, artifact_to_dict, dump_raw, validate_manifest
 from .models import Artifact, is_own_file
 
 BATCH_FORMAT = "runevidence-author-batch-v1"
@@ -893,6 +893,12 @@ def _plan_batch(
             authoring._validate_run_selectors(working, entry["id"])
         except authoring.AuthoringError as exc:
             raise BatchAuthoringError(str(exc)) from None
+    try:
+        dump_raw(working).encode("utf-8")
+    except (UnicodeEncodeError, TypeError, ValueError, RecursionError) as exc:
+        raise BatchAuthoringError(
+            f"the batch cannot be written as UTF-8 manifest text: {exc}"
+        ) from None
 
     return BatchPlan(
         raw=working,

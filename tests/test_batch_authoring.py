@@ -681,3 +681,16 @@ def test_batch_relationship_sort_distinguishes_null_and_empty_note(tmp_path: Pat
     assert outputs[0] == outputs[1]
     assert b'"note": null' in outputs[0]
     assert b'"note": ""' in outputs[0]
+
+def test_batch_refuses_unencodable_surrogate_before_backup(tmp_path: Path, capsys):
+    root = make_root(tmp_path)
+    before = (root / MANIFEST).read_bytes()
+    batch = {"runs": [{"id": "new", "name": "new", "metadata": {"text": "\ud800"}}]}
+    path = write_batch(root, batch)
+    for extra in (["--dry-run", "--json"], ["--json"]):
+        assert main(["author-batch", str(root), "--file", path, *extra]) == 2
+        data = json.loads(capsys.readouterr().out)
+        assert data["ok"] is False
+        assert "UTF-8" in data["error"]
+        assert (root / MANIFEST).read_bytes() == before
+        assert not (root / (MANIFEST + ".bak")).exists()
