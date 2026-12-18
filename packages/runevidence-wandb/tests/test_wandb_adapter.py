@@ -12,6 +12,7 @@ pytest.importorskip("runevidence_wandb")
 from runevidence.adapters import AdapterError, available_adapters
 from runevidence.cli import main
 from runevidence_wandb import WandbAdapter
+import runevidence_wandb.adapter as wandb_adapter
 
 pytestmark = pytest.mark.skipif(
     not __import__("runevidence.checks.files", fromlist=["_dir_fd_supported"])._dir_fd_supported(),
@@ -44,6 +45,19 @@ def write_run(root: Path, name: str = "offline-run-1", *, root_summary: bool = F
             json.dumps({"loss": 0.4}), encoding="utf-8"
         )
     return folder
+
+
+def test_internal_read_returns_the_single_bytearray_buffer(tmp_path: Path):
+    """The protected read returns its bytearray directly without a bytes copy."""
+    root = tmp_path / "runs"
+    folder = write_run(root)
+    rel = folder.relative_to(root).as_posix() + "/files/wandb-summary.json"
+
+    data, reason = wandb_adapter._read(root, rel)
+
+    assert reason is None
+    assert type(data) is bytearray
+    assert json.loads(data)["loss"] == 0.5
 
 
 def test_extract_records_run_params_metrics_and_artifacts(tmp_path: Path):

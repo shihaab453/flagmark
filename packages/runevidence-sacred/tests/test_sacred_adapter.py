@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("runevidence_sacred")
 
+import runevidence_sacred.adapter as sacred_adapter
 from runevidence.checks.files import _dir_fd_supported
 from runevidence.cli import main
 
@@ -61,6 +62,23 @@ def write_run(root: Path, run_id: str = "1", *, values=(1.0, 0.5)) -> Path:
     (folder / "cout.txt").write_text("hello\n", encoding="utf-8")
     (folder / "model.txt").write_text("weights\n", encoding="utf-8")
     return folder
+
+
+def test_summary_reads_keep_one_bytearray_buffer(tmp_path: Path, monkeypatch):
+    """The adapter parses the protected snapshot buffer without copying it."""
+    root = tmp_path / "runs"
+    write_run(root)
+    seen = []
+    real = sacred_adapter.parse_json_document
+
+    def capture(data):
+        seen.append(type(data))
+        return real(data)
+
+    monkeypatch.setattr(sacred_adapter, "parse_json_document", capture)
+    sacred_adapter._read_run(root, "1")
+
+    assert seen and all(kind is bytearray for kind in seen)
 
 
 def test_extract_records_runs_params_results_and_artifacts(tmp_path: Path, capsys):

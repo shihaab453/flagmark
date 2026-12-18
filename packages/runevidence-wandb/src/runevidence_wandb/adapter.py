@@ -224,14 +224,14 @@ def _owner(path: str, run_dirs: list[str]) -> Optional[str]:
     return None
 
 
-def _read(root: Path, rel: str):
+def _read(root: Path, rel: str) -> tuple[Optional[bytes | bytearray], Optional[str]]:
     parts = _parts_for(root, rel)
     read = _read_snapshot_parts(root, parts, cap=MAX_FILE_BYTES)
     if read.state == "over-cap":
         return None, "larger than the 50 MiB cap"
     if read.state != "ok" or read.snapshot is None or read.snapshot.data is None:
         return None, f"cannot be read safely ({read.state})"
-    return bytes(read.snapshot.data), None
+    return read.snapshot.data, None
 
 
 def _load_json(root: Path, rel: str, kind: str, *, optional: bool = False) -> Optional[dict]:
