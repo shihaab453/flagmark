@@ -77,6 +77,7 @@ def test_reads_a_regular_file_exactly(tmp_path: Path):
     (tmp_path / "metrics").write_bytes(b"1 0.5 1\n")
     data, state = read_bounded(tmp_path, "metrics")
     assert state == "ok"
+    assert type(data) is bytearray
     assert data == b"1 0.5 1\n"
 
 

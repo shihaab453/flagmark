@@ -188,7 +188,7 @@ class CsvNumberOverflow(CsvNumberError):
     """The text matches the grammar but exceeds exact/representable limits."""
 
 
-def _validate_utf8(data: bytes, start: int) -> None:
+def _validate_utf8(data: bytes | bytearray, start: int) -> None:
     """Validate whole-file UTF-8 incrementally in ``<= 1 MiB`` chunks.
 
     One leading BOM is caller-stripped through ``start``; an interior BOM is
@@ -212,7 +212,7 @@ def _validate_utf8(data: bytes, start: int) -> None:
             return
 
 
-def _scan_record(data: bytes, start: int) -> tuple[int, int, int]:
+def _scan_record(data: bytes | bytearray, start: int) -> tuple[int, int, int]:
     """Validate one record and return ``(next_position, field_count, record_end)``.
 
     ``record_end`` excludes the LF/CRLF terminator.  The scan walks structural
@@ -308,7 +308,7 @@ def _scan_record(data: bytes, start: int) -> tuple[int, int, int]:
     return next_position, fields, record_end
 
 
-def _field_slices(data: bytes, start: int, end: int):
+def _field_slices(data: bytes | bytearray, start: int, end: int):
     """Yield ``(raw_start, raw_end, quoted)`` for each field of one record.
 
     ``end`` excludes the terminator.  The record has already passed pass 1;
@@ -343,7 +343,7 @@ def _field_slices(data: bytes, start: int, end: int):
         position = closing + 1
 
 
-def _decode_bytes(raw: bytes) -> str:
+def _decode_bytes(raw: bytes | bytearray) -> str:
     """The one bounded decode helper: at most one record (1 MiB) of bytes.
 
     Whole-file UTF-8 validation is incremental in ``_validate_utf8``; every
@@ -359,7 +359,7 @@ def _decode_bytes(raw: bytes) -> str:
         raise CsvProfileError("invalid-utf8") from None
 
 
-def _decode_field(raw: bytes, quoted: bool) -> str:
+def _decode_field(raw: bytes | bytearray, quoted: bool) -> str:
     """Decode and unescape exactly one field."""
     if quoted:
         inner = raw[1:-1]
@@ -371,7 +371,7 @@ def _decode_field(raw: bytes, quoted: bool) -> str:
     return _decode_bytes(raw)
 
 
-def _decode_record(data: bytes, start: int, end: int) -> tuple[str, ...]:
+def _decode_record(data: bytes | bytearray, start: int, end: int) -> tuple[str, ...]:
     return tuple(
         _decode_field(data[field_start:field_end], quoted)
         for field_start, field_end, quoted in _field_slices(data, start, end)
