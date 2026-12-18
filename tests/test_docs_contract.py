@@ -298,11 +298,11 @@ def test_readme_has_the_six_front_door_elements_and_migration_note():
     assert "FAIL: 4 errors, 0 warnings (exit 1)" in README
     # 3. A pinned PyPI install, checkout alternative, prerequisite and published alpha note.
     assert "Python 3.10" in README
-    assert 'pip install "flagmark==0.2.0a1"' in README
+    assert 'pip install "flagmark==0.2.0a2"' in README
     assert "pip install ." in README
     assert "pip install ./packages/runevidence-mlflow" in README
     assert "flagmark" in README and "flagmark-*" in README
-    assert "0.2.0a1" in README
+    assert "0.2.0a2" in README
     assert "Published alpha distributions:" in README
     assert "are published on" in README
     lowered = README.lower()
@@ -349,18 +349,18 @@ def test_readme_has_the_six_front_door_elements_and_migration_note():
 
 
 def test_release_notes_and_migration_note_are_linked_and_draft_is_gone():
-    release_notes = REPO / "docs" / "release-notes-0.2.0a1.md"
+    release_notes = REPO / "docs" / "release-notes-0.2.0a2.md"
     migration = REPO / "docs" / "migration-to-flagmark.md"
-    assert release_notes.is_file(), "the 0.2.0a1 release notes page is missing"
+    assert release_notes.is_file(), "the 0.2.0a2 release notes page is missing"
     assert migration.is_file(), "the FlagMark migration note is missing"
-    assert "docs/release-notes-0.2.0a1.md" in README, (
+    assert "docs/release-notes-0.2.0a2.md" in README, (
         "the release notes page is not linked from README.md"
     )
     assert "docs/migration-to-flagmark.md" in README, (
         "the migration note is not linked from README.md"
     )
-    assert "release-notes-0.2.0a1.md" in CLI_REFERENCE, (
-        "the CLI reference does not link the 0.2.0a1 release notes"
+    assert "release-notes-0.2.0a2.md" in CLI_REFERENCE, (
+        "the CLI reference does not link the 0.2.0a2 release notes"
     )
     assert "migration-to-flagmark.md" in CLI_REFERENCE, (
         "the CLI reference does not link the migration note"
@@ -403,6 +403,7 @@ def test_public_markdown_relative_links_and_anchors_resolve():
         REPO / "docs" / "adapters.md",
         REPO / "docs" / "qualification.md",
         REPO / "docs" / "release-notes-0.2.0a1.md",
+        REPO / "docs" / "release-notes-0.2.0a2.md",
         REPO / "docs" / "migration-to-flagmark.md",
     ]
     heading_cache: dict[Path, set[str]] = {}

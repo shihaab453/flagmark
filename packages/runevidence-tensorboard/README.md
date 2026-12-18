@@ -13,11 +13,11 @@ google-crc32c are never imported, and no extra dependency is added.
 ## Install
 
 The core distribution `flagmark` and the adapter distribution
-`flagmark-tensorboard` are published on PyPI at `0.2.0a1`. Install both with
+`flagmark-tensorboard` are published on PyPI at `0.2.0a2`. Install both with
 explicit pins:
 
 ```
-pip install "flagmark==0.2.0a1" "flagmark-tensorboard==0.2.0a1"
+pip install "flagmark==0.2.0a2" "flagmark-tensorboard==0.2.0a2"
 flagmark experiment adapters        # should now list "tensorboard"
 ```
 
@@ -30,7 +30,7 @@ flagmark experiment adapters        # should now list "tensorboard"
 ```
 
 The adapter distribution is `flagmark-tensorboard` and requires
-`flagmark>=0.2.0a1,<0.3.0`: it needs the schema 0.5 models and the strict event
+`flagmark>=0.2.0a2,<0.3.0`: it needs the schema 0.5 models and the strict event
 reader, and stays within the same minor release while core is pre-1.0.
 Installing both local paths lets pip satisfy this requirement from your clone.
 If core in that range is already installed,

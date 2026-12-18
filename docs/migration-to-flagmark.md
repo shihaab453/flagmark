@@ -46,12 +46,12 @@ codes are unchanged.
   `runevidence` command, and `flagmark workspace <args...>` delegates to
   `rungraph`. The scope is always explicit; there is no combined
   `flagmark validate` or `flagmark report` command. `flagmark --version` prints
-  `flagmark 0.2.0a1`, and `flagmark --help` explains the two scopes.
+  `flagmark 0.2.0a2`, and `flagmark --help` explains the two scopes.
 - **Distribution names.** The core distribution is `flagmark` and the seven
   adapter distributions are `flagmark-hydra`, `flagmark-mlflow`,
   `flagmark-tensorboard`, `flagmark-sacred`, `flagmark-keras`,
-  `flagmark-lightning` and `flagmark-wandb`, all at version `0.2.0a1`. Each
-  adapter requires `flagmark>=0.2.0a1,<0.3.0` and no adapter requires the old
+  `flagmark-lightning` and `flagmark-wandb`, all at version `0.2.0a2`. Each
+  adapter requires `flagmark>=0.2.0a2,<0.3.0` and no adapter requires the old
   `runevidence` distribution.
 - **New README.** The README is now a short FlagMark front door with a working
   checkout install, a mismatch demonstration and links to the long-form
@@ -77,7 +77,7 @@ source .venv/bin/activate    # Windows: .venv\Scripts\Activate.ps1
 Install the published release from PyPI with explicit version pins:
 
 ```bash
-pip install "flagmark==0.2.0a1"
+pip install "flagmark==0.2.0a2"
 flagmark --version
 ```
 
@@ -104,18 +104,18 @@ installing the new `flagmark-*` adapters.
 ## Installing adapters
 
 Adapters are separate packages, published on PyPI as `flagmark-<tool>` at
-`0.2.0a1`. Install each new adapter alongside the pinned core in a clean
+`0.2.0a2`. Install each new adapter alongside the pinned core in a clean
 environment, or uninstall the old `runevidence` and `runevidence-*`
 distributions first:
 
 ```bash
-pip install "flagmark==0.2.0a1" "flagmark-hydra==0.2.0a1"
-pip install "flagmark==0.2.0a1" "flagmark-mlflow==0.2.0a1"
-pip install "flagmark==0.2.0a1" "flagmark-tensorboard==0.2.0a1"
-pip install "flagmark==0.2.0a1" "flagmark-sacred==0.2.0a1"
-pip install "flagmark==0.2.0a1" "flagmark-keras==0.2.0a1"
-pip install "flagmark==0.2.0a1" "flagmark-lightning==0.2.0a1"
-pip install "flagmark==0.2.0a1" "flagmark-wandb==0.2.0a1"
+pip install "flagmark==0.2.0a2" "flagmark-hydra==0.2.0a2"
+pip install "flagmark==0.2.0a2" "flagmark-mlflow==0.2.0a2"
+pip install "flagmark==0.2.0a2" "flagmark-tensorboard==0.2.0a2"
+pip install "flagmark==0.2.0a2" "flagmark-sacred==0.2.0a2"
+pip install "flagmark==0.2.0a2" "flagmark-keras==0.2.0a2"
+pip install "flagmark==0.2.0a2" "flagmark-lightning==0.2.0a2"
+pip install "flagmark==0.2.0a2" "flagmark-wandb==0.2.0a2"
 ```
 
 From a checkout, install core and one adapter together, for example:

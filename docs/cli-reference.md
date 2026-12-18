@@ -54,11 +54,11 @@ pip install "git+https://github.com/shihaab453/flagmark.git"
 ```
 
 FlagMark is licensed under [Apache-2.0](../LICENSE). Optional adapters are separate packages
-published on PyPI at `0.2.0a1` as `flagmark-<tool>` and also live in this repository.
+published on PyPI at `0.2.0a2` as `flagmark-<tool>` and also live in this repository.
 Install an adapter alongside the pinned core:
 
 ```bash
-pip install "flagmark==0.2.0a1" "flagmark-mlflow==0.2.0a1"
+pip install "flagmark==0.2.0a2" "flagmark-mlflow==0.2.0a2"
 ```
 
 From the repository root, install core and one adapter together:
@@ -863,7 +863,7 @@ Tests run offline in a few seconds. Contributions are welcome: see
 
 ## Related reference
 
-- [Release notes for 0.2.0a1](release-notes-0.2.0a1.md)
+- [Release notes for 0.2.0a2](release-notes-0.2.0a2.md)
 - [Migrating to FlagMark](migration-to-flagmark.md)
 - [Manifest and schema reference](manifest-and-schemas.md)
 - [Limits, platform behaviour and machine-readable output](limits-and-platform.md)

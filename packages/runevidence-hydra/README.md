@@ -11,10 +11,10 @@ Hydra left on disk. Its one extra dependency is PyYAML.
 ## Install
 
 The core distribution `flagmark` and the adapter distribution `flagmark-hydra`
-are published on PyPI at `0.2.0a1`. Install both with explicit pins:
+are published on PyPI at `0.2.0a2`. Install both with explicit pins:
 
 ```
-pip install "flagmark==0.2.0a1" "flagmark-hydra==0.2.0a1"
+pip install "flagmark==0.2.0a2" "flagmark-hydra==0.2.0a2"
 flagmark experiment adapters        # should now list "hydra"
 ```
 
@@ -27,7 +27,7 @@ flagmark experiment adapters        # should now list "hydra"
 ```
 
 The adapter distribution is `flagmark-hydra` and requires
-`flagmark>=0.2.0a1,<0.3.0`: it needs the updated core adapter API and stays
+`flagmark>=0.2.0a2,<0.3.0`: it needs the updated core adapter API and stays
 within the same minor release while core is pre-1.0. Installing both local
 paths lets pip satisfy this requirement from your clone. If core in that range
 is already installed, `pip install -e ./packages/runevidence-hydra` is

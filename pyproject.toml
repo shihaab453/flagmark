@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flagmark"
-version = "0.2.0a1"
+version = "0.2.0a2"
 description = "FlagMark: offline evidence checker for ML experiment folders: missing files, changed artifacts, and broken claim-to-result links."
 readme = "README.md"
 license = "Apache-2.0"

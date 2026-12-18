@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flagmark-hydra"
-version = "0.2.0a1"
+version = "0.2.0a2"
 description = "FlagMark adapter for experiment folders written by Hydra (outputs/, multirun/ and .hydra/)."
 readme = "README.md"
 license = "Apache-2.0"
@@ -21,7 +21,7 @@ classifiers = [
 ]
 # Reads Hydra's output files; Hydra itself is not needed. PyYAML is the only
 # addition, and Hydra installs already include it.
-dependencies = ["flagmark>=0.2.0a1,<0.3.0", "PyYAML>=6"]
+dependencies = ["flagmark>=0.2.0a2,<0.3.0", "PyYAML>=6"]
 
 [project.urls]
 Homepage = "https://github.com/shihaab453/flagmark"

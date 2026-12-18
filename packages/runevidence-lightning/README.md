@@ -10,11 +10,11 @@ lightning_logs/
 ```
 
 The core distribution `flagmark` and the adapter distribution
-`flagmark-lightning` are published on PyPI at `0.2.0a1`. Install both with
+`flagmark-lightning` are published on PyPI at `0.2.0a2`. Install both with
 explicit pins:
 
 ```bash
-pip install "flagmark==0.2.0a1" "flagmark-lightning==0.2.0a1"
+pip install "flagmark==0.2.0a2" "flagmark-lightning==0.2.0a2"
 ```
 
 Or from the root of a clone of this repository, install core and the adapter
@@ -27,7 +27,7 @@ flagmark experiment validate lightning_logs/
 ```
 
 The adapter distribution is `flagmark-lightning` and requires
-`flagmark>=0.2.0a1,<0.3.0`. For a regular local install, install the local
+`flagmark>=0.2.0a2,<0.3.0`. For a regular local install, install the local
 core first, then the adapter: `pip install .` and
 `pip install ./packages/runevidence-lightning`. The legacy `runevidence init`
 and `runevidence validate` commands remain supported with the same arguments
