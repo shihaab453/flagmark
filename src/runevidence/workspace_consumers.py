@@ -464,32 +464,97 @@ def _latest_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     Ties at the highest step are all kept, so the matrix still reports them as
     ambiguous instead of choosing silently.
     """
-    grouped: dict[tuple[str, str, str], list[tuple[Optional[int], dict[str, Any]]]] = {}
+    if not rows:
+        return rows
+    seen_members: set[str] = set()
+    previous_member: Any = object()
+    contiguous = True
     for row in rows:
-        base, step = split_step_name(row["name"])
-        grouped.setdefault((row["member"], row["run"], base), []).append((step, row))
-    keep: set[tuple[str, str, str, str]] = set()
-    for (member, run, base), items in grouped.items():
-        steps = [step for step, _ in items if step is not None]
-        if steps:
-            highest = max(steps)
-            chosen = [row for step, row in items if step == highest]
-        else:
-            chosen = [row for _, row in items]
-        for row in chosen:
-            keep.add((member, run, base, row["result"]))
-    selected: list[dict[str, Any]] = []
-    for row in rows:
-        base, step = split_step_name(row["name"])
-        if (row["member"], row["run"], base, row["result"]) not in keep:
-            continue
-        latest = dict(row)
-        latest["name"] = base
-        latest["result_name"] = row["name"]
-        if step is not None:
-            latest["step"] = step
-        selected.append(latest)
-    return selected
+        member = row["member"]
+        if member != previous_member:
+            if member in seen_members:
+                contiguous = False
+                break
+            seen_members.add(member)
+            previous_member = member
+    if not contiguous:
+        grouped: dict[tuple[str, str, str], list[tuple[Optional[int], dict[str, Any]]]] = {}
+        for row in rows:
+            base, step = split_step_name(row["name"])
+            grouped.setdefault((row["member"], row["run"], base), []).append((step, row))
+        keep: set[tuple[str, str, str, str]] = set()
+        for (member, run, base), items in grouped.items():
+            steps = [step for step, _ in items if step is not None]
+            if steps:
+                highest = max(steps)
+                chosen = [row for step, row in items if step == highest]
+            else:
+                chosen = [row for _, row in items]
+            for row in chosen:
+                keep.add((member, run, base, row["result"]))
+        selected: list[dict[str, Any]] = []
+        for row in rows:
+            base, step = split_step_name(row["name"])
+            if (row["member"], row["run"], base, row["result"]) not in keep:
+                continue
+            latest = dict(row)
+            latest["name"] = base
+            latest["result_name"] = row["name"]
+            if step is not None:
+                latest["step"] = step
+            selected.append(latest)
+        return selected
+    write = 0
+    index = 0
+    total = len(rows)
+    while index < total:
+        member_id = rows[index]["member"]
+        end = index + 1
+        while end < total and rows[end]["member"] == member_id:
+            end += 1
+        groups: dict[tuple[str, str], list[Any]] = {}
+        for position in range(index, end):
+            row = rows[position]
+            base, step = split_step_name(row["name"])
+            key = (row["run"], base)
+            state = groups.get(key)
+            if state is None:
+                if step is None:
+                    groups[key] = [False, None, {row["result"]}]
+                else:
+                    groups[key] = [True, step, {row["result"]}]
+                continue
+            if state[0]:
+                if step is not None:
+                    if step > state[1]:
+                        state[1] = step
+                        state[2] = {row["result"]}
+                    elif step == state[1]:
+                        state[2].add(row["result"])
+            else:
+                if step is None:
+                    state[2].add(row["result"])
+                else:
+                    state[0] = True
+                    state[1] = step
+                    state[2] = {row["result"]}
+        for position in range(index, end):
+            row = rows[position]
+            base, step = split_step_name(row["name"])
+            state = groups.get((row["run"], base))
+            if state is None or row["result"] not in state[2]:
+                continue
+            original = row["name"]
+            row["name"] = base
+            row["result_name"] = original
+            if step is not None:
+                row["step"] = step
+            rows[write] = row
+            write += 1
+        del groups
+        index = end
+    del rows[write:]
+    return rows
 
 
 def _manifest_rows(member_id: str, result) -> dict[str, Any]:
