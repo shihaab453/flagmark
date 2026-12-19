@@ -107,7 +107,7 @@ class _BrokenStdout:
 
     def fileno(self) -> int:
         if self._fileno is None:
-            raise ValueError("no fileno")
+            self._fileno = os.open(os.devnull, os.O_WRONLY)
         return self._fileno
 
     def isatty(self) -> bool:
@@ -115,6 +115,10 @@ class _BrokenStdout:
 
     def close(self) -> None:
         self.closed = True
+        if self._fileno is not None:
+            fd = self._fileno
+            self._fileno = None
+            os.close(fd)
 
     def reconfigure(self, **kwargs) -> None:
         pass
