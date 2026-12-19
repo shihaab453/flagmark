@@ -517,8 +517,8 @@ The family also includes the five report --baseline 250-member rows and the 1,00
 completion added by the streamed report --baseline feature. Every row is scale-marked. The
 rows behind the guard are skipped
 unless `RUNEVIDENCE_SCALE_FULL_SET=1` is set;
-every measurement row among them is record-only for memory except the five admitted 250-member route
-cells below, and the remaining node asserts the RFC 7.2 band formula and measures nothing. A
+every measurement row among them is record-only for memory except the five admitted route cells
+below, and the remaining node asserts the RFC 7.2 band formula and measures nothing. A
 measurement row never calls `_assert_report` and never reads `PEAK_BUDGET_MB` or `RATIO_BUDGET`, so
 no full-set row asserts the 300 MiB peak budget or a ratio bound. The 1,000-member completion's
 one peak-shaped assertion is an address-space ceiling equal to the child's `RLIMIT_AS`, not the
@@ -551,14 +551,18 @@ The fixtures are:
   results and `member-00001` holds a minimal manifest.
 - **small failed/duplicate**: 5 members, one invalid, one with duplicate ids, one with empty
   collections and two readable.
-- **controls and baseline set**: one member, `members: []`, the zero-byte document, and the five
-  `report --baseline` variants (identical, changed, re-keyed, re-pathed, baseline-missing).
+- **controls and baseline set**: one member, `members: []`, the zero-byte document, the five
+  `report --baseline` variants (identical, changed, re-keyed, re-pathed, baseline-missing), the
+  five `report --baseline` 250-member variants, and the 1,000-member baseline completion
+  (identical baseline).
 
 The 1,000-member route rows and the seven marginal phase arms use a 900 s preparation budget and a
-300 s operation deadline; the 100-member detail control keeps the 900 s preparation budget with a
-120 s operation deadline, and the 250-member, small failed/duplicate, rich-object, near-cap and
-control rows use a 120 s operation deadline, except the five `report --baseline` 250-member rows,
-which use a 300 s preparation budget and a 300 s operation deadline. A child that hits its deadline
+300 s operation deadline; the 250-member route rows use a 900 s preparation budget and a 120 s
+operation deadline; the 100-member detail control keeps the 900 s preparation budget with a 120 s
+operation deadline; and the small failed/duplicate, rich-object, near-cap, control and five-member
+baseline rows use a 120 s preparation budget and a 120 s operation deadline, except the five
+`report --baseline` 250-member rows, which use a 300 s preparation budget and a 300 s operation
+deadline. A child that hits its deadline
 fails the row, never skips. The head rows in the band series are head-only; the base comparator is
 a separate opt-in arm (`RUNEVIDENCE_SCALE_FULL_SET_BASE=1`) that ran at `c699c12` through the
 `21c4688` harness. The RFC section 2 figures remain indicative one-run numbers, not a 1,000-member
@@ -673,9 +677,9 @@ remains a residual.
 Both trees ran on the same host, Linux 6.8.0-117-generic with 4 vCPU, 8,130,932 KiB MemTotal and
 CPython 3.12.3. The head and base memory sessions were separate; byte parity was measured in the same
 session at the same absolute fixture path. `tracemalloc` was on, so every figure is instrumented with
-the recorded about 2.1x memory and 6.5x time inflation. The 250 heavy rows use a 900 s preparation
-budget and a 120 s operation deadline; the 1,000 rows use 900 s and 300 s; the near-cap, rich-object
-and control rows use 120 s and 120 s. Each row is one fresh child with `VmHWM` reset through
+the recorded about 2.1x memory and 6.5x time inflation. The 250 base-arm heavy rows use a 900 s
+preparation budget and a 120 s operation deadline; the 1,000 base-arm rows use 900 s and 300 s;
+the near-cap, rich-object and control rows use 120 s and 120 s. Each row is one fresh child with `VmHWM` reset through
 `/proc/self/clear_refs` and a 512 KiB reset tolerance.
 
 The base arm record's tree field is `7820c8c`, and `git diff --stat 7820c8c..21c4688 -- src packages`
@@ -875,7 +879,7 @@ distinct from the scale and operation deadlines. The measured slowest test step
 is 672 s and the slowest job about 775 s, leaving about 725 s of the 1,500 s
 limit. The 120 s Ubuntu and 180 s Windows design targets and the advisory
 80-minute job are unchanged.
-The last Python 3.10 run recorded a 775.59 s test step, also inside the 1,500 s
+The Python 3.10 run recorded here had a 775.59 s test step, also inside the 1,500 s
 limit.
 
 ## 9. Known observations
