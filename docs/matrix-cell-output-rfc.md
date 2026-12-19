@@ -8,7 +8,9 @@ amended by that RFC. Workspace latest-row grouping is specified by
 [`docs/matrix-latest-streamed-rfc.md`](matrix-latest-streamed-rfc.md); the
 private latest-selection implementation and latest peak statements in
 sections 4.2, 7 and 8.3 are amended by that RFC while the latest rules and
-public cell contract remain as described. Public `matrix_data`,
+public cell contract remain as described. Single-manifest legacy matrix JSON streaming is specified by
+[`docs/run-matrix-json-streamed-rfc.md`](run-matrix-json-streamed-rfc.md);
+the legacy residual pointer in section 9 is amended by that RFC. Public `matrix_data`,
 `_matrix_streamed`, `_matrix_envelope`, the JSON route, dense retained rows,
 latest/eager residuals and legacy single-manifest matrix below remain as
 described. Nothing in this document
@@ -822,7 +824,9 @@ two-pass read or row-release design.
   records on one host with no bound.
 - Legacy single-manifest `runevidence matrix` and `flagmark experiment matrix`
   through `src/runevidence/run_matrix.py::metric_matrix`: out of scope and a
-  separate residual with its own envelope and cell contract.
+  separate residual with its own envelope and cell contract. Its JSON route
+  is specified by [`docs/run-matrix-json-streamed-rfc.md`](run-matrix-json-streamed-rfc.md);
+  legacy text remains unchanged.
 - Output bytes and cell count are unbounded by this unit; no output cap or
   refusal is added. A single large scalar token and the writer's list-contained
   newline-replace chunk copy remain accepted size limits.
