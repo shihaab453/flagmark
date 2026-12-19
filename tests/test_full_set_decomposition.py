@@ -767,6 +767,7 @@ class Scenario:
     head_parses: int | None = None
     head_documents: int | None = None
     head_projections: int | None = None
+    base_projections: int | None = None
     head_projection_rows: int | None = None
     target_reads: int | None = None
     target_parses: int | None = None
@@ -1029,17 +1030,17 @@ def _scenarios() -> list[Scenario]:
             )
         )
     # the streamed baseline edge shapes
-    for variant, reads, parses, documents, projections in (
-        ("added", 2, 2, 2, 0),
-        ("removed", 6, 6, 2, 0),
-        ("target-invalid", 2, 2, 2, 1),
-        ("two-to-one", 5, 5, 2, 4),
-        ("reordered", 6, 6, 2, 4),
-        ("format-only", 3, 3, 2, 2),
-        ("metadata-change", 3, 3, 2, 2),
-        ("document-error", 2, 2, 2, 0),
-        ("absent", 2, 2, 1, 0),
-        ("baseline-missing", 3, 3, 2, 1),
+    for variant, reads, parses, documents, projections, base_projections in (
+        ("added", 2, 2, 2, 1, 0),
+        ("removed", 6, 6, 2, 1, 0),
+        ("target-invalid", 2, 2, 2, 1, 1),
+        ("two-to-one", 5, 5, 2, 4, 4),
+        ("reordered", 6, 6, 2, 4, 4),
+        ("format-only", 3, 3, 2, 2, 2),
+        ("metadata-change", 3, 3, 2, 2, 2),
+        ("document-error", 2, 2, 2, 1, 0),
+        ("absent", 2, 2, 1, 1, 0),
+        ("baseline-missing", 3, 3, 2, 1, 1),
     ):
         rows.append(
             Scenario(
@@ -1055,6 +1056,7 @@ def _scenarios() -> list[Scenario]:
                 head_parses=parses,
                 head_documents=documents,
                 head_projections=projections,
+                base_projections=base_projections,
             )
         )
     # the four-object projection control: one target and one identical baseline
@@ -1343,7 +1345,12 @@ def test_head_rows_match_the_pinned_base(
         assert head.counts["document_reads"] == scenario.head_documents, scenario.name
     if scenario.head_projections is not None:
         assert head.counts["projection_calls"] == scenario.head_projections, scenario.name
-        assert base.counts["projection_calls"] == scenario.head_projections, scenario.name
+        expected_base = (
+            scenario.head_projections
+            if scenario.base_projections is None
+            else scenario.base_projections
+        )
+        assert base.counts["projection_calls"] == expected_base, scenario.name
     if scenario.head_projection_rows is not None:
         assert head.counts["projection_rows"] == scenario.head_projection_rows, scenario.name
         assert base.counts["projection_rows"] == scenario.head_projection_rows, scenario.name
@@ -2143,7 +2150,7 @@ def _baseline_failure_run(
 
 @pytest.mark.parametrize(
     "reversed_order,head_projections,base_projections",
-    [(False, 1, 1), (True, 3, 1)],
+    [(False, 2, 1), (True, 3, 1)],
     ids=["aligned", "reversed"],
 )
 def test_report_baseline_projection_failure_order(
@@ -2155,12 +2162,15 @@ def test_report_baseline_projection_failure_order(
 ):
     """Serialization ValueError parity on the aligned pair.
 
-    The aligned fixture keeps 1-versus-1 projection attempts. The reversed
-    fixture records a projection-attempt-order limitation, not an output
-    change: the streamed route attempts three projections because baseline
-    declaration order reaches the good pair first, while the delivered route
-    attempts one before the deep target raises. Both fail before the first
-    output byte, with the same exception and no envelope.
+    The compact target route builds target tokens eagerly from the first
+    parse, so the aligned fixture counts two target-projection attempts (the
+    deep target fails and is deferred, the other target succeeds) before the
+    baseline loop raises the deferred exception; the baseline never projects.
+    The reversed fixture keeps the target-order build of two tokens and adds
+    one baseline projection for the good baseline member reached first, three
+    attempts, while the delivered base attempts one before the deep target
+    raises. Projection counts are re-derived counters, not behavior: both fail
+    before the first output byte, with the same exception and no envelope.
     """
     fixture = _baseline_deep_fixture(reversed_order)
     head = _baseline_failure_run(fixture, tmp_path, "head", REPO)

@@ -1402,7 +1402,10 @@ def test_row_route_runs_payload_record_only(scale_fixtures, placement, route):
 # --- full-set decomposition (docs/full-set-decomposition-rfc.md) -----------
 #
 # Opt-in, record-only rows. Each row records baseline, peak, delta, wall time,
-# exit code, output bytes, counters and the eight phase stage marks. These rows
+# exit code, output bytes, counters and the route phase stage marks. The eight
+# base seams apply to the indexed routes; report-baseline already had a
+# second core mark and now adds the target stream mark, nine marks in total.
+# These rows
 # never call _assert_report and never read or compare PEAK_BUDGET_MB or
 # RATIO_BUDGET. The band below is the only admission test; the split is
 # diagnosis and can neither admit nor withdraw a route.
@@ -1559,8 +1562,8 @@ def _full_set_stages(
             ],
             "author": ["core", "before_emit", "after_emit"],
             "report-baseline": [
-                "core", "graph", "check", "state", "core", "projection",
-                "before_emit", "after_emit",
+                "core", "stream", "graph", "check", "state", "core",
+                "projection", "before_emit", "after_emit",
             ],
         }
         return mapping[route]

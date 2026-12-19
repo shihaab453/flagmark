@@ -191,8 +191,19 @@ def _failed_index(item: "LoadedMember", error: Optional[str]) -> _MemberIndex:
     )
 
 
-def _streamed_indexes(root: Path, members: dict[str, "LoadedMember"]):
-    """Yield one index per resolved member, releasing each model in turn."""
+def _streamed_indexes(
+    root: Path,
+    members: dict[str, "LoadedMember"],
+    *,
+    target_states: Optional[dict] = None,
+    state_factory=None,
+):
+    """Yield one index per resolved member, releasing each model in turn.
+
+    When ``target_states`` is given, the baseline report route also collects
+    one compact comparison state per member from the same first parse. Every
+    other route leaves both arguments unset and pays no state work.
+    """
     from .manifest import ManifestLoadError, parse_manifest_source
     from .workspace import read_member_manifest
 
@@ -203,17 +214,32 @@ def _streamed_indexes(root: Path, members: dict[str, "LoadedMember"]):
             manifest = parse_manifest_source(item.manifest_path, source).manifest
         except (ManifestLoadError, OSError, ValueError) as exc:
             source = None
+            if target_states is not None:
+                target_states[item.member.id] = state_factory(None)
             yield item, _failed_index(item, str(exc))
             continue
         index = _member_index(item, manifest, digest)
+        if target_states is not None:
+            target_states[item.member.id] = state_factory(manifest)
         yield item, index
         del manifest, source, digest
 
 
-def _index_members(root: Path, members: dict[str, "LoadedMember"]) -> dict[str, _MemberIndex]:
+def _index_members(
+    root: Path,
+    members: dict[str, "LoadedMember"],
+    *,
+    target_states: Optional[dict] = None,
+    state_factory=None,
+) -> dict[str, _MemberIndex]:
     """Collect the streamed indexes; retain indexes, never models."""
     indexes: dict[str, _MemberIndex] = {}
-    for item, index in _streamed_indexes(root, members):
+    for item, index in _streamed_indexes(
+        root,
+        members,
+        target_states=target_states,
+        state_factory=state_factory,
+    ):
         indexes[item.member.id] = index
         del item, index
     return indexes
