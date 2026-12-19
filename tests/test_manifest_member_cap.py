@@ -241,6 +241,15 @@ def test_small_cap_discover_and_init_boundary_routes(tmp_path: Path, monkeypatch
         baseline.append((args, code, output.replace(str(root), "<root>"), doc))
     _clean(root)
 
+    over = _single_member(tmp_path / "refused", cap + 1)
+    _clean(over)
+    base_force_code, base_force_out = _run(
+        workspace_main, ["init", "--force", str(over)]
+    )
+    base_force_doc = (over / "rungraph.json").read_bytes()
+    assert base_force_code == 0
+    _clean(over)
+
     _set_caps(monkeypatch, cap)
     capped = []
     for args in _routes(root):
@@ -250,15 +259,6 @@ def test_small_cap_discover_and_init_boundary_routes(tmp_path: Path, monkeypatch
         capped.append((args, code, output.replace(str(root), "<root>"), doc))
     assert capped == baseline
 
-    over = _single_member(tmp_path / "refused", cap + 1)
-    _clean(over)
-    base_force_code, base_force_out = _run(
-        workspace_main, ["init", "--force", str(over)]
-    )
-    base_force_doc = (over / "rungraph.json").read_bytes()
-    assert base_force_code == 0
-    _clean(over)
-    _set_caps(monkeypatch, cap)
     for args in _routes(over):
         _clean(over)
         code, output = _run(workspace_main, args)
@@ -450,7 +450,7 @@ def test_committed_manifest_fixtures_are_within_cap():
             continue
         checked += 1
         assert path.stat().st_size <= limit, path
-    assert checked >= 0
+    assert checked > 0
 
 
 def test_small_cap_symlink_over_cap_member_uses_resolved_name(

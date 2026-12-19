@@ -253,7 +253,7 @@ def _collected_owned_ids():
 
 def test_registry_matches_the_collected_pin_ids():
     all_ids, owned = _collected_owned_ids()
-    assert len(all_ids) == 229
+    assert len(all_ids) == 230
     assert _registry_problems(owned, guard.PIN) == []
     assert len(guard.PIN) == 65
     scale = [nodeid for nodeid in guard.PIN if nodeid.startswith("tests/test_scale_memory.py")]
