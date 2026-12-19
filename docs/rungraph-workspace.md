@@ -382,6 +382,10 @@ bound is claimed.
 manifest at a time instead of retaining the full manifest set, so the initial member load is
 streamed. Workspace `matrix --text` streams cell lines from the shared generator as specified
 by `docs/matrix-text-streamed-rfc.md`, leaving dense retained rows as a measured residual.
+Workspace `matrix --latest` groups latest rows in place through the shared row seam as specified
+by `docs/matrix-latest-streamed-rfc.md`; its confirmation dense latest peaks are 34.055 MiB JSON
+and 34.430 MiB text on one Linux host, with dense retained rows still a residual and no claim
+extended.
 `stats`, `leaderboard` and `compare` carry measured reduction rows as three-run medians on one
 Linux host, not bounds; plain `runs`, `matrix` and both `runs --metadata` emitters are unclaimed
 and record-only. The completed output, ordering, errors, exit codes and JSON are unchanged; after
