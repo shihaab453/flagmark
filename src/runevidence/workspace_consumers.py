@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import itertools
 import json
 import math
 import sys
@@ -378,10 +380,39 @@ def report_data(
     directory_artifacts: bool = False,
     baseline_root=None,
 ) -> dict[str, Any]:
-    baseline = baseline_diff(loaded, baseline_root) if baseline_root is not None else None
+    views = _model_views(loaded)
+    baseline = None
+    if baseline_root is not None:
+        baseline = _baseline_diff_core(
+            loaded.document, views, _model_target_states(loaded), baseline_root
+        )
     return _report_data_core(
         loaded.document,
-        _model_views(loaded),
+        views,
+        graph,
+        states,
+        checks,
+        directory_artifacts=directory_artifacts,
+        baseline=baseline,
+    )
+
+
+def _report_baseline_data(
+    document,
+    views: dict[str, _MemberView],
+    target_states: dict[str, "_TargetState"],
+    graph: Graph,
+    states: list[ClaimState],
+    checks: dict[str, Any],
+    *,
+    directory_artifacts: bool = False,
+    baseline_root,
+) -> dict[str, Any]:
+    """The baseline report core over the indexed views and compact target state."""
+    baseline = _baseline_diff_core(document, views, target_states, baseline_root)
+    return _report_data_core(
+        document,
+        views,
         graph,
         states,
         checks,
@@ -848,7 +879,132 @@ def _by_key(items: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]
     return {(item["kind"], item["id"]): item["data"] for item in items}
 
 
-def baseline_diff(loaded: LoadedWorkspace, baseline_root) -> dict[str, Any]:
+_NAN_TOKEN = itertools.count()
+
+
+def _canonical_token_bytes(value: Any) -> bytes:
+    """Canonical bytes for one model_dump(mode='json') value.
+
+    Equal values produce equal bytes: bool, int and finite float normalize to
+    exact reduced rationals; -0.0 normalizes to 0/1; dict keys sort by their
+    canonical bytes so key order is ignored; list and tuple keep their own
+    tags and order. The parser's shared ``math.nan`` object gets one fixed
+    tag because Python's dict equality identity shortcut treats two parsed
+    legacy NaN values as equal; any other NaN object is non-reflexive and gets
+    a unique marker. Strings encode with surrogatepass so lone surrogates
+    from JSON escapes stay distinct and do not raise UnicodeEncodeError.
+    """
+    if value is None:
+        return b"N"
+    if isinstance(value, bool):
+        value = int(value)
+    if isinstance(value, int):
+        return b"R" + str(value).encode("ascii") + b"/1;"
+    if isinstance(value, float):
+        if math.isnan(value):
+            if value is math.nan:
+                return b"Zshared;"
+            return b"Z" + str(next(_NAN_TOKEN)).encode("ascii") + b";"
+        if math.isinf(value):
+            return b"I+" if value > 0 else b"I-"
+        numerator, denominator = value.as_integer_ratio()
+        return (
+            b"R"
+            + str(numerator).encode("ascii")
+            + b"/"
+            + str(denominator).encode("ascii")
+            + b";"
+        )
+    if isinstance(value, str):
+        data = value.encode("utf-8", "surrogatepass")
+        return b"S" + str(len(data)).encode("ascii") + b":" + data + b";"
+    if isinstance(value, (bytes, bytearray)):
+        data = bytes(value)
+        return b"B" + str(len(data)).encode("ascii") + b":" + data + b";"
+    if isinstance(value, list):
+        parts = [b"L" + str(len(value)).encode("ascii") + b":"]
+        parts.extend(_canonical_token_bytes(item) for item in value)
+        parts.append(b"E")
+        return b"".join(parts)
+    if isinstance(value, tuple):
+        parts = [b"T" + str(len(value)).encode("ascii") + b":"]
+        parts.extend(_canonical_token_bytes(item) for item in value)
+        parts.append(b"E")
+        return b"".join(parts)
+    if isinstance(value, dict):
+        items = []
+        for key, item in value.items():
+            key_bytes = _canonical_token_bytes(key)
+            value_bytes = _canonical_token_bytes(item)
+            items.append((key_bytes, value_bytes))
+        items.sort(key=lambda item: item[0])
+        parts = [b"D" + str(len(items)).encode("ascii") + b":"]
+        for key_bytes, value_bytes in items:
+            parts.append(str(len(key_bytes)).encode("ascii") + b":" + key_bytes)
+            parts.append(str(len(value_bytes)).encode("ascii") + b":" + value_bytes)
+        parts.append(b"E")
+        return b"".join(parts)
+    raise TypeError(f"unsupported equality token value: {type(value).__name__}")
+
+
+def _equality_token(value: Any) -> bytes:
+    return hashlib.sha256(_canonical_token_bytes(value)).digest()
+
+
+def _token_map(rows: list[dict[str, Any]]) -> dict[tuple[str, str], bytes]:
+    tokens: dict[tuple[str, str], bytes] = {}
+    for row in rows:
+        tokens[(row["kind"], row["id"])] = _equality_token(row["data"])
+    return tokens
+
+
+class _TargetState:
+    """Compact target state for the baseline report route."""
+
+    __slots__ = ("schema_version", "exists", "tokens", "error")
+
+    def __init__(self, schema_version, exists, tokens, error) -> None:
+        self.schema_version = schema_version
+        self.exists = exists
+        self.tokens = tokens
+        self.error = error
+
+
+def _detach_exception(exc: Exception) -> Exception:
+    """Drop traceback and chaining frames so no target model stays alive."""
+    exc.__traceback__ = None
+    exc.__context__ = None
+    exc.__cause__ = None
+    return exc
+
+
+def _target_state(manifest) -> _TargetState:
+    """Build one member's compact target state from its first parsed model."""
+    if manifest is None:
+        return _TargetState(None, False, {}, None)
+    schema_version = manifest.schema_version
+    try:
+        tokens = _token_map(_projection(manifest))
+    except Exception as exc:
+        return _TargetState(schema_version, True, None, _detach_exception(exc))
+    return _TargetState(schema_version, True, tokens, None)
+
+
+def _model_target_states(loaded: LoadedWorkspace) -> dict[str, _TargetState]:
+    """The full-model adapter for direct report_data/baseline_diff callers."""
+    states: dict[str, _TargetState] = {}
+    for member_id, item in loaded.members.items():
+        states[member_id] = _target_state(item.manifest)
+    return states
+
+
+def _baseline_diff_core(
+    document,
+    views: dict[str, _MemberView],
+    target_states: dict[str, _TargetState],
+    baseline_root,
+) -> dict[str, Any]:
+    """One comparison body over compact target state and streamed baseline."""
     from pathlib import Path
 
     from . import workspace as _workspace_module
@@ -872,69 +1028,70 @@ def baseline_diff(loaded: LoadedWorkspace, baseline_root) -> dict[str, Any]:
     # The match plan is built in target order before any baseline member read.
     targets_for_base: dict[str, list[str]] = {}
     rows: dict[str, dict[str, Any]] = {}
-    for member_id, item in loaded.members.items():
-        baseline_member = base_by_id.get(member_id) or base_by_path.get(item.member.path)
+    for member_id, view in views.items():
+        baseline_member = base_by_id.get(member_id) or base_by_path.get(view.path)
         if baseline_member is None:
             rows[member_id] = {"id": member_id, "status": "added"}
             continue
         targets_for_base.setdefault(baseline_member.id, []).append(member_id)
     # One baseline member is read, parsed, projected and compared at a time,
-    # in baseline declaration order. The target projection comes from the
-    # target set that stays live on ``loaded``.
+    # in baseline declaration order. The target side is the compact token map
+    # collected from the target's first parse.
     parsed: set[str] = set()
     for base_item, base_manifest in _streamed_manifests(base_root, base_members):
         base_id = base_item.member.id
         parsed.add(base_id)
         for member_id in targets_for_base.get(base_id, ()):
-            item = loaded.members[member_id]
+            view = views[member_id]
+            state = target_states[member_id]
             baseline_member = base_by_id[base_id]
             status = "unchanged"
             if baseline_member.id != member_id:
                 status = "re-keyed"
-            elif baseline_member.path != item.member.path:
+            elif baseline_member.path != view.path:
                 status = "re-pathed"
-            current = _projection(item.manifest) if item.manifest else []
-            previous = _projection(base_manifest)
-            before = _by_key(previous)
-            after = _by_key(current)
+            if state.error is not None:
+                raise state.error
+            before = _token_map(_projection(base_manifest))
+            after = state.tokens
             rows[member_id] = {
                 "id": member_id,
                 "status": status,
                 "schema_changed": base_manifest.schema_version
-                != (item.manifest.schema_version if item.manifest else None),
+                != state.schema_version,
                 "added": [key for key in after if key not in before],
                 "removed": [key for key in before if key not in after],
                 "changed": [
                     key for key in after if key in before and before[key] != after[key]
                 ],
             }
-            del current, previous, before, after
+            del before, after
         # The generator drops its own binding on the next request; the consumer
         # binding is dropped here so no baseline model survives the match.
         del base_manifest, base_item
-    # A matched baseline member that never parsed is ``baseline-missing``. The
-    # delivered route projects the target before it learns the baseline failed,
-    # so keep that projection count without keeping the rows.
+    # A matched baseline member that never parsed is ``baseline-missing``.
+    # A deferred target serialization exception is raised at the point the
+    # delivered route projects that target here; successful target tokens were
+    # already taken from the first parse and need no second projection.
     for base_id, target_ids in targets_for_base.items():
         if base_id in parsed:
             continue
         for member_id in target_ids:
-            item = loaded.members[member_id]
-            if item.manifest:
-                current = _projection(item.manifest)
-                del current
+            state = target_states[member_id]
+            if state.error is not None:
+                raise state.error
             rows[member_id] = {"id": member_id, "status": "baseline-missing"}
-    members = [rows[member_id] for member_id in loaded.members]
+    members = [rows[member_id] for member_id in views]
     removed = [
-        member.id for member in (base_doc.members if base_doc else []) if member.id not in loaded.members
+        member.id for member in (base_doc.members if base_doc else []) if member.id not in views
     ]
     claims_before = {claim.id: claim.model_dump(mode="json") for claim in (base_doc.claims if base_doc else [])}
-    claims_after = {claim.id: claim.model_dump(mode="json") for claim in loaded.document.claims}
+    claims_after = {claim.id: claim.model_dump(mode="json") for claim in document.claims}
     relationships_before = {
         item.id: item.model_dump(mode="json") for item in (base_doc.relationships if base_doc else [])
     }
     relationships_after = {
-        item.id: item.model_dump(mode="json") for item in loaded.document.relationships
+        item.id: item.model_dump(mode="json") for item in document.relationships
     }
     return {
         "members": members,
@@ -950,6 +1107,13 @@ def baseline_diff(loaded: LoadedWorkspace, baseline_root) -> dict[str, Any]:
             "changed": sorted(key for key in relationships_after if key in relationships_before and relationships_after[key] != relationships_before[key]),
         },
     }
+
+
+def baseline_diff(loaded: LoadedWorkspace, baseline_root) -> dict[str, Any]:
+    views = _model_views(loaded)
+    return _baseline_diff_core(
+        loaded.document, views, _model_target_states(loaded), baseline_root
+    )
 
 
 def _stats_envelope(

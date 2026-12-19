@@ -21,6 +21,7 @@ from .workspace import (
     Workspace,
     WorkspaceError,
     _indexed_loaded,
+    _indexed_loaded_baseline,
     _load_workspace_core,
     _refuse_oversized_document,
     apply_patch,
@@ -36,6 +37,7 @@ from .workspace_consumers import (
     _leaderboard_streamed,
     _matrix_json_stream,
     _matrix_streamed,
+    _report_baseline_data,
     _report_data_core,
     _report_text,
     _runs_json_stream,
@@ -257,6 +259,19 @@ def _report_phases(args: argparse.Namespace):
     return _index_phases(args)
 
 
+def _report_baseline_phases(args: argparse.Namespace):
+    """Indexed phases plus the baseline route's compact target state."""
+    loaded, indexes, target_states = _indexed_loaded_baseline(Path(args.root))
+    graph = _build_graph_core(loaded.document, indexes)
+    checks = _run_member_checks_core(
+        loaded.root, indexes, directory_artifacts=getattr(args, "directory_artifacts", False)
+    )
+    states = _claim_states_core(
+        loaded.document, indexes, graph, checks["findings"], checks.get("failed", frozenset())
+    )
+    return loaded, indexes, target_states, graph, checks, states
+
+
 def _impact_phases(args: argparse.Namespace):
     return _index_phases(args)
 
@@ -420,11 +435,11 @@ def cmd_report(args: argparse.Namespace) -> int:
                 directory_artifacts=args.directory_artifacts,
             )
         else:
-            # The target set stays live on the delivered model path; the
-            # baseline members stream one at a time inside baseline_diff.
-            loaded, graph, checks, states = _loaded(args)
-            data = report_data(
-                loaded, graph, states, checks,
+            # The target uses the indexed single pass with compact comparison
+            # state; the baseline members stream one at a time.
+            loaded, indexes, target_states, graph, checks, states = _report_baseline_phases(args)
+            data = _report_baseline_data(
+                loaded.document, indexes, target_states, graph, states, checks,
                 directory_artifacts=args.directory_artifacts,
                 baseline_root=args.baseline,
             )

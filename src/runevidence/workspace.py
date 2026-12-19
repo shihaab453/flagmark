@@ -518,6 +518,30 @@ def _indexed_loaded(target: Path) -> tuple[LoadedWorkspace, dict]:
     )
 
 
+def _indexed_loaded_baseline(target: Path) -> tuple[LoadedWorkspace, dict, dict]:
+    """The indexed load plus the baseline route's compact target states.
+
+    The state side map is collected from the same first parse as the target
+    index; no other route calls this helper and no index field changes.
+    """
+    from ._workspace_index import _index_members
+    from .workspace_consumers import _target_state
+
+    root, path, document, members = _load_workspace_core(target)
+    target_states: dict = {}
+    indexes = _index_members(
+        root,
+        members,
+        target_states=target_states,
+        state_factory=_target_state,
+    )
+    return (
+        LoadedWorkspace(root=root, path=path, document=document, members=members),
+        indexes,
+        target_states,
+    )
+
+
 @dataclass
 class DiscoveredMember:
     path: str

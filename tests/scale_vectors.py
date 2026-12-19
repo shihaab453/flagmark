@@ -2196,10 +2196,12 @@ def _prepare_declared_probe(spec: dict[str, Any]) -> Plan:
 
 
 def _prepare_full_set(spec: dict[str, Any]) -> Plan:
-    """One full-set row with the eight phase seams and seven marginal arms.
+    """One full-set row with seven marginal arms and its phase seams.
 
-    The split is record-only: diagnosis, never an admission test. The seams are
-    test-side wrappers; no seam, flag or variable ships in ``src``.
+    Indexed routes record eight phase seams; report-baseline already had a
+    second ``core`` mark and adds the target ``stream`` mark, nine marks. The split is
+    record-only: diagnosis, never an admission test. The seams are test-side
+    wrappers; no seam, flag or variable ships in ``src``.
     """
     import tracemalloc
 
