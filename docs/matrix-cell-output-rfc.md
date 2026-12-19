@@ -4,9 +4,14 @@ Status: design proposal, documentation only. Superseding note (2026-12-19):
 workspace matrix text-mode streaming is specified by
 [`docs/matrix-text-streamed-rfc.md`](matrix-text-streamed-rfc.md); the
 text-mode remains-eager statements in sections 1, 4.2, 4.4, 5, 6, 7 and 9 are
-amended by that RFC. Public `matrix_data`, `_matrix_streamed`, `_matrix_envelope`, the
-JSON route, dense retained rows, latest/eager residuals and legacy
-single-manifest matrix below remain as described. Nothing in this document
+amended by that RFC. Workspace latest-row grouping is specified by
+[`docs/matrix-latest-streamed-rfc.md`](matrix-latest-streamed-rfc.md); the
+private latest-selection implementation and latest peak statements in
+sections 4.2, 7 and 8.3 are amended by that RFC while the latest rules and
+public cell contract remain as described. Public `matrix_data`,
+`_matrix_streamed`, `_matrix_envelope`, the JSON route, dense retained rows,
+latest/eager residuals and legacy single-manifest matrix below remain as
+described. Nothing in this document
 changes source, test, schema, adapter, database, release or authority. It is
 written against `main` at `05a94b3c5f3cd9eb432e41884adac1c0903cadd6` (`05a94b3c`,
 FlagMark `0.2.0a2` plus the merged runs JSON streaming unit and its shared
@@ -269,14 +274,16 @@ their existing signatures and return that dictionary. Public direct API
 behavior and its eager cell list cost remain; workspace text CLI streaming is
 specified by `docs/matrix-text-streamed-rfc.md`.
 
-Latest selection is unchanged. `_latest_rows` (`:395`) is called only from
-`_finalize_rows` (`:444`), which is applied once to the full row list before
-metric collection and grouping. `_latest_rows` groups by `(member, run, base
-name)` where `split_step_name` reads `<name> @ <step>`; the highest step wins,
-ties at the highest step keep every tied row so the matrix reports
+Latest selection rules are unchanged. `_latest_rows` (`:395`) is called only
+from `_finalize_rows` (`:444`), which is applied once to the full row list
+before metric collection and grouping. `_latest_rows` groups by `(member,
+run, base name)` where `split_step_name` reads `<name> @ <step>`; the highest
+step wins, ties at the highest step keep every tied row so the matrix reports
 `ambiguous`, unstepped rows fall back only when the group has no stepped row,
 step `0` is kept, and the `step` key is attached to latest rows only when the
-row had a step. `_matrix_cells` has no `_latest_rows` call.
+row had a step. `_matrix_cells` has no `_latest_rows` call. The private
+in-place latest-row grouping implementation is specified by
+[`docs/matrix-latest-streamed-rfc.md`](matrix-latest-streamed-rfc.md).
 
 ### 4.3 Prepared reads, declaration order and no second pass
 
@@ -638,7 +645,8 @@ Changed or added by this implementation:
    output string and CLI terms on sparse missing-heavy and dense value-heavy
    shapes with `latest=False`. Rows stay retained and are reported honestly,
    including that rows dominate the dense streamed route. No test or probe
-   asserts a memory bound; latest-specific peak memory is unmeasured and wall
+   asserts a memory bound; latest-specific peak memory was measured on a
+   prototype and is recorded in `docs/matrix-latest-streamed-rfc.md`, and wall
    time is a one-run residual.
 9. The shared writer keeps runs behavior byte-identical, including the empty
    `"runs": []` form and encoder flags; the list-field and trailing additions
@@ -726,7 +734,8 @@ through `/proc/self/clear_refs`, no `RLIMIT_AS` address-space limit and no
 memory threshold. The baseline is the `VmHWM` read immediately after the reset,
 and every memory figure is a post-reset `VmHWM` delta in MiB
 (`(peak VmHWM - baseline) / 1024`), not an absolute RSS reading. All recorded
-probes use `latest=False`; latest-specific peak memory remains unmeasured. The
+probes use `latest=False`; latest-specific peak memory was measured on a
+prototype and recorded in `docs/matrix-latest-streamed-rfc.md`. The
 child records the imported package file and verifies it is under the requested
 source root; the base child imports the `d36e8979` tree and the implementation
 child imports the implementation tree. Every fixture uses one read and one parse
