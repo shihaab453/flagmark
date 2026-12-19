@@ -1,8 +1,14 @@
 # Workspace `matrix --json` cell streaming RFC
 
-Status: design proposal, documentation only. Nothing in this document changes
-source, test, schema, adapter, database, release or authority. It is written
-against `main` at `05a94b3c5f3cd9eb432e41884adac1c0903cadd6` (`05a94b3c`,
+Status: design proposal, documentation only. Superseding note (2026-12-19):
+workspace matrix text-mode streaming is specified by
+[`docs/matrix-text-streamed-rfc.md`](matrix-text-streamed-rfc.md); the
+text-mode remains-eager statements in sections 1, 4.2, 4.4, 5, 6, 7 and 9 are
+amended by that RFC. Public `matrix_data`, `_matrix_streamed`, `_matrix_envelope`, the
+JSON route, dense retained rows, latest/eager residuals and legacy
+single-manifest matrix below remain as described. Nothing in this document
+changes source, test, schema, adapter, database, release or authority. It is
+written against `main` at `05a94b3c5f3cd9eb432e41884adac1c0903cadd6` (`05a94b3c`,
 FlagMark `0.2.0a2` plus the merged runs JSON streaming unit and its shared
 private writer that this design reuses and generalizes). The streamed
 implementation was measured on one Linux host to check byte identity,
@@ -44,16 +50,19 @@ JSON document is produced:
    field written item by item, a configurable array key, and trailing fields
    after the streamed array, while keeping runs behavior and byte identity
    unchanged.
-5. Workspace text mode, `matrix_data`, `_matrix_streamed` and public APIs keep
-   their signatures, dictionary returns and behavior. `--text` takes precedence
-   over `--json`, including when both flags are passed.
+5. Public `matrix_data`, `_matrix_streamed` and public APIs keep their
+   signatures, dictionary returns and behavior. `--text` takes precedence over
+   `--json`, including when both flags are passed. Workspace matrix text-mode
+   streaming is amended by `docs/matrix-text-streamed-rfc.md`.
 
 Non-goals and explicit scope limits:
 
-- Workspace matrix text mode remains eager: `_matrix_streamed` still returns
-  the full dictionary, `_matrix_envelope` still retains the full `cells` list,
-  and `_format_matrix` still formats that dictionary and returns text. The
-  text-mode and direct-API cell cost is a named residual.
+- Workspace matrix text mode is amended by `docs/matrix-text-streamed-rfc.md`:
+  the CLI text branch streams cell lines from the shared generator without a
+  full cells list, line list or joined string. `_matrix_streamed`,
+  `_matrix_envelope` and `_format_matrix` keep their dictionary/string
+  behavior as the reference and public eager direct-API cost remains a named
+  residual.
 - Public `matrix_data` and private `_matrix_streamed` still return eager
   dictionaries with a full `cells` list. Direct callers keep the old memory
   behavior and are a named residual.
@@ -256,8 +265,9 @@ Cell state and counter rules:
 initializes `counts`, consumes `list(_matrix_cells(rows, metrics, latest,
 counts))` and returns the dictionary envelope with the same key order and
 counters. Public `matrix_data` (`:673`) and `_matrix_streamed` (`:678`) keep
-their existing signatures and return that dictionary. This preserves text mode
-and direct API behavior, including their eager cell list cost.
+their existing signatures and return that dictionary. Public direct API
+behavior and its eager cell list cost remain; workspace text CLI streaming is
+specified by `docs/matrix-text-streamed-rfc.md`.
 
 Latest selection is unchanged. `_latest_rows` (`:395`) is called only from
 `_finalize_rows` (`:444`), which is applied once to the full row list before
@@ -314,10 +324,12 @@ and error envelope for pre-output workspace errors:
 - `root, path, document, members = _load_workspace_core(Path(args.root))` in
   the existing `try/except WorkspaceError`, returning `_error("matrix",
   "workspace", str(exc))` with exit code 2 on failure.
-- If `args.text` is set, call `_matrix_streamed(root, members,
-  latest=args.latest)`, print `_format_matrix(data)` and return `EXIT_OK`.
-  This branch is the unchanged eager path and wins even when `--json` is also
-  passed.
+- If `args.text` is set, the branch specified by
+  `docs/matrix-text-streamed-rfc.md` calls private `_matrix_text_stream(root,
+  members, latest=args.latest)` with the same defensive post-byte
+  `WorkspaceError` guard, streams the exact text lines from the shared
+  `_matrix_cells` generator and returns `EXIT_OK`; `--text` still wins even
+  when `--json` is also passed.
 - Otherwise call `_matrix_json_stream(root, members, latest=args.latest)`
   inside `try/except WorkspaceError` and re-raise as `RuntimeError("matrix
   stream failed after output began")` from the error. `WorkspaceError`
@@ -477,9 +489,9 @@ Anchors on the pre-PR-#321 base `main` at `d36e8979` (the comparison base):
 | `src/runevidence/workspace_consumers.py:477` `_stream_rows` | retained row collection |
 | `src/runevidence/workspace_consumers.py:577` `_matrix_envelope` | eager metric universe, grouped map and cells list |
 | `src/runevidence/workspace_consumers.py:618` `matrix_data` | public eager route |
-| `src/runevidence/workspace_consumers.py:623` `_matrix_streamed` | text and direct eager route |
+| `src/runevidence/workspace_consumers.py:623` `_matrix_streamed` | test reference and direct eager route; workspace text CLI streams via `docs/matrix-text-streamed-rfc.md` |
 | `src/runevidence/rungraph_cli.py:79` `_print_json` | whole-document encoder for other routes |
-| `src/runevidence/rungraph_cli.py:554` `_format_matrix` | unchanged text formatter (note: in `rungraph_cli.py`) |
+| `src/runevidence/rungraph_cli.py:554` `_format_matrix` | reference text formatter (note: in `rungraph_cli.py`); workspace text CLI uses the streaming text RFC with shared line helpers |
 | `src/runevidence/rungraph_cli.py:622` `cmd_matrix` | workspace matrix route |
 | `src/runevidence/rungraph_cli.py:1049` `_broken_pipe` | broken-pipe handler |
 | `src/runevidence/rungraph_cli.py:1075` `_main` | catches `WorkspaceError` and appends an envelope |
@@ -545,7 +557,8 @@ Changed or added by this implementation:
   value classes accurately.
 - `src/runevidence/rungraph_cli.py`: imports and calls `_matrix_json_stream`
   in the non-text branch of `cmd_matrix` with the defensive post-byte
-  `WorkspaceError` guard; text branch unchanged.
+  `WorkspaceError` guard; the text branch is now specified by
+  `docs/matrix-text-streamed-rfc.md`.
 - `tests/test_row_route_streamed_load.py`: updated row-seam, route, shared
   generator/writer and command pins as described in section 4.7.
 - `tests/test_matrix_cell_streamed.py`: new focused module covering raw byte
@@ -603,9 +616,10 @@ Changed or added by this implementation:
 5. Public `matrix_data`, private `_matrix_streamed` and `_matrix_envelope`
    keep their signatures, behavior and dictionary returns; `_format_matrix`
    keeps its signature, text behavior and `str` return.
-   Text mode and both `--text` and `--json` precedence are unchanged; direct
-   API, text-mode and legacy `run_matrix.py` cell costs are stated residuals.
-   The default JSON and explicit `--json` routes call the private stream.
+   `--text` precedence and public API behavior are unchanged; text streaming
+   is specified by `docs/matrix-text-streamed-rfc.md`; direct API and legacy
+   `run_matrix.py` cell costs remain stated residuals. The default JSON and
+   explicit `--json` routes call the private stream.
 6. After the first byte, write, flush, mid-cell or cell-encoder failures keep
    partial JSON stdout, print a stderr traceback, append no error envelope and
    exit nonzero; a post-byte `WorkspaceError` becomes `RuntimeError` so `_main`
@@ -781,11 +795,13 @@ two-pass read or row-release design.
 
 ## 9. Queued residuals
 
-- Workspace matrix text mode and public direct APIs (`matrix_data`,
-  `_matrix_streamed`): still eager and still retain the full `cells` list.
-  `_matrix_envelope` consumes `_matrix_cells`, which sorts the retained rows
-  into a row reference list and builds one current-group map at a time rather
-  than a global grouping map. Left unchanged and recorded as a residual.
+- Workspace matrix text mode is amended by `docs/matrix-text-streamed-rfc.md`
+  to stream cell lines without a full cells list, line list or joined string;
+  its dense retained rows residual remains. Public direct APIs (`matrix_data`,
+  `_matrix_streamed`) remain eager and retain the full `cells` list;
+  `_matrix_envelope` consumes `_matrix_cells`, which sorts retained rows into
+  a row reference list and builds one current-group map at a time rather than a
+  global grouping map. Left unchanged and recorded as residual.
 - Retained rows and metric universe in the workspace matrix JSON route: all N
   rows stay in memory for the global metric universe and one-pass reads. The
   dense fresh shape shows rows as about 87% of the implementation CLI delta
