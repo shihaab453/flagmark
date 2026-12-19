@@ -452,7 +452,14 @@ dense with dense retained rows still a residual, and no claim is extended. Works
 confirmation three-run medians on one host are 70.363 to 34.055 MiB dense JSON latest and 70.160
 to 34.430 MiB dense text latest, with stepped dense latest 38.555 to 30.379 MiB JSON and 38.430
 to 29.918 MiB text, identical output bytes and SHA, dense retained rows still a residual, and no
-claim extended.
+claim extended. Single-manifest legacy matrix JSON streaming is delivered as specified by
+`docs/run-matrix-json-streamed-rfc.md` on Python 3.10 through 3.12 through a version-gated private
+writer; Python 3.13 and newer keep the existing one-shot path. On Python 3.12 confirmation
+three-run medians on one host are 118.016 to 74.863 MiB (36.56% cut, wall 1.100x) with identical
+output bytes and SHA, dense retained `metric_matrix` data cells remain the residual floor, and
+Python 3.10 and 3.11 use the streaming path with no measured figures claimed. On Python 3.14 the
+gated path keeps baseline memory and wall (86.242 against 86.211 MiB, wall ratio 0.912x) with
+identical output bytes; no claim is extended.
 
 The compare near-cap pair is record-only at 1,502.453 MiB with 2 reads, 4 parses and 2 loads.
 The single-large arm measures 135.859 MiB at 20 members against 135.809 MiB at 1, which shows
