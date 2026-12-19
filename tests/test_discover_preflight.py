@@ -40,7 +40,9 @@ from runevidence.workspace import (
     NESTED_FRAMING_BYTES,
     NESTING_BUDGET_MB,
     NESTING_REFUSAL,
+    MIB,
     PAIR_INDEX_BYTES,
+    PREFLIGHT_MARGIN,
     PROCESS_FLOOR_MB,
     STRING_HEADER_ASCII,
     STRING_HEADER_WIDE,
@@ -1173,3 +1175,164 @@ def test_construction_refusal_is_fifty_two_bytes(tmp_path: Path, monkeypatch):
     assert TRIE_ANCHOR_BYTES == 233
     assert PROCESS_FLOOR_MB == 35.2
     assert NESTING_BUDGET_MB == 200.0
+
+
+def _text_term_preflight_cases():
+    three = build_index(
+        ["/r", "/r/x", "/r/x/y"], [".", "x", "x/y"]
+    )
+    return [(three, "/r"), (_chain_index(11, 1), "/")]
+
+
+def test_text_term_is_maximum_and_pair_index_enters_predicted_mb():
+    for index, root in _text_term_preflight_cases():
+        preflight = _preflight(index, [], [], root)
+        retained = (
+            preflight.trie_bytes
+            + preflight.cache_bytes
+            + preflight.member_bytes
+            + preflight.error_bytes
+        )
+        assert preflight.text_bytes > preflight.json_bytes
+        assert preflight.text_bytes > preflight.init_bytes
+        assert preflight.text_bytes > retained + preflight.count_bytes
+        assert preflight.text_bytes == retained + preflight.pair_index_bytes + MIB
+        expected = PROCESS_FLOOR_MB + PREFLIGHT_MARGIN * preflight.text_bytes / MIB
+        assert preflight.predicted_mb == pytest.approx(expected, abs=1e-9)
+        buckets = _pair_buckets(index)
+        storage = sum(sys.getsizeof(bucket) for bucket in buckets) + sys.getsizeof(
+            buckets
+        )
+        assert preflight.pair_index_bytes == storage
+
+
+def test_pair_index_charge_moves_predicted_mb_only(monkeypatch):
+    index, root = _text_term_preflight_cases()[0]
+    baseline = _preflight(index, [], [], root)
+    extra = 128
+    real_bucket_index_bytes = workspace_module._bucket_index_bytes
+
+    def inflated(hits):
+        return real_bucket_index_bytes(hits) + extra
+
+    monkeypatch.setattr(workspace_module, "_bucket_index_bytes", inflated)
+    shifted = _preflight(index, [], [], root)
+    assert shifted.predicted_mb == pytest.approx(
+        baseline.predicted_mb + PREFLIGHT_MARGIN * extra / MIB, abs=1e-9
+    )
+    assert shifted.predicted_mb > baseline.predicted_mb
+    assert shifted.json_bytes == baseline.json_bytes
+    assert shifted.init_bytes == baseline.init_bytes
+    assert shifted.text_ref_bytes == baseline.text_ref_bytes
+    assert shifted.predicted_ref_mb == baseline.predicted_ref_mb
+
+
+def test_pair_index_charge_can_decide_a_nesting_refusal(tmp_path: Path, monkeypatch):
+    make_manifest(tmp_path)
+    make_manifest(tmp_path / "a")
+    make_manifest(tmp_path / "a" / "b")
+    captured = {}
+    real_preflight = workspace_module._preflight
+
+    def spy(*args, **kwargs):
+        result = real_preflight(*args, **kwargs)
+        captured["preflight"] = result
+        return result
+
+    monkeypatch.setattr(workspace_module, "_preflight", spy)
+    monkeypatch.setattr(workspace_module, "NESTING_BUDGET_MB", 1_000_000.0)
+    first = discover(tmp_path)
+    assert NESTING_REFUSAL not in first.errors
+    preflight = captured["preflight"]
+    retained = (
+        preflight.trie_bytes
+        + preflight.cache_bytes
+        + preflight.member_bytes
+        + preflight.error_bytes
+    )
+    without_text = retained + MIB
+    without_predicted = PROCESS_FLOOR_MB + PREFLIGHT_MARGIN * max(
+        without_text,
+        preflight.json_bytes,
+        preflight.init_bytes,
+        preflight.count_bytes + retained,
+    ) / MIB
+    budget = (preflight.predicted_mb + without_predicted) / 2
+    monkeypatch.setattr(workspace_module, "NESTING_BUDGET_MB", budget)
+    refused = discover(tmp_path)
+    assert NESTING_REFUSAL in refused.errors
+    monkeypatch.setattr(workspace_module, "_bucket_index_bytes", lambda hits: 0)
+    accepted = discover(tmp_path)
+    assert NESTING_REFUSAL not in accepted.errors
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "a",
+        "a" * 100,
+        "\u00e9" * 100,
+        CJK * 100,
+        "\U0001f600" * 100,
+        "x" * 10_000,
+    ],
+)
+def test_internal_is_an_upper_bound_for_runtime_string_sizes(value):
+    assert sys.getsizeof(value) <= _internal(value)
+    if sys.version_info < (3, 12):
+        astral = bool(value) and all(ord(char) > 0xFFFF for char in value)
+        if value.isascii() or astral:
+            assert sys.getsizeof(value) == _internal(value)
+
+
+def test_pymalloc_rounding_stays_within_the_preflight_margin():
+    def rounded(size):
+        return ((size + 15) // 16) * 16
+
+    shapes = [
+        _chain_index(22, 454),
+        _chain_index(11, 1),
+    ]
+    index = _PathIndex(windows=False)
+    order = 0
+    for number in range(5_000):
+        parent = f"p{number:04d}"
+        child = f"{parent}/c"
+        assert index.insert(PurePosixPath("/" + parent), parent, order)
+        order += 1
+        assert index.insert(PurePosixPath("/" + child), child, order)
+        order += 1
+    shapes.append(index)
+    for shape in shapes:
+        preflight = _preflight(shape, [], [], "/")
+        buckets = _pair_buckets(shape)
+        arithmetic = sum(rounded(sys.getsizeof(bucket)) for bucket in buckets) + rounded(
+            sys.getsizeof(buckets)
+        )
+        # Model arithmetic only: rounding each block to 16 bytes, not a
+        # measured allocator result.
+        assert arithmetic / preflight.pair_index_bytes < PREFLIGHT_MARGIN
+
+
+def test_windows_text_term_formula_matches_the_same_bound():
+    index = build_index(
+        ["C:\\r", "C:\\r\\X", "C:\\r\\X\\Y"],
+        [".", "X", "X/Y"],
+        windows=True,
+    )
+    preflight = _preflight(index, [], [], "C:\\")
+    retained = (
+        preflight.trie_bytes
+        + preflight.cache_bytes
+        + preflight.member_bytes
+        + preflight.error_bytes
+    )
+    assert preflight.text_bytes > preflight.json_bytes
+    assert preflight.text_bytes > preflight.init_bytes
+    assert preflight.text_bytes == retained + preflight.pair_index_bytes + MIB
+    expected = PROCESS_FLOOR_MB + PREFLIGHT_MARGIN * preflight.text_bytes / MIB
+    assert preflight.predicted_mb == pytest.approx(expected, abs=1e-9)
+    buckets = _pair_buckets(index)
+    storage = sum(sys.getsizeof(bucket) for bucket in buckets) + sys.getsizeof(buckets)
+    assert preflight.pair_index_bytes == storage
