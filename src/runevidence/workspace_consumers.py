@@ -335,6 +335,7 @@ def _report_data_core(
         for state in states
     ]
     impact = []
+    closures: Optional[list[Optional[set[str]]]] = None
     for member_id, findings in checks["findings"].items():
         for finding in findings:
             if finding.severity != Severity.error or finding.subject is None:
@@ -347,9 +348,17 @@ def _report_data_core(
                     break
             if node is None:
                 continue
-            affected = [
-                state.id for state in states if node in _claim_closure_core(document, graph, state)
-            ]
+            affected = []
+            if states:
+                if closures is None:
+                    closures = [None] * len(states)
+                for index, state in enumerate(states):
+                    closure = closures[index]
+                    if closure is None:
+                        closure = _claim_closure_core(document, graph, state)
+                        closures[index] = closure
+                    if node in closure:
+                        affected.append(state.id)
             impact.append(
                 {
                     "member": member_id,
