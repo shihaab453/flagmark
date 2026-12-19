@@ -459,7 +459,14 @@ three-run medians on one host are 118.016 to 74.863 MiB (36.56% cut, wall 1.100x
 output bytes and SHA, dense retained `metric_matrix` data cells remain the residual floor, and
 Python 3.10 and 3.11 use the streaming path with no measured figures claimed. On Python 3.14 the
 gated path keeps baseline memory and wall (86.242 against 86.211 MiB, wall ratio 0.912x) with
-identical output bytes; no claim is extended.
+identical output bytes; no claim is extended. Runs JSON large scalar string streaming is delivered
+as specified by `docs/runs-json-large-string-streaming-rfc.md` on Python 3.12 measurements:
+single-manifest runs-list-json 160.059 to 95.941 MiB (40.06% cut, wall 0.597x) and runs-dict-json
+128.027 to 95.891 MiB (25.10% cut, wall 0.740x), with a 4000-large-string row at wall ratio
+1.036x and identical output bytes and SHA; workspace runs JSON controls (list 24.67% cut, dict
++0.35% noise), text controls and workspace matrix JSON controls stay within noise with identical
+output SHAs. Loader and model retention, text-mode serialization and workspace matrix default
+large-scalar limits remain residuals; no claim is extended.
 
 The compare near-cap pair is record-only at 1,502.453 MiB with 2 reads, 4 parses and 2 loads.
 The single-large arm measures 135.859 MiB at 20 members against 135.809 MiB at 1, which shows
