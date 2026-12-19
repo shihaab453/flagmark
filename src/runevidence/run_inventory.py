@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from json.encoder import encode_basestring_ascii
 from typing import Any
@@ -339,6 +340,157 @@ def _shown(value: Any) -> str:
     return json.dumps(value, ensure_ascii=True, allow_nan=False)
 
 
+def _validate_json_value(value, active: set[int]) -> None:
+    if value is None or isinstance(value, str):
+        return
+    if value is True or value is False:
+        return
+    if isinstance(value, int):
+        int.__repr__(value)
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(
+                "Out of range float values are not JSON compliant: " + repr(value)
+            )
+        return
+    if isinstance(value, (list, tuple)):
+        marker = id(value)
+        if marker in active:
+            raise ValueError("Circular reference detected")
+        active.add(marker)
+        try:
+            for item in value:
+                _validate_json_value(item, active)
+        finally:
+            active.remove(marker)
+        return
+    if isinstance(value, dict):
+        marker = id(value)
+        if marker in active:
+            raise ValueError("Circular reference detected")
+        active.add(marker)
+        try:
+            for key, nested in value.items():
+                if isinstance(key, str):
+                    pass
+                elif isinstance(key, float):
+                    if not math.isfinite(key):
+                        raise ValueError(
+                            "Out of range float values are not JSON compliant: "
+                            + repr(key)
+                        )
+                elif key is True or key is False or key is None:
+                    pass
+                elif isinstance(key, int):
+                    int.__repr__(key)
+                else:
+                    raise TypeError(
+                        "keys must be str, int, float, bool or None, not "
+                        + key.__class__.__name__
+                    )
+                _validate_json_value(nested, active)
+        finally:
+            active.remove(marker)
+        return
+    raise TypeError(
+        "Object of type " + type(value).__name__ + " is not JSON serializable"
+    )
+
+
+def _append_prefix_text(out: list[str], state: list[int], text: str) -> None:
+    if state[0] >= state[1] or not text:
+        return
+    remaining = state[1] - state[0]
+    if len(text) > remaining:
+        text = text[:remaining]
+    out.append(text)
+    state[0] += len(text)
+
+
+def _append_prefix_string(out: list[str], state: list[int], value: str) -> None:
+    if state[0] >= state[1]:
+        return
+    remaining = state[1] - state[0]
+    if len(value) + 2 <= remaining:
+        _append_prefix_text(out, state, encode_basestring_ascii(value))
+        return
+    _append_prefix_text(out, state, encode_basestring_ascii(value[:remaining]))
+
+
+def _json_key_text(key: Any) -> str:
+    if isinstance(key, str):
+        return key
+    if key is True:
+        return "true"
+    if key is False:
+        return "false"
+    if key is None:
+        return "null"
+    if isinstance(key, float):
+        return float.__repr__(key)
+    return int.__repr__(key)
+
+
+def _write_json_prefix(value: Any, out: list[str], state: list[int]) -> None:
+    if state[0] >= state[1]:
+        return
+    if isinstance(value, str):
+        _append_prefix_string(out, state, value)
+        return
+    if value is None:
+        _append_prefix_text(out, state, "null")
+        return
+    if value is True:
+        _append_prefix_text(out, state, "true")
+        return
+    if value is False:
+        _append_prefix_text(out, state, "false")
+        return
+    if isinstance(value, int):
+        _append_prefix_text(out, state, int.__repr__(value))
+        return
+    if isinstance(value, float):
+        _append_prefix_text(out, state, _shown(value))
+        return
+    if isinstance(value, (list, tuple)):
+        _append_prefix_text(out, state, "[")
+        first = True
+        for item in value:
+            if state[0] >= state[1]:
+                return
+            if not first:
+                _append_prefix_text(out, state, ", ")
+            _write_json_prefix(item, out, state)
+            first = False
+        _append_prefix_text(out, state, "]")
+        return
+    if isinstance(value, dict):
+        _append_prefix_text(out, state, "{")
+        first = True
+        for key, nested in value.items():
+            if state[0] >= state[1]:
+                return
+            if not first:
+                _append_prefix_text(out, state, ", ")
+            _append_prefix_string(out, state, _json_key_text(key))
+            _append_prefix_text(out, state, ": ")
+            _write_json_prefix(nested, out, state)
+            first = False
+        _append_prefix_text(out, state, "}")
+        return
+
+
+def _shown_prefix(value: Any, limit: int) -> str:
+    try:
+        _validate_json_value(value, set())
+        out: list[str] = []
+        _write_json_prefix(value, out, [0, limit])
+    except Exception:
+        return _shown(value)[:limit]
+    return "".join(out)
+
+
 def format_runs(data: dict[str, Any]) -> str:
     lines = [f"Manifest: {_shown(data['manifest'])}", f"Runs ({len(data['runs'])}):"]
     for row in data["runs"]:
@@ -348,13 +500,15 @@ def format_runs(data: dict[str, Any]) -> str:
             f"{row['counts']['results']} results"
         )
         if row["params"]:
-            lines.append(f"    params: {_shown(row['params'])[:240]}")
+            lines.append(f"    params: {_shown_prefix(row['params'], 240)}")
         if row["conditions"] is not None:
-            lines.append(f"    conditions: {_shown(row['conditions'])[:240]}")
+            lines.append(
+                f"    conditions: {_shown_prefix(row['conditions'], 240)}"
+            )
         if row["started_at"]:
-            lines.append(f"    started: {_shown(row['started_at'])[:80]}")
+            lines.append(f"    started: {_shown_prefix(row['started_at'], 80)}")
         if data["metadata"]:
-            lines.append(f"    metadata: {_shown(row['metadata'])[:240]}")
+            lines.append(f"    metadata: {_shown_prefix(row['metadata'], 240)}")
         if data.get("summaries") and row.get("summaries"):
-            lines.append(f"    summaries: {_shown(row['summaries'])[:240]}")
+            lines.append(f"    summaries: {_shown_prefix(row['summaries'], 240)}")
     return "\n".join(lines)
