@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from typing import Any, Sequence
 
 from .histogram_display import value_display, value_to_json
@@ -189,3 +190,34 @@ def format_metric_matrix(data: dict[str, Any]) -> str:
         )
     lines.append("Recorded values only. Run 'runevidence validate' separately to check artifact evidence.")
     return "\n".join(lines)
+
+
+_STREAM_METRIC_MATRIX_JSON = sys.version_info < (3, 13)
+_METRIC_MATRIX_JSON_BATCH_CHARS = 4096
+
+
+def _write_metric_matrix_json(data: dict[str, Any], *, out=None) -> None:
+    """Write the metric matrix JSON document in bounded chunks and flush.
+
+    The encoder uses the same flags as the existing whole-document
+    ``json.dumps(data, indent=2, ensure_ascii=True, allow_nan=False)`` call,
+    and chunks are buffered into bounded batches before one stream write.
+    """
+    stream = sys.stdout if out is None else out
+    encoder = json.JSONEncoder(
+        ensure_ascii=True, allow_nan=False, indent=2, sort_keys=False
+    )
+    pending: list[str] = []
+    pending_chars = 0
+    for chunk in encoder.iterencode(data):
+        pending.append(chunk)
+        pending_chars += len(chunk)
+        if pending_chars >= _METRIC_MATRIX_JSON_BATCH_CHARS:
+            stream.write("".join(pending))
+            pending.clear()
+            pending_chars = 0
+    if pending:
+        stream.write("".join(pending))
+        pending.clear()
+    stream.write("\n")
+    stream.flush()
