@@ -237,10 +237,10 @@ HISTORICAL_READER_DIGEST_23 = (
 # pin is an exact byte SHA-256. Nothing is normalized during checking. Static
 # != plugin safety.
 CLI_HASH = frozenset({
-    # single-manifest matrix JSON streaming version gate (2026-12-19):
+    # runs JSON large-string streaming opt-in (2026-12-19):
     # 43-route surface.
-    "08c979e90638a0c6c21a854f7da35c9875ccb8e57e64ac28e9c915c9392e794e",  # LF
-    "3fc9f743d64d7fb0e125ca51f21e00f71d937de2759f4aa543492d80232090a5",  # CRLF
+    "d621ca036a048a3983b9f8c64ccd451c3f4dbb7891b834c5d15fde4c87a25cb7",  # LF
+    "f7f7327c50803fba1805b67da579f5eb8c5c93c6f8713a95b564b3fe54dd4c68",  # CRLF
 })
 # Exact reviewed 43-route CLI bytes before the workspace document exclusion:
 # claim review and assurance reporting surface. HISTORICAL RECORD for that

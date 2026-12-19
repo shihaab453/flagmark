@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from json.encoder import encode_basestring_ascii
 from typing import Any
 
 from .models import Manifest
@@ -106,6 +108,115 @@ def runs_manifest(
     }
 
 
+_STREAM_LARGE_STRING_MIN_CHARS = 4096
+_STREAM_LARGE_STRING_CHUNK_CHARS = 65536
+
+
+def _iter_row_strings(value):
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            for key, nested in item.items():
+                if isinstance(key, str):
+                    yield key
+                stack.append(nested)
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+
+
+def _contains_large_string(value) -> bool:
+    if isinstance(value, str):
+        return len(value) >= _STREAM_LARGE_STRING_MIN_CHARS
+    if isinstance(value, dict):
+        for key, nested in value.items():
+            if isinstance(key, str) and len(key) >= _STREAM_LARGE_STRING_MIN_CHARS:
+                return True
+            if isinstance(nested, str):
+                if len(nested) >= _STREAM_LARGE_STRING_MIN_CHARS:
+                    return True
+            elif isinstance(nested, (dict, list, tuple)) and _contains_large_string(nested):
+                return True
+        return False
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            if isinstance(item, str):
+                if len(item) >= _STREAM_LARGE_STRING_MIN_CHARS:
+                    return True
+            elif isinstance(item, (dict, list, tuple)) and _contains_large_string(item):
+                return True
+        return False
+    return False
+
+
+def _new_stream_prefix(strings) -> str:
+    while True:
+        prefix = f"__runevidence_stream_{os.urandom(16).hex()}_"
+        if not any(prefix in existing for existing in strings):
+            return prefix
+
+
+def _prepare_streamed_row(value, prefix, counter, replacements):
+    if isinstance(value, str):
+        if len(value) >= _STREAM_LARGE_STRING_MIN_CHARS:
+            token = f"{prefix}{counter[0]}__"
+            counter[0] += 1
+            replacements[token] = value
+            return token
+        return value
+    if isinstance(value, dict):
+        prepared = {}
+        for key, nested in value.items():
+            if isinstance(key, str):
+                key = _prepare_streamed_row(key, prefix, counter, replacements)
+            prepared[key] = _prepare_streamed_row(nested, prefix, counter, replacements)
+        return prepared
+    if isinstance(value, (list, tuple)):
+        return [
+            _prepare_streamed_row(item, prefix, counter, replacements)
+            for item in value
+        ]
+    return value
+
+
+def _write_indented_text(stream, text: str) -> None:
+    if "\n" in text:
+        stream.write(text.replace("\n", "\n    "))
+    elif text:
+        stream.write(text)
+
+
+def _write_streamed_string(stream, value: str) -> None:
+    stream.write('"')
+    for start in range(0, len(value), _STREAM_LARGE_STRING_CHUNK_CHARS):
+        piece = value[start : start + _STREAM_LARGE_STRING_CHUNK_CHARS]
+        encoded = encode_basestring_ascii(piece)
+        stream.write(encoded[1:-1])
+    stream.write('"')
+
+
+def _write_streamed_chunk(stream, chunk: str, prefix: str, replacements) -> None:
+    while chunk:
+        index = chunk.find(prefix)
+        if index == -1:
+            _write_indented_text(stream, chunk)
+            return
+        quote_start = index - 1
+        end = chunk.find('"', index)
+        token = chunk[index:end]
+        value = replacements.get(token)
+        if value is None or quote_start < 0 or chunk[quote_start] != '"':
+            _write_indented_text(stream, chunk[: index + len(prefix)])
+            chunk = chunk[index + len(prefix) :]
+            continue
+        if quote_start:
+            _write_indented_text(stream, chunk[:quote_start])
+        _write_streamed_string(stream, value)
+        chunk = chunk[end + 1 :]
+
+
 def _write_runs_json_document(
     stream,
     *,
@@ -117,6 +228,7 @@ def _write_runs_json_document(
     array_key: str = "runs",
     list_fields=(),
     trailing=(),
+    stream_large_strings: bool = False,
 ) -> None:
     """Write one streamed JSON envelope and its array items incrementally.
 
@@ -132,12 +244,16 @@ def _write_runs_json_document(
     ``JSONEncoder.iterencode``), written chunk by chunk, and never built as a
     whole-item string or a whole-item indented copy. A chunk with no newline is
     written as-is without copying or replacing; only chunks containing a
-    newline receive the four-space continuation indent. One large scalar token
-    is still emitted by the encoder as one chunk, which is an accepted size
-    limit, not a bound. CPython's list encoder yields a separator and the
-    encoded item in one chunk, so a list-contained large scalar also takes the
-    newline-replace path and copies that chunk; this is disclosed next to the
-    single-token limit, not avoided. ``trailing`` is an ordered sequence of
+    newline receive the four-space continuation indent. By default
+    (``stream_large_strings=False``) one large scalar token is still emitted by
+    the encoder as one chunk, which is an accepted size limit, not a bound, and
+    a list-contained large scalar also takes the newline-replace copy path.
+    When ``stream_large_strings=True`` (the two runs emitters), rows containing
+    strings of at least 4096 characters are prepared with one random ASCII
+    prefix checked once against all row strings, unique prefix-plus-counter
+    placeholder tokens, and bounded per-code-point chunks emitted through
+    ``encode_basestring_ascii``; the default path is unchanged and matrix JSON
+    keeps the default. ``trailing`` is an ordered sequence of
     ``(key, value)`` fields written after the array, or a zero-argument
     callable returning that sequence after the array has been consumed. Each
     chunk, chunk iterator and item reference is released before the next item
@@ -178,14 +294,27 @@ def _write_runs_json_document(
         if not first_row:
             stream.write(",")
         stream.write("\n    ")
-        chunks = encode_chunks(row)
-        for chunk in chunks:
-            if "\n" in chunk:
-                stream.write(chunk.replace("\n", "\n    "))
-            else:
-                stream.write(chunk)
-            del chunk
-        del chunks, row
+        if stream_large_strings and _contains_large_string(row):
+            strings = list(_iter_row_strings(row))
+            prefix = _new_stream_prefix(strings)
+            del strings
+            replacements: dict[str, str] = {}
+            prepared = _prepare_streamed_row(row, prefix, [0], replacements)
+            chunks = encode_chunks(prepared)
+            for chunk in chunks:
+                _write_streamed_chunk(stream, chunk, prefix, replacements)
+                del chunk
+            del chunks, prepared, replacements
+        else:
+            chunks = encode_chunks(row)
+            for chunk in chunks:
+                if "\n" in chunk:
+                    stream.write(chunk.replace("\n", "\n    "))
+                else:
+                    stream.write(chunk)
+                del chunk
+            del chunks
+        del row
         first_row = False
     if not first_row:
         stream.write("\n  ")
