@@ -357,6 +357,11 @@ exit `2`. The 200 MiB claim covers a refused tree only when its post-refusal pre
 is at or below 200 MiB, so a refusal does not remove retained member or earlier-error payload
 that is already above the cap.
 
+A proposed discover/init member-manifest size cap and fixed refusal text are specified by
+[`docs/discover-member-manifest-cap-rfc.md`](discover-member-manifest-cap-rfc.md). That RFC is a
+design proposal for the discover and init member-manifest read only; the delivered path remains
+uncapped there until it is implemented.
+
 `discover` reads each declared member manifest once, in its own folder scan, and does not retain
 the per-member model that the full load builds. The five row routes stream their initial member
 load (see the paragraph below). `validate`, `report` without `--baseline`, `impact` and `graph`
