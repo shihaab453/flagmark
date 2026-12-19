@@ -842,6 +842,7 @@ def test_positive_control_the_patch_targets_are_real(tmp_path: Path):
 PIN_ROUTES = (
     ("compare", lambda root: ["compare", str(root), "--metric", "loss"], True),
     ("matrix", lambda root: ["matrix", str(root)], False),
+    ("matrix-text", lambda root: ["matrix", str(root), "--text"], False),
     ("runs", lambda root: ["runs", str(root), "--metadata", "--summaries", "--json"], False),
     ("stats", lambda root: ["stats", str(root)], False),
     (
@@ -1418,9 +1419,10 @@ def test_cmd_matrix_calls_both_private_matrix_paths():
     function = _function(source, "cmd_matrix")
     names = [call.func.id for call in _calls(function, "_load_workspace_core")]
     assert len(names) == 1
-    assert len(_calls(function, "_matrix_streamed")) == 1
+    assert len(_calls(function, "_matrix_text_stream")) == 1
     assert len(_calls(function, "_matrix_json_stream")) == 1
-    assert len(_calls(function, "_format_matrix")) == 1
+    assert not _calls(function, "_matrix_streamed")
+    assert not _calls(function, "_format_matrix")
     assert not _calls(function, "matrix_data")
     assert not _calls(function, "_print_json")
     assert not _calls(function, "load_workspace")

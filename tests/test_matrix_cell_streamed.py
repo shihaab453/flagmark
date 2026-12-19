@@ -37,6 +37,10 @@ def _environment(source_root: Path = ROOT) -> dict[str, str]:
     if existing:
         parts.append(existing)
     environment["PYTHONPATH"] = os.pathsep.join(parts)
+    # Deterministic UTF-8 child text stdout for decode; CRLF translation is
+    # still tested via the reconfigure/CRLF tests. Head, reference, and base
+    # children all inherit this same environment.
+    environment["PYTHONIOENCODING"] = "utf-8"
     return environment
 
 
@@ -1567,5 +1571,422 @@ def test_matrix_json_raw_bytes_match_base_source(
     head = _run_raw(_matrix_command(root, extra))
     base = _run_raw(_matrix_command(root, extra), source_root=matrix_base_root)
     assert head.returncode == base.returncode, name
+    assert head.stdout == base.stdout, (name, head.stdout, base.stdout)
+    assert head.stderr == base.stderr, name
+
+
+# --- workspace matrix text-mode streaming ---------------------------------
+
+_MATRIX_TEXT_REFERENCE = r"""
+import json
+import sys
+from pathlib import Path
+
+from runevidence.workspace import WorkspaceError, _load_workspace_core
+from runevidence.workspace_consumers import _matrix_streamed
+from runevidence.rungraph_cli import _format_matrix
+
+root = Path(sys.argv[1])
+latest = sys.argv[2] == "1"
+try:
+    root, path, document, members = _load_workspace_core(root)
+except WorkspaceError as exc:
+    payload = {
+        "format": "rungraph-error",
+        "version": "0.1",
+        "command": "matrix",
+        "error": {"code": "workspace", "message": str(exc)},
+        "exit_code": 2,
+    }
+    print(json.dumps(payload, indent=2, sort_keys=False))
+    raise SystemExit(2)
+print(_format_matrix(_matrix_streamed(root, members, latest=latest)))
+raise SystemExit(0)
+"""
+
+
+def _text_reference(root: Path, *, latest: bool) -> subprocess.CompletedProcess:
+    return _run_raw(
+        [
+            sys.executable,
+            "-c",
+            _MATRIX_TEXT_REFERENCE,
+            str(root),
+            "1" if latest else "0",
+        ]
+    )
+
+
+TEXT_CASES = [
+    ("plain-default", _plain_workspace, False),
+    ("plain-latest", _plain_workspace, True),
+    ("latest-ties", _tie_workspace, True),
+    ("mixed-steps-plain", _mixed_steps_workspace, False),
+    ("mixed-steps-latest", _mixed_steps_workspace, True),
+    ("mixed-values", _mixed_values_workspace, False),
+    ("empty-default", _empty_workspace, False),
+    ("empty-latest", _empty_workspace, True),
+    ("non-ascii", _non_ascii_workspace, False),
+    ("reordered-declarations", _reordered_workspace, False),
+    ("failing-invalid", lambda root: _write_failing_workspace(root, "invalid"), False),
+    ("failing-over-cap", lambda root: _write_failing_workspace(root, "over-cap"), False),
+    ("failing-missing", lambda root: _write_failing_workspace(root, "missing"), False),
+    ("latest-nonnumeric", _latest_non_numeric_workspace, True),
+]
+
+
+@pytest.mark.parametrize(
+    "name,builder,latest",
+    TEXT_CASES,
+    ids=[item[0] for item in TEXT_CASES],
+)
+def test_matrix_text_raw_bytes_match_whole_document_reference(
+    tmp_path: Path, name: str, builder, latest: bool
+):
+    root = tmp_path / "fixture"
+    builder(root)
+    extra = ("--text", "--latest") if latest else ("--text",)
+    head = _run_raw(_matrix_command(root, extra))
+    reference = _text_reference(root, latest=latest)
+    assert head.returncode == reference.returncode, (name, head.stderr)
+    assert head.stdout == reference.stdout, (name, head.stdout, reference.stdout)
+    assert head.stderr == b"", (name, head.stderr)
+    assert head.stdout.endswith(EOL), name
+
+
+@pytest.mark.parametrize(
+    "builder,name,latest",
+    [
+        (_plain_workspace, "default", False),
+        (_plain_workspace, "latest", True),
+        (_mixed_values_workspace, "mixed-values", False),
+        (_reordered_workspace, "reordered", False),
+        (_empty_workspace, "empty", False),
+        (_non_ascii_workspace, "non-ascii", False),
+    ],
+)
+def test_flagmark_workspace_matrix_text_raw_bytes_match_reference(
+    tmp_path: Path, builder, name: str, latest: bool
+):
+    root = tmp_path / "fixture"
+    builder(root)
+    extra = ("--text", "--latest") if latest else ("--text",)
+    head = _run_raw(_flagmark_matrix_command(root, extra))
+    reference = _text_reference(root, latest=latest)
+    assert head.returncode == reference.returncode, (name, head.stderr)
+    assert head.stdout == reference.stdout, name
+    assert head.stderr == b"", name
+
+
+def test_matrix_text_raw_bytes_under_simulated_crlf_stdout(tmp_path: Path):
+    plain = tmp_path / "plain"
+    _plain_workspace(plain)
+    latest = tmp_path / "latest"
+    _mixed_steps_workspace(latest)
+    cases = [
+        ("workspace-text", "runevidence.rungraph_cli", ["matrix", str(plain), "--text"], plain, False),
+        ("workspace-latest-text", "runevidence.rungraph_cli", ["matrix", str(latest), "--text", "--latest"], latest, True),
+        ("flagmark-workspace-text", "runevidence.flagmark_cli", ["workspace", "matrix", str(plain), "--text"], plain, False),
+    ]
+    for name, module, arguments, root, is_latest in cases:
+        normal = _run_raw(_matrix_command(root, ("--text", "--latest") if is_latest else ("--text",)))
+        crlf = _run_raw([sys.executable, "-c", _CRLF_WRAPPER, module, *arguments])
+        crlf_reference = _run_raw(
+            [
+                sys.executable,
+                "-c",
+                "import sys\nsys.stdout.reconfigure(newline='\\r\\n')\n" + _MATRIX_TEXT_REFERENCE,
+                str(root),
+                "1" if is_latest else "0",
+            ]
+        )
+        assert crlf.returncode == normal.returncode, (name, crlf.stderr)
+        assert crlf.stdout == normal.stdout.replace(EOL, b"\r\n"), name
+        assert crlf.stdout == crlf_reference.stdout, name
+        assert crlf.stderr == b"", name
+        assert b"\r\n" in crlf.stdout, name
+
+
+def test_matrix_text_declaration_order_reads_finish_before_first_byte(tmp_path):
+    root = tmp_path / "fixture"
+    _reordered_workspace(root)
+    code, trace, first_write_trace, output = _trace_run(
+        root,
+        ["matrix", str(root), "--text"],
+        tmp_path / "counts-text.json",
+    )
+    assert code == 0
+    expected_trace = [
+        ["read", "m00002"],
+        ["parse", "member-c"],
+        ["read", "m00000"],
+        ["parse", "member-a"],
+        ["read", "m00001"],
+        ["parse", "member-b"],
+    ]
+    assert trace == expected_trace
+    assert first_write_trace == expected_trace
+    reference = _text_reference(root, latest=False)
+    assert reference.returncode == 0, reference.stderr
+    assert output.startswith("Metrics: accuracy, loss")
+    assert output.replace("\n", os.linesep).encode("utf-8") == reference.stdout
+
+
+def test_matrix_text_resolves_stdout_at_call_time(tmp_path, monkeypatch):
+    import runevidence.rungraph_cli as cli_module
+
+    root = tmp_path / "fixture"
+    _plain_workspace(root)
+    reference = _run_raw(_matrix_command(root, ("--text",))).stdout
+    for _ in range(2):
+        stream = io.StringIO()
+        monkeypatch.setattr(sys, "stdout", stream)
+        assert cli_module.main(["matrix", str(root), "--text"]) == 0
+        assert stream.getvalue().replace("\n", os.linesep).encode("utf-8") == reference
+
+
+def test_matrix_text_stream_direct_call_matches_reference(tmp_path):
+    from runevidence.rungraph_cli import _load_workspace_core, _matrix_text_stream
+
+    root = tmp_path / "fixture"
+    _mixed_values_workspace(root)
+    _, _, _, members = _load_workspace_core(root)
+    stream = io.StringIO()
+    assert _matrix_text_stream(root, members, out=stream) == 0
+    expected = stream.getvalue().replace("\n", os.linesep).encode("utf-8")
+    assert expected == _run_raw(_matrix_command(root, ("--text",))).stdout
+
+
+_TEXT_INJECT_CHILD = r"""
+import os
+import sys
+
+if os.environ.get("RUNEVIDENCE_MATRIX_CRLF") == "1":
+    sys.stdout.reconfigure(newline="\r\n")
+
+import runevidence.rungraph_cli as cli_module
+from runevidence.workspace import WorkspaceError
+
+mode = os.environ["RUNEVIDENCE_MATRIX_INJECT"]
+after = int(os.environ.get("RUNEVIDENCE_MATRIX_INJECT_AFTER", "160"))
+real_cells = cli_module._matrix_cells
+
+
+def injected_cells(*args, **kwargs):
+    iterator = real_cells(*args, **kwargs)
+    for _ in range(after):
+        yield next(iterator)
+    if mode == "workspace":
+        raise WorkspaceError("injected matrix stream failure")
+    raise RuntimeError("injected matrix mid-cell failure")
+
+
+cli_module._matrix_cells = injected_cells
+raise SystemExit(cli_module.main(sys.argv[1:]))
+"""
+
+
+def _injected_text_matrix(root: Path, mode: str, *, crlf: bool = False):
+    environment = _environment()
+    environment["RUNEVIDENCE_MATRIX_INJECT"] = mode
+    if crlf:
+        environment["RUNEVIDENCE_MATRIX_CRLF"] = "1"
+    return subprocess.run(
+        [sys.executable, "-c", _TEXT_INJECT_CHILD, "matrix", str(root), "--text"],
+        cwd=str(ROOT),
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=120,
+        check=False,
+    )
+
+
+def test_a_text_mid_cell_failure_keeps_partial_stdout_and_no_envelope(tmp_path):
+    root = tmp_path / "fixture"
+    _wide_workspace(root)
+    completed = _injected_text_matrix(root, "runtime")
+    assert completed.returncode != 0
+    assert completed.stdout.startswith(b"Metrics: ")
+    assert b"\n  m00000/run-a metric-000:" in completed.stdout
+    assert b"Missing:" not in completed.stdout
+    assert b"Traceback (most recent call last)" in completed.stderr
+    assert b"injected matrix mid-cell failure" in completed.stderr
+    assert b"rungraph-error" not in completed.stderr
+
+
+def test_a_text_workspace_error_after_first_byte_is_reraised(tmp_path):
+    root = tmp_path / "fixture"
+    _wide_workspace(root)
+    completed = _injected_text_matrix(root, "workspace")
+    assert completed.returncode != 0
+    assert completed.stdout.startswith(b"Metrics: ")
+    assert b"Missing:" not in completed.stdout
+    assert b"matrix stream failed after output began" in completed.stderr
+    assert b"rungraph-error" not in completed.stderr
+
+
+def test_text_mid_cell_failure_prefix_under_simulated_crlf_stdout(tmp_path):
+    root = tmp_path / "fixture"
+    _wide_workspace(root)
+    completed = _injected_text_matrix(root, "runtime", crlf=True)
+    assert completed.returncode != 0
+    assert completed.stdout.startswith(b"Metrics: ")
+    assert b"\r\n  m00000/run-a metric-000:" in completed.stdout
+    assert b"Missing:" not in completed.stdout
+    assert b"injected matrix mid-cell failure" in completed.stderr
+
+
+class _TextBrokenPipeStream:
+    def __init__(self, *, fail_on: str) -> None:
+        self.fail_on = fail_on
+        self.chunks: list[str] = []
+        self.closed = False
+        self._fileno: int | None = None
+
+    def write(self, text: str) -> int:
+        if self.fail_on == "write":
+            raise BrokenPipeError("closed pipe")
+        self.chunks.append(text)
+        return len(text)
+
+    def flush(self) -> None:
+        if self.fail_on == "flush":
+            raise BrokenPipeError("closed pipe")
+
+    def fileno(self) -> int:
+        if self._fileno is None:
+            self._fileno = os.open(os.devnull, os.O_WRONLY)
+        return self._fileno
+
+    def isatty(self) -> bool:
+        return False
+
+    def close(self) -> None:
+        self.closed = True
+        if self._fileno is not None:
+            fd = self._fileno
+            self._fileno = None
+            os.close(fd)
+
+    def reconfigure(self, **kwargs) -> None:
+        pass
+
+
+@pytest.mark.parametrize("failure", ["write", "flush"])
+def test_broken_pipe_is_handled_on_workspace_matrix_text_route(
+    tmp_path, monkeypatch, failure: str
+):
+    import runevidence.rungraph_cli as cli_module
+
+    root = tmp_path / "fixture"
+    _plain_workspace(root)
+    stream = _TextBrokenPipeStream(fail_on=failure)
+    monkeypatch.setattr(sys, "stdout", stream)
+    code = cli_module.main(["matrix", str(root), "--text"])
+    assert code == 1, failure
+    if failure == "write":
+        assert stream.chunks == []
+    else:
+        assert "".join(stream.chunks).endswith(".\n")
+    assert stream.closed
+
+
+def test_matrix_text_stream_lets_broken_pipe_propagate(tmp_path, monkeypatch):
+    from runevidence.rungraph_cli import _load_workspace_core, _matrix_text_stream
+
+    root = tmp_path / "fixture"
+    _plain_workspace(root)
+    _, _, _, members = _load_workspace_core(root)
+    for failure in ("write", "flush"):
+        stream = _TextBrokenPipeStream(fail_on=failure)
+        with pytest.raises(BrokenPipeError):
+            _matrix_text_stream(root, members, out=stream)
+    for failure in ("write", "flush"):
+        stream = _TextBrokenPipeStream(fail_on=failure)
+        monkeypatch.setattr(sys, "stdout", stream)
+        with pytest.raises(BrokenPipeError):
+            _matrix_text_stream(root, members)
+
+
+def test_matrix_text_stream_structure_pins():
+    import ast
+    import inspect
+
+    import runevidence.rungraph_cli as cli_module
+
+    source = Path(cli_module.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    def function(name: str) -> ast.FunctionDef:
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                return node
+        raise AssertionError(name)
+
+    def calls(node: ast.AST, name: str) -> list[ast.Call]:
+        return [
+            item
+            for item in ast.walk(node)
+            if isinstance(item, ast.Call)
+            and (
+                (isinstance(item.func, ast.Name) and item.func.id == name)
+                or (isinstance(item.func, ast.Attribute) and item.func.attr == name)
+            )
+        ]
+
+    stream = function("_matrix_text_stream")
+    assert len(calls(stream, "_stream_rows")) == 1
+    assert len(calls(stream, "_finalize_rows")) == 1
+    assert len(calls(stream, "_matrix_metrics")) == 1
+    assert len(calls(stream, "_matrix_cells")) == 1
+    assert len(calls(stream, "flush")) == 1
+    for forbidden in ("_matrix_envelope", "_matrix_streamed", "_format_matrix", "matrix_data", "dumps", "_print_json", "print"):
+        assert not calls(stream, forbidden), forbidden
+    assert not any(isinstance(node, ast.ListComp) for node in ast.walk(stream))
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "list"
+        for node in ast.walk(stream)
+    )
+    cmd = function("cmd_matrix")
+    assert len(calls(cmd, "_matrix_text_stream")) == 1
+    assert len(calls(cmd, "_matrix_json_stream")) == 1
+    assert not calls(cmd, "_matrix_streamed")
+    assert not calls(cmd, "_format_matrix")
+    assert "out" in inspect.signature(cli_module._matrix_text_stream).parameters
+
+
+def test_matrix_text_stream_closed_stdout_propagates(tmp_path):
+    from runevidence.rungraph_cli import _load_workspace_core, _matrix_text_stream
+
+    root = tmp_path / "fixture"
+    _plain_workspace(root)
+    _, _, _, members = _load_workspace_core(root)
+    stream = io.StringIO()
+    stream.close()
+    with pytest.raises(ValueError):
+        _matrix_text_stream(root, members, out=stream)
+
+
+@pytest.mark.parametrize(
+    "name,builder,latest",
+    TEXT_CASES,
+    ids=[item[0] for item in TEXT_CASES],
+)
+def test_matrix_text_raw_bytes_match_base_source(
+    matrix_base_root: Path,
+    tmp_path: Path,
+    name: str,
+    builder,
+    latest: bool,
+):
+    root = tmp_path / "fixture"
+    builder(root)
+    extra = ("--text", "--latest") if latest else ("--text",)
+    head = _run_raw(_matrix_command(root, extra))
+    base = _run_raw(_matrix_command(root, extra), source_root=matrix_base_root)
+    assert head.returncode == base.returncode, (name, head.stderr)
     assert head.stdout == base.stdout, (name, head.stdout, base.stdout)
     assert head.stderr == base.stderr, name

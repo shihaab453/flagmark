@@ -445,7 +445,7 @@ Plain `runs` passes the band at both points, 7.344 MiB against 5.941 at 1,000 an
 2.777 at 250, but it stays record-only. The `params`, `conditions` and `--summaries` arms measure
 97.2 to 97.5 MiB against a 2.816 MiB no-payload control, so about 94.5 MiB is retained across the
 row and the emitter, and the route cannot carry the claim. `matrix` and both `runs --metadata`
-emitters are record-only as well. Workspace matrix text streaming is specified by
+emitters are record-only as well. Workspace matrix text streaming is delivered as specified by
 `docs/matrix-text-streamed-rfc.md`; prototype text figures are 3.145 MiB sparse and 34.137 MiB
 dense with dense retained rows still a residual, and no claim is extended.
 

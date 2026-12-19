@@ -34,9 +34,11 @@ from .workspace import (
 from .workspace_consumers import (
     _compare_streamed,
     _graph_detail_stream,
+    _finalize_rows,
     _leaderboard_streamed,
+    _matrix_cells,
     _matrix_json_stream,
-    _matrix_streamed,
+    _matrix_metrics,
     _report_baseline_data,
     _report_data_core,
     _report_text,
@@ -44,6 +46,7 @@ from .workspace_consumers import (
     _runs_streamed,
     _runs_text_stream,
     _stats_streamed,
+    _stream_rows,
     compare_data,
     graph_data,
     impact_data,
@@ -559,21 +562,70 @@ def _format_compare(data: dict) -> str:
     return "\n".join(lines)
 
 
+def _matrix_cell_text(cell: dict) -> str:
+    if cell["state"] == "value":
+        shown = _format_value(cell["value"])
+        if "step" in cell:
+            shown += f' (step {cell["step"]})'
+    else:
+        shown = cell["state"]
+    return f'  {cell["member"]}/{cell["run"]} {cell["metric"]}: {shown}'
+
+
+def _matrix_trailer(counts: dict) -> str:
+    return (
+        f'Missing: {counts["missing"]}. Non-numeric: {counts["non_numeric"]}. '
+        f'Ambiguous: {counts["ambiguous"]}.'
+    )
+
+
 def _format_matrix(data: dict) -> str:
     lines = [f'Metrics: {", ".join(data["metrics"]) or "none"}']
     for cell in data["cells"]:
-        if cell["state"] == "value":
-            shown = _format_value(cell["value"])
-            if "step" in cell:
-                shown += f' (step {cell["step"]})'
-        else:
-            shown = cell["state"]
-        lines.append(f'  {cell["member"]}/{cell["run"]} {cell["metric"]}: {shown}')
-    lines.append(
-        f'Missing: {data["missing"]}. Non-numeric: {data["non_numeric"]}. '
-        f'Ambiguous: {data["ambiguous"]}.'
-    )
+        lines.append(_matrix_cell_text(cell))
+    lines.append(_matrix_trailer(data))
     return "\n".join(lines)
+
+
+_MATRIX_TEXT_BATCH_CHARS = 4096
+
+
+def _matrix_text_stream(
+    root,
+    members,
+    *,
+    latest: bool = False,
+    out=None,
+) -> int:
+    """Stream the workspace matrix text rendering and return zero.
+
+    Rows are read, parsed and finalized in declaration order, and the sorted
+    metric universe is fixed before the first byte. Each cell line comes from
+    the shared cell generator; line batches are bounded so no full cells list,
+    line list or joined output string is built.
+    """
+    rows = _finalize_rows(_stream_rows(root, members), latest)
+    metrics = _matrix_metrics(rows)
+    counts = {"missing": 0, "non_numeric": 0, "ambiguous": 0}
+    stream = sys.stdout if out is None else out
+    stream.write(f'Metrics: {", ".join(metrics) or "none"}\n')
+    pending: list[str] = []
+    pending_chars = 0
+    for cell in _matrix_cells(rows, metrics, latest, counts):
+        line = _matrix_cell_text(cell) + "\n"
+        pending.append(line)
+        pending_chars += len(line)
+        if pending_chars >= _MATRIX_TEXT_BATCH_CHARS:
+            stream.write("".join(pending))
+            pending.clear()
+            pending_chars = 0
+        del cell
+    if pending:
+        stream.write("".join(pending))
+        pending.clear()
+    stream.write(_matrix_trailer(counts) + "\n")
+    stream.flush()
+    return EXIT_OK
 
 
 def _format_leaderboard(data: dict) -> str:
@@ -633,9 +685,10 @@ def cmd_matrix(args: argparse.Namespace) -> int:
     except WorkspaceError as exc:
         return _error("matrix", "workspace", str(exc))
     if args.text:
-        data = _matrix_streamed(root, members, latest=args.latest)
-        print(_format_matrix(data))
-        return EXIT_OK
+        try:
+            return _matrix_text_stream(root, members, latest=args.latest)
+        except WorkspaceError as exc:
+            raise RuntimeError("matrix stream failed after output began") from exc
     try:
         return _matrix_json_stream(root, members, latest=args.latest)
     except WorkspaceError as exc:
