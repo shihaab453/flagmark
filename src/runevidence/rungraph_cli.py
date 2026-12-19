@@ -106,6 +106,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
     result = discover(Path(args.root))
     check_results = {}
     if args.check:
+        from .locator_profiles import MAX_FILE_BYTES
         from .manifest import load_manifest
         from .checks import run_checks
 
@@ -114,7 +115,10 @@ def cmd_discover(args: argparse.Namespace) -> int:
                 continue
             try:
                 report = run_checks(
-                    load_manifest(result.root / item.path / item.manifest),
+                    load_manifest(
+                        result.root / item.path / item.manifest,
+                        max_bytes=MAX_FILE_BYTES,
+                    ),
                     enable_directory_artifacts=args.directory_artifacts,
                 )
             except Exception:

@@ -296,6 +296,22 @@ def _unreadable(path: Path, exc: Exception) -> ManifestLoadError:
     )
 
 
+def _too_large(path: Path) -> ManifestLoadError:
+    return ManifestLoadError(
+        [
+            Finding(
+                code=Code.manifest_unreadable,
+                severity=Severity.error,
+                message=f"manifest {path.name!r} is too large",
+                path=str(path),
+            )
+        ]
+    )
+
+
+_MANIFEST_READ_CHUNK = 1024 * 1024
+
+
 _WINERROR_CANT_RESOLVE_FILENAME = 1921
 
 
@@ -370,7 +386,7 @@ def _root_model_for(raw: object) -> type[BaseModel]:
     return Manifest
 
 
-def load_manifest(target: Path) -> LoadedManifest:
+def load_manifest(target: Path, *, max_bytes: int | None = None) -> LoadedManifest:
     path = Path(target)
     try:
         # Path checks swallow "not found" errors, but e.g. access denial raises.
@@ -397,7 +413,26 @@ def load_manifest(target: Path) -> LoadedManifest:
             ]
         )
     try:
-        source_bytes = path.read_bytes()
+        if max_bytes is None:
+            source_bytes = path.read_bytes()
+        else:
+            chunks: list[bytes] = []
+            total = 0
+            with path.open("rb") as handle:
+                while total <= max_bytes:
+                    want = min(_MANIFEST_READ_CHUNK, max_bytes + 1 - total)
+                    chunk = handle.read(want)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total > max_bytes:
+                        chunks.clear()
+                        raise _too_large(path)
+            source_bytes = b"".join(chunks)
+            # Release the chunk list before decode/parse so an accepted load
+            # keeps only its authoritative source_bytes snapshot while parsing.
+            del chunks
     except OSError as exc:
         raise _unreadable(path, exc) from exc
     return parse_manifest_source(path, source_bytes)

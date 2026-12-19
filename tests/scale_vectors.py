@@ -2813,8 +2813,8 @@ def _probe_discover_last_manifest(spec: dict[str, Any]) -> dict[str, Any]:
         "last_load_alive": None,
     }
 
-    def tracked(path):
-        loaded = real_load(path)
+    def tracked(path, *args, **kwargs):
+        loaded = real_load(path, *args, **kwargs)
         references.append(weakref.ref(loaded))
         # The loop variable still holds this load, so this is the pre-release
         # resident size at the stop of the member loop.

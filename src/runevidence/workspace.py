@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .adapters.generic import valid_slug
 from .findings import Code, Finding, Severity
+from .locator_profiles import MAX_FILE_BYTES
 from .manifest import ManifestLoadError, load_manifest
 from .models import ID_PATTERN, MANIFEST_FILENAME, WORKSPACE_FILENAME, Manifest, RelationshipType
 
@@ -1283,7 +1284,7 @@ def discover(root: Path) -> Discovery:
             path=rel, id=member_id, stable=stable, loads=False, manifest=manifest_name
         )
         try:
-            loaded = load_manifest(folder / manifest_name)
+            loaded = load_manifest(folder / manifest_name, max_bytes=MAX_FILE_BYTES)
             entry.loads = True
             entry.schema_version = loaded.manifest.schema_version
         except (ManifestLoadError, OSError, ValueError) as exc:

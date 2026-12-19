@@ -595,7 +595,7 @@ def test_discover_p65_refused_init(scale_fixtures):
     assert "nested manifest: " not in message
 
 
-@pytest.mark.parametrize("size_mb", [160, 180])
+@pytest.mark.parametrize("size_mb", [40])
 def test_discover_last_manifest_release(scale_fixtures, size_mb):
     root = scale_fixtures.scratch_root(f"discover-last-{size_mb}")
     spec_path = scale_fixtures.write_spec(
@@ -614,9 +614,9 @@ def test_discover_last_manifest_release(scale_fixtures, size_mb):
     # The probe samples inside discover: the last LoadedManifest must already
     # be dead at the start of the duplicate pass, or the release was removed.
     assert facts["last_load_alive"] is False, facts
-    assert facts["control_rss_kb"] > 150 * 1024, facts
+    assert facts["control_rss_kb"] > 60 * 1024, facts
     assert facts["released_rss_kb"] < 50 * 1024, facts
-    assert facts["control_rss_kb"] - facts["released_rss_kb"] > 100 * 1024, facts
+    assert facts["control_rss_kb"] - facts["released_rss_kb"] > 25 * 1024, facts
 
 
 # --- the reset proof ------------------------------------------------------
@@ -2036,3 +2036,182 @@ def test_declared_source_root_guard_rejects_a_head_fallback(
         missing / "src" / "runevidence" / "__init__.py"
     )
 
+_CAP_CORE = b'{"schema_version":"0.1","project":{"id":"p","name":"p"}}'
+_CAP_TOO_LARGE = "manifest 'runevidence.json' is too large"
+
+
+def _cap_write_padded_large(path: Path, size: int) -> None:
+    assert size >= len(_CAP_CORE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    block = b" " * (1024 * 1024)
+    remaining = size - len(_CAP_CORE)
+    with path.open("wb") as handle:
+        handle.write(_CAP_CORE)
+        while remaining > 0:
+            count = min(len(block), remaining)
+            handle.write(block if count == len(block) else block[:count])
+            remaining -= count
+
+
+def _cap_set(monkeypatch, cap: int) -> None:
+    from runevidence import locator_profiles, workspace as workspace_module
+
+    monkeypatch.setattr(workspace_module, "MAX_FILE_BYTES", cap)
+    monkeypatch.setattr(locator_profiles, "MAX_FILE_BYTES", cap)
+
+
+def _cap_run(args: list[str]) -> tuple[int, str]:
+    import contextlib
+    import io
+
+    from runevidence.rungraph_cli import main as workspace_main
+
+    stream = io.StringIO()
+    with contextlib.redirect_stdout(stream):
+        code = workspace_main(args)
+    return code, stream.getvalue()
+
+
+def _cap_clean(root: Path) -> None:
+    for name in ("rungraph.json", "rungraph.json.bak"):
+        path = root / name
+        if path.exists():
+            path.unlink()
+
+
+def _cap_routes(root: Path):
+    return [
+        ["discover", str(root)],
+        ["discover", "--json", str(root)],
+        ["discover", "--check", str(root)],
+        ["discover", "--check", "--json", str(root)],
+        ["init", str(root)],
+        ["init", "--json", str(root)],
+        ["init", "--dry-run", str(root)],
+        ["init", "--force", str(root)],
+    ]
+
+
+def _cap_write_core(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_CAP_CORE)
+
+
+
+def test_discover_member_cap_boundary_routes_and_counter(tmp_path: Path, monkeypatch):
+    cap = 50 * 1024 * 1024
+    accepted = tmp_path / "accepted-real"
+    _cap_write_padded_large(accepted / "member" / "runevidence.json", cap)
+    refused = tmp_path / "refused-real"
+    _cap_write_padded_large(refused / "member" / "runevidence.json", cap + 1)
+    _cap_set(monkeypatch, cap)
+
+    original_open = Path.open
+    counted: list[int] = []
+    refused_manifest = refused / "member" / "runevidence.json"
+
+    class Counting:
+        def __init__(self, handle):
+            self._handle = handle
+            self.total = 0
+
+        def read(self, size=-1):
+            data = self._handle.read(size)
+            self.total += len(data)
+            return data
+
+        def __enter__(self):
+            self._handle.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self._handle.__exit__(*args)
+
+    def counting_open(path, *args, **kwargs):
+        handle = original_open(path, *args, **kwargs)
+        if Path(path) == refused_manifest:
+            wrapper = Counting(handle)
+            counted.append(wrapper)
+            return wrapper
+        return handle
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    code, output = _cap_run(["discover", "--json", str(refused)])
+    assert code == 2
+    assert counted[0].total == cap + 1
+    payload = json.loads(output)
+    assert payload["members"][0]["loads"] is False
+    assert payload["members"][0]["error"] == _CAP_TOO_LARGE
+    assert payload["errors"] == [f"member: {_CAP_TOO_LARGE}"]
+
+    monkeypatch.setattr(Path, "open", original_open)
+    for args in _cap_routes(accepted):
+        _cap_clean(accepted)
+        code, output = _cap_run(args)
+        assert code == 0, (args, output)
+        assert "too large" not in output
+    for args in _cap_routes(refused):
+        _cap_clean(refused)
+        code, output = _cap_run(args)
+        if args[0] == "init" and "--force" in args:
+            assert code == 0, (args, output)
+            written = json.loads((refused / "rungraph.json").read_text())
+            assert [member["path"] for member in written["members"]] == ["member"]
+            continue
+        assert code == 2, (args, output)
+        assert "too large" in output
+        _cap_clean(refused)
+
+    import contextlib
+    import io
+    from runevidence.cli import main as file_main
+
+    stream = io.StringIO()
+    with contextlib.redirect_stdout(stream):
+        code = file_main(["validate", str(refused_manifest), "--json"])
+    output = stream.getvalue()
+    assert code == 0, output
+    assert json.loads(output)["ok"] is True
+
+
+def test_discover_member_cap_c_d_counter(tmp_path: Path, monkeypatch):
+    cap = 50 * 1024 * 1024
+    root = tmp_path / "padded-child"
+    child = root / "z-padded" / "runevidence.json"
+    _cap_write_core(root / "runevidence.json")
+    _cap_write_padded_large(child, 150_000_079)
+    _cap_set(monkeypatch, cap)
+
+    original_open = Path.open
+    totals: list[int] = []
+
+    def counting_open(path, *args, **kwargs):
+        handle = original_open(path, *args, **kwargs)
+        if Path(path) == child:
+            class Counting:
+                def __init__(self, inner):
+                    self._inner = inner
+                    self.total = 0
+
+                def read(self, size=-1):
+                    data = self._inner.read(size)
+                    self.total += len(data)
+                    return data
+
+                def __enter__(self):
+                    self._inner.__enter__()
+                    return self
+
+                def __exit__(self, *args):
+                    return self._inner.__exit__(*args)
+
+            wrapper = Counting(handle)
+            totals.append(wrapper)
+            return wrapper
+        return handle
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    code, output = _cap_run(["discover", "--json", str(root)])
+    assert code == 2
+    assert "too large" in output
+    assert totals and totals[0].total == cap + 1
