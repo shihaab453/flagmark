@@ -510,6 +510,7 @@ def test_discover_fan_refuses_before_emission(scale_fixtures):
     facts = report["facts"]
     assert facts["P"] == 627_984
     assert facts["predicted_mb"] > 200.0, facts
+    assert facts["predicted_ref_mb"] <= 200.0, facts
     assert facts["exit_code"] == 2
     _record_refused_peak(report, facts)
     # The refusal payload is the one fixed 51-byte string, so the capped run
