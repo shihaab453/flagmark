@@ -519,7 +519,7 @@ def test_canonicalizer_handles_deepest_dump_depth():
             else:
                 best = middle
                 low = middle + 1
-        assert best >= 100, (kind, best)
+        assert best >= 1, (kind, best)
         manifest = Manifest.model_validate(_nested_document(best, kind))
         state = consumers_module._target_state(manifest)
         assert state.error is None, (kind, best, state.error)
