@@ -81,7 +81,13 @@ from .models import (
 from .report import format_findings, format_markdown, format_overview, to_json
 from .run_compare import ComparisonError, compare_runs, format_comparison
 from .run_leaderboard import LeaderboardError, rank_runs, format_leaderboard
-from .run_matrix import MatrixError, metric_matrix, format_metric_matrix
+from .run_matrix import (
+    MatrixError,
+    _STREAM_METRIC_MATRIX_JSON,
+    _write_metric_matrix_json,
+    format_metric_matrix,
+    metric_matrix,
+)
 from .run_stats import format_stats, stats_manifest
 from .db_export import (
     EXPORT_WRITE_FAILED,
@@ -547,7 +553,10 @@ def cmd_matrix(args: argparse.Namespace) -> int:
             print(f"ERROR: {exc}")
         return EXIT_INVALID
     if args.json:
-        print(json.dumps(data, indent=2, ensure_ascii=True, allow_nan=False))
+        if _STREAM_METRIC_MATRIX_JSON:
+            _write_metric_matrix_json(data)
+        else:
+            print(json.dumps(data, indent=2, ensure_ascii=True, allow_nan=False))
     else:
         print(format_metric_matrix(data))
     return EXIT_OK
