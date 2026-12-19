@@ -970,8 +970,8 @@ def test_last_manifest_is_released_before_the_duplicate_pass(tmp_path: Path, mon
     loads = {"count": 0}
     expected = 2
 
-    def tracked(path):
-        loaded = real_load(path)
+    def tracked(path, *args, **kwargs):
+        loaded = real_load(path, *args, **kwargs)
         references.append(weakref.ref(loaded))
         loads["count"] += 1
         return loaded
