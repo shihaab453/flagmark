@@ -37,6 +37,10 @@ def _environment(source_root: Path = ROOT) -> dict[str, str]:
     if existing:
         parts.append(existing)
     environment["PYTHONPATH"] = os.pathsep.join(parts)
+    # Deterministic UTF-8 child text stdout for decode; CRLF translation is
+    # still tested via the reconfigure/CRLF tests. Head, reference, and base
+    # children all inherit this same environment.
+    environment["PYTHONIOENCODING"] = "utf-8"
     return environment
 
 
