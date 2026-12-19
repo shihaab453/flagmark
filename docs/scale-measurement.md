@@ -485,9 +485,11 @@ The admitted scope is `validate`, `report` without `--baseline`, `impact` and `g
 `--detail --format json`, including dot with or without `--detail`. Those routes run one streamed
 compact per-member index pass and the shared graph, check, state and report cores. `_author` drops
 its first parsed-model set and keeps id and duplicate sets, with its document and digest checks ahead
-of the single member pass. `report --baseline` streams its baseline side as specified by
-`docs/report-baseline-rfc.md` while the target stays full-model, so the route keeps the target set and remains
-on the full-model path as a residual. `graph --detail --format json` stays outside this indexed set;
+of the single member pass. `report --baseline` streams its baseline side as specified by `docs/report-baseline-rfc.md`, and its target side
+is specified by `docs/report-baseline-target-compact-rfc.md` to use the indexed single pass with compact
+per-object equality tokens. Prototype measured medians are 7.168 MiB at heavy 250 and 13.930 MiB at heavy 1,000 against
+353.754 and 1,401.320 MiB delivered, with identical output bytes; the route stays a measured residual without
+extending the 300 MiB or 2.5x claim. `graph --detail --format json` stays outside this indexed set;
 the single-pass path below is the delivered route.
 
 The fixtures are:

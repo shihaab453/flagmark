@@ -1,7 +1,12 @@
 # Report `--baseline` streamed baseline (design RFC): one live model set
 
-Status: design proposal, documentation only. Nothing in `src` or `tests` is implemented by this
-document. It is written against `main` at `d87e06262356f262a8ddc514796110decbfcd144`
+Status: design proposal, documentation only, baseline-side design delivered. Superseding note
+(2026-12-19): the target-side compact state and indexed target route are specified by
+[`docs/report-baseline-target-compact-rfc.md`](report-baseline-target-compact-rfc.md), which
+amends the target-stays-on-`_loaded`, no-target-streaming, no-shared-index-parse and
+projection-counter statements in sections 2, 3, 6, 7, 8, 9, 11 and 12. The baseline-side
+streaming design below remains delivered. This document is written against `main` at
+`d87e06262356f262a8ddc514796110decbfcd144`
 (`d87e062`), and it changes no source, test, schema, cache, export, flag, writer, release or
 authority. The public anchors in section 9 are amended by the same docs-first PR; the feature PR
 follows from the merged docs commit. This RFC specifies the design and the feature PR implements
@@ -53,11 +58,11 @@ exits 0; the pinned CLI process exit itself is unconfirmed. The directional two-
 completed delivered run.
 
 In scope is one private function. `baseline_diff` is rewritten in place so one baseline member is
-read, parsed, projected and compared at a time. The target stays on `_loaded`, and `report_data`
-(`workspace_consumers.py:338`) keeps its signature and key order. Out of scope is the shared
-index parse: the compact `_MemberView` and `_MemberIndex` records cannot supply full
-`Manifest` objects, and whole-object equality needs `_projection`, which dumps every object with
-`model_dump(mode="json")`.
+read, parsed, projected and compared at a time. The baseline-side design kept the target on
+`_loaded`; the target-side RFC amends that to an indexed single pass with compact per-object
+equality tokens from the first parse. `report_data` (`workspace_consumers.py:338`) keeps its
+signature and key order. The shared index records keep their field set and non-baseline routes
+keep their delivered path.
 
 No public behavior changes on any row that completes on the base. Bytes, member order, exit
 codes, refusal texts and envelopes are the delivered ones. Byte identity is asserted for every
@@ -66,25 +71,26 @@ cannot complete, and it is recorded as a behavior change, not an admission.
 
 ## 2. The direction
 
-Direction A: stream the baseline only. The target keeps the delivered `_loaded` result, and the
-baseline document is loaded once and then consumed one member at a time. The shared index parse
-stays a residual.
+Direction A (baseline side, delivered): stream the baseline only. The baseline document is
+loaded once and then consumed one member at a time. The target-side compact state is specified
+by [`docs/report-baseline-target-compact-rfc.md`](report-baseline-target-compact-rfc.md):
+the target uses the indexed single pass and keeps one SHA-256 equality token per `(kind, id)`
+object built from the first parse's `model_dump(mode="json")` output, with the full target
+model released before the baseline phase.
 
-The target cannot stream because `baseline_diff` reads `item.manifest` from the target set for
-the `current` projection. An index view carries compact per-member fields, not a full `Manifest`,
-so an indexed target would give an empty `current` and every object would read as removed. The
-target set is therefore the route floor, and this unit does not try to lower it.
+The earlier target-cannot-stream rationale is superseded by that RFC: dump-output tokens
+recover whole-object equality without retaining the model. The baseline-side design below
+remains delivered.
 
 `baseline_diff` is rewritten in place. No second body, no `_baseline_diff_streamed`, no new
 public function, dataclass or module export is added. The delivered signature
 `baseline_diff(loaded, baseline_root)` and the returned dictionary are unchanged.
 
-The shared index parse remains a residual for three reasons. Retaining one full projection per
-member would cost about 1.29 GiB at 1,000 members by the full-set RFC 3.6 arithmetic and cannot
-pass the heavy-against-heavy-padded band. Re-reading and re-parsing the target to build
-projections a third time would make the target 3N reads and break 2N + N_b. Synthesizing the
-projection from the compact view would lose metadata and whole-object equality. None of the three
-is folded into this unit.
+The earlier shared-index residual paragraph is superseded by the target-side RFC. The shared
+`_MemberIndex` field set is unchanged and non-baseline routes pay no token cost. Retaining full
+projections remains rejected (exact-data option measured 0.51% and 0.34% cuts on heavy 250 and
+1,000); the baseline route instead builds compact per-member token maps from the same first
+target parse, without a third target read, so the read model stays 2N + N_b.
 
 ## 3. The mechanism
 
@@ -264,7 +270,9 @@ process exit itself is unconfirmed. The row must record seconds, exit, peak and 
 it must fail if the deadline is exceeded.
 
 The completion is a behavior change, not an admission. The shape that raised `MemoryError` on the
-base now returns the delivered envelope, and the route still holds the target set.
+earlier base now returns the delivered envelope. The baseline-side design still held the full
+target set; the target-side RFC replaces that retention with compact equality tokens and records
+the measured reduction without extending any claim.
 
 ## 7. Admission and residual
 
@@ -276,10 +284,11 @@ streamed heavy-padded route row, and 31.68 MiB is derived as `2 * 15.84`, not me
 The non-admission conclusion is robust either way. The one-set heavy-padded 2.72 MiB route row
 would give `max(2.72 + 8, 2 * 2.72) = 10.72` MiB, and 349.20 MiB is still about 33x that band.
 
-At 1,000 the target set is 1,391.80 MiB against the 300 MiB `PEAK_BUDGET_MB`, about 4.6x the
-budget. No 300 MiB or 2.5x claim extends to this route at either point. The route remains a
-measured residual, and the unit removes the `MemoryError` without claiming the route is inside the
-band.
+At 1,000 the baseline-side design held the target set at 1,391.80 MiB against the 300 MiB
+`PEAK_BUDGET_MB`, about 4.6x the budget. The target-side RFC later measured a compact target
+state at 13.930 MiB median and 7.168 MiB at 250, with identical output bytes. No 300 MiB or 2.5x
+claim extends to this route at either point; the route remains a measured residual and no
+admission is claimed.
 
 ## 8. Tests and probes
 
@@ -312,6 +321,9 @@ guard.
 - Pin the counters: 2 documents, 2N target reads and parses, N_b baseline reads and parses,
   2N + N_b total, and projections per the formula. Pin a small N row for those totals, the 250
   identical cell for 500 projections and the 250 baseline-missing cell for 499 projections.
+  The target-side RFC re-derives projection calls as readable target tokens plus matched
+  parsed-baseline projections; 500, 499 and 2,000 stay unchanged and the added, removed,
+  document-error, absent and failure-order edge rows are pinned separately.
 - Add output parity rows for `--json`, text, `--markdown` and `--json --strict`, with raw byte
   equality and one sha256 per cell. The 250 cells are 161,424 bytes on identical, 161,502 on
   changed, 165,178 on re-keyed, 161,424 on re-pathed and 161,331 on baseline-missing. The 1,000
@@ -330,9 +342,9 @@ documents changes.
 | --- | --- | --- |
 | `docs/full-set-decomposition-rfc.md` | 3.6 at `:235-258` | Rewrite the delivered tense in the opening paragraph and the seam sentence. The section says the baseline side is specified to stream by this RFC, `baseline_diff` loads the baseline document through `_load_workspace_core`, reads and parses one member at a time and projects and compares it, the target set stays live, the read count is 2N + N_b, the delivered route still calls `load_workspace` until the feature lands, and the shared index parse remains the residual. |
 | `docs/full-set-decomposition-rfc.md` | 12.4 at `:593-600` | Rewrite the delivered tense at `:595-598`. The record says the baseline side is specified to stream while the target stays on the delivered `_loaded` path, so the route keeps the target set and remains a residual, and the delivered route still calls `load_workspace` until that feature merges. |
-| `docs/rungraph-workspace.md` | `:364-365` | Keep as written. The route still builds and retains the full target model set, so the full-model residual statement stays accurate. |
-| `docs/scale-measurement.md` | `:470-473` | Add the clause that the baseline side is specified to stream while the target stays full-model, so the route keeps the target set and remains a residual, with the delivered route still calling `load_workspace` until that feature merges. |
-| `docs/report-baseline-rfc.md` | this document | Cross-reference the full-set RFC 3.6 and 12.4 and the scale page, without restating unrelated routes. |
+| `docs/rungraph-workspace.md` | `:364-365` | Amended 2026-12-19 by `docs/report-baseline-target-compact-rfc.md` section 9: the target-side compact state runs on the indexed single pass and the route remains a measured residual without a new claim. |
+| `docs/scale-measurement.md` | `:470-473` | Amended 2026-12-19 by the target-side RFC: target compact equality tokens replace full-model target retention; the route stays a measured residual without extending the 300 MiB or 2.5x claim. |
+| `docs/report-baseline-rfc.md` | this document | Cross-reference the full-set RFC 3.6 and 12.4, the scale page and the target-side RFC, without restating unrelated routes. |
 
 The full-suite counts in `docs/qualification.md` are refreshed after the feature PR merges,
 because the new rows change them.
@@ -357,10 +369,11 @@ The order is fixed.
 
 ## 11. Decisions
 
-None under the stop rule. The design is fixed: stream the baseline only, keep the target on
-`_loaded`, rewrite `baseline_diff` in place, preserve 2N + N_b and the match-based projection
-formula, keep the projection outside the per-member catch, compare full JSON-mode values by
-`(kind, id)`, and keep the route a measured residual. One variant is not taken. Universal
+None under the stop rule. The baseline-side design is fixed: stream the baseline only, rewrite
+`baseline_diff` in place, preserve 2N + N_b, keep the projection outside the per-member catch,
+compare full JSON-mode values by `(kind, id)`, and keep the route a measured residual. The
+target-stays-on-`_loaded` part is superseded by the target-side RFC, which specifies compact
+per-object tokens from the indexed first parse and the re-derived projection counters. One variant is not taken. Universal
 projection-attempt parity would need a target projection pre-pass, which doubles the target
 projection term to 2N and breaks both pinned totals: the identical cell rises from 500 to 3N, 750
 at 250 members, and the baseline-missing cell rises from 499 to 3N - 1, 749 at 250 members. The
@@ -370,11 +383,12 @@ the pre-pass.
 ## 12. Non-goals
 
 - No new cap, refusal, refusal text, error code, exit, envelope, timeout or budget.
-- No shared index parse for the baseline equality, and no third target read. The shared index
-  parse stays a residual recorded in the full-set RFC 3.6 and in section 2 of this document.
+- The shared `_MemberIndex` field set is unchanged for all routes; the target-side RFC adds only
+  a baseline-route compact state side map from the first parse, with no third target read.
 - No 300 MiB or 2.5x claim extension to this route at 250 or 1,000, and no admission.
-- No target streaming, no second public loader, no new public dataclass, enum or module export,
-  and no public parameter or signature change.
+- The target side uses the indexed single pass as specified by the target-side RFC; there is no
+  second public loader, new public dataclass, enum or module export, and no public parameter or
+  signature change.
 - No change to the delivered report bytes, order, exits, texts or envelopes on rows that complete
   on the base.
 - No memory bound at another N, host, Python, filesystem or memory cap.
