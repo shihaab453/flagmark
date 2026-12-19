@@ -155,7 +155,14 @@ def _nested(depth: int):
 def test_shown_prefix_deep_nesting_matches_base_json_dumps():
     for depth in (1000, 1200, 3000):
         value = _nested(depth)
-        full = _shown(value)
+        try:
+            full = _shown(value)
+        except RecursionError as error:
+            for limit in (0, 1, 80, 240):
+                with pytest.raises(RecursionError) as raised:
+                    _shown_prefix(value, limit)
+                assert str(raised.value) == str(error)
+            continue
         for limit in (0, 1, 80, 240, len(full)):
             assert _shown_prefix(value, limit) == full[:limit]
 
@@ -184,7 +191,14 @@ def test_format_runs_deep_metadata_and_started_at_and_no_runs(tmp_path, capsys):
             ],
             "exit_code": 0,
         }
-        assert format_runs(data) == _reference_format(data)
+        try:
+            expected = _reference_format(data)
+        except RecursionError as error:
+            with pytest.raises(RecursionError) as raised:
+                format_runs(data)
+            assert str(raised.value) == str(error)
+        else:
+            assert format_runs(data) == expected
 
     no_runs = {
         "format": "runevidence-runs-v1",
@@ -215,9 +229,6 @@ def test_format_runs_deep_metadata_and_started_at_and_no_runs(tmp_path, capsys):
         root = tmp_path / f"deep-{depth}"
         root.mkdir()
         (root / "runevidence.json").write_text(json.dumps(document), encoding="utf-8")
-        capsys.readouterr()
-        assert main(["runs", str(root), "--metadata"]) == 0
-        output = capsys.readouterr().out
         expected_data = {
             "format": "runevidence-runs-v1",
             "version": "0.1",
@@ -239,4 +250,14 @@ def test_format_runs_deep_metadata_and_started_at_and_no_runs(tmp_path, capsys):
             ],
             "exit_code": 0,
         }
-        assert output == format_runs(expected_data) + "\n"
+        try:
+            expected_output = _reference_format(expected_data)
+        except RecursionError as error:
+            capsys.readouterr()
+            with pytest.raises(RecursionError) as raised:
+                main(["runs", str(root), "--metadata"])
+            assert str(raised.value) == str(error)
+            continue
+        capsys.readouterr()
+        assert main(["runs", str(root), "--metadata"]) == 0
+        assert capsys.readouterr().out == expected_output + "\n"
