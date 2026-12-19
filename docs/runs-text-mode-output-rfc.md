@@ -1,6 +1,10 @@
 # Workspace `runs` text-mode output RFC
 
-Status: design proposal, documentation only. Nothing in this document changes
+Status: design proposal, documentation only. Superseding note (2026-12-19):
+single-manifest legacy matrix JSON streaming is specified by
+[`docs/run-matrix-json-streamed-rfc.md`](run-matrix-json-streamed-rfc.md);
+the legacy matrix residual in section 9 is amended by that RFC. Nothing in
+this document changes
 source, test, schema, adapter, database, release or authority. It is written
 against merged `main` at `35c64ffd0ebfd3763472978eeb0bb7df1edf18f6`
 (`35c64ffd`, FlagMark `0.2.0a2` plus the merged runs JSON streaming and matrix
@@ -482,7 +486,9 @@ Implementation candidate anchors in the proposed change:
 - **Matrix text mode, public `matrix_data`/`_matrix_streamed` and legacy
   `runevidence matrix`.** Workspace matrix text and the public eager matrix
   APIs still retain full cell lists; legacy `run_matrix.py::metric_matrix` is
-  separate. On streamed dense matrix JSON, rows retention dominates (29.523
+  separate, with its JSON route specified by
+  [`docs/run-matrix-json-streamed-rfc.md`](run-matrix-json-streamed-rfc.md).
+  On streamed dense matrix JSON, rows retention dominates (29.523
   MiB of the 34.000 MiB dense-250x250 CLI delta; sparse-1000x1000 CLI
   1,056.973 to 3.770 MiB; wall time 5.57 to 6.47 s sparse and 0.51 to 0.97 s
   dense, one-run with `latest=False`); latest-specific peak memory is
