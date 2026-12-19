@@ -447,7 +447,12 @@ Plain `runs` passes the band at both points, 7.344 MiB against 5.941 at 1,000 an
 row and the emitter, and the route cannot carry the claim. `matrix` and both `runs --metadata`
 emitters are record-only as well. Workspace matrix text streaming is delivered as specified by
 `docs/matrix-text-streamed-rfc.md`; prototype text figures are 3.145 MiB sparse and 34.137 MiB
-dense with dense retained rows still a residual, and no claim is extended.
+dense with dense retained rows still a residual, and no claim is extended. Workspace matrix
+`--latest` row grouping is delivered as specified by `docs/matrix-latest-streamed-rfc.md`;
+confirmation three-run medians on one host are 70.363 to 34.055 MiB dense JSON latest and 70.160
+to 34.430 MiB dense text latest, with stepped dense latest 38.555 to 30.379 MiB JSON and 38.430
+to 29.918 MiB text, identical output bytes and SHA, dense retained rows still a residual, and no
+claim extended.
 
 The compare near-cap pair is record-only at 1,502.453 MiB with 2 reads, 4 parses and 2 loads.
 The single-large arm measures 135.859 MiB at 20 members against 135.809 MiB at 1, which shows
