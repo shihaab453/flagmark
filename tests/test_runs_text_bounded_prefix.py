@@ -213,22 +213,26 @@ def test_format_runs_deep_metadata_and_started_at_and_no_runs(tmp_path, capsys):
     assert format_runs(no_runs) == 'Manifest: "runevidence.json"\nRuns (0):'
 
     for depth in (1000, 1200, 3000):
-        document = {
-            "schema_version": "0.2",
-            "project": {"id": "p", "name": "p"},
-            "runs": [
-                {
-                    "id": "r1",
-                    "name": "Deep",
-                    "metadata": {"deep": _nested(depth)},
-                }
-            ],
-            "artifacts": [],
-            "results": [],
-        }
+        metadata_json = "[" * depth + '"leaf"' + "]" * depth
+        manifest_text = (
+            '{"schema_version":"0.2","project":{"id":"p","name":"p"},"runs":['
+            '{"id":"r1","name":"Deep","metadata":{"deep":'
+            + metadata_json
+            + '}}],"artifacts":[],"results":[]}'
+        )
         root = tmp_path / f"deep-{depth}"
         root.mkdir()
-        (root / "runevidence.json").write_text(json.dumps(document), encoding="utf-8")
+        (root / "runevidence.json").write_text(manifest_text, encoding="utf-8")
+        try:
+            json.loads(manifest_text)
+        except RecursionError:
+            capsys.readouterr()
+            assert main(["runs", str(root), "--metadata"]) == 2
+            captured = capsys.readouterr()
+            output = captured.out + captured.err
+            assert "manifest-unreadable" in output
+            assert "INVALID: manifest could not be checked (exit 2)" in output
+            continue
         expected_data = {
             "format": "runevidence-runs-v1",
             "version": "0.1",
