@@ -380,10 +380,13 @@ bound is claimed.
 
 `compare`, `matrix`, `runs`, `stats` and `leaderboard` read, parse and release one member
 manifest at a time instead of retaining the full manifest set, so the initial member load is
-streamed. `stats`, `leaderboard` and `compare` carry measured reduction rows as three-run medians
-on one Linux host, not bounds; plain `runs`, `matrix` and both `runs --metadata` emitters are
-unclaimed and record-only. The output, ordering, errors, exit codes and JSON are unchanged, and
-no memory bound is claimed.
+streamed. Workspace `matrix --text` is specified by `docs/matrix-text-streamed-rfc.md` to stream
+cell lines from the shared generator, leaving dense retained rows as a measured residual.
+`stats`, `leaderboard` and `compare` carry measured reduction rows as three-run medians on one
+Linux host, not bounds; plain `runs`, `matrix` and both `runs --metadata` emitters are unclaimed
+and record-only. The completed output, ordering, errors, exit codes and JSON are unchanged; after
+output begins, a text mid-stream failure leaves the partial prefix with no error envelope, as
+specified by the text-streaming RFC, and no memory bound is claimed.
 
 `db-check` and `db-export` read the workspace document and resolve member paths, but they do not
 read member manifests. The cache bytes, the `db-check` payload, stdout, stderr and exit codes are
