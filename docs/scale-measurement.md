@@ -557,12 +557,12 @@ The fixtures are:
   (identical baseline).
 
 The 1,000-member route rows and the seven marginal phase arms use a 900 s preparation budget and a
-300 s operation deadline; the 250-member route rows use a 900 s preparation budget and a 120 s
-operation deadline; the 100-member detail control keeps the 900 s preparation budget with a 120 s
-operation deadline; and the small failed/duplicate, rich-object, near-cap, control and five-member
-baseline rows use a 120 s preparation budget and a 120 s operation deadline, except the five
-`report --baseline` 250-member rows, which use a 300 s preparation budget and a 300 s operation
-deadline. A child that hits its deadline
+300 s operation deadline; the 250-member route rows use a 120 s operation deadline with a 900 s
+preparation budget, except the five `report --baseline` 250-member rows, which use a 300 s
+preparation budget and a 300 s operation deadline; the 100-member detail control keeps the 900 s
+preparation budget with a 120 s operation deadline; and the small failed/duplicate, rich-object,
+near-cap, control and five-member baseline rows use a 120 s preparation budget and a 120 s
+operation deadline. A child that hits its deadline
 fails the row, never skips. The head rows in the band series are head-only; the base comparator is
 a separate opt-in arm (`RUNEVIDENCE_SCALE_FULL_SET_BASE=1`) that ran at `c699c12` through the
 `21c4688` harness. The RFC section 2 figures remain indicative one-run numbers, not a 1,000-member
