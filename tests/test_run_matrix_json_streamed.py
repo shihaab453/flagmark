@@ -88,6 +88,38 @@ class _BrokenStream(io.StringIO):
         return super().write(value)
 
 
+class _BrokenStdout:
+    def __init__(self, fail_on: str = "write") -> None:
+        self.fail_on = fail_on
+        self.chunks: list[str] = []
+        self.closed = False
+        self._fileno = None
+
+    def write(self, value: str) -> int:
+        if self.fail_on == "write":
+            raise BrokenPipeError("closed pipe")
+        self.chunks.append(value)
+        return len(value)
+
+    def flush(self) -> None:
+        if self.fail_on == "flush":
+            raise BrokenPipeError("closed pipe")
+
+    def fileno(self) -> int:
+        if self._fileno is None:
+            raise ValueError("no fileno")
+        return self._fileno
+
+    def isatty(self) -> bool:
+        return False
+
+    def close(self) -> None:
+        self.closed = True
+
+    def reconfigure(self, **kwargs) -> None:
+        pass
+
+
 def test_writer_matches_whole_document_json_for_contract_data():
     manifest = _manifest()
     data = metric_matrix(manifest, manifest_path="detached")
@@ -140,6 +172,13 @@ def test_writer_batches_large_document_and_discloses_partial_errors():
     with pytest.raises(BrokenPipeError):
         _write_metric_matrix_json(data, out=broken)
     assert broken.getvalue().startswith("{")
+
+    class _FlushBroken(io.StringIO):
+        def flush(self) -> None:
+            raise BrokenPipeError("closed pipe")
+
+    with pytest.raises(BrokenPipeError):
+        _write_metric_matrix_json(data, out=_FlushBroken())
 
 
 def test_cli_matrix_json_matches_reference_for_edge_cases(tmp_path, monkeypatch):
@@ -338,53 +377,64 @@ def test_cli_matrix_json_crlf_simulation(tmp_path):
         assert b"\r\n" in crlf.stdout
 
 @pytest.mark.parametrize("gate", [True, False])
-def test_cli_matrix_json_broken_pipe_through_main(tmp_path, gate):
-    root = tmp_path / "large"
-    root.mkdir()
-    runs = [{"id": f"run-{run_index:03d}", "name": f"Run {run_index}"} for run_index in range(100)]
-    results = [
-        {
-            "id": f"r-{run_index:03d}-{metric_index:03d}",
-            "run_id": f"run-{run_index:03d}",
-            "name": f"metric-{metric_index:03d}",
-            "value": float(metric_index),
-        }
-        for run_index in range(100)
-        for metric_index in range(100)
-    ]
-    (root / "runevidence.json").write_text(
-        json.dumps(
-            {
-                "schema_version": "0.2",
-                "project": {"id": "p", "name": "P"},
-                "runs": runs,
-                "results": results,
-            },
-            separators=(",", ":"),
-        ),
-        encoding="utf-8",
-    )
-    source_root = Path(__file__).resolve().parents[1]
-    wrapper = (
-        "import sys\n"
-        "import runevidence.cli as cli\n"
-        f"cli._STREAM_METRIC_MATRIX_JSON = {gate!r}\n"
-        "raise SystemExit(cli.main(sys.argv[1:]))\n"
-    )
-    process = subprocess.Popen(
-        [sys.executable, "-c", wrapper, "matrix", str(root), "--json"],
-        cwd=str(source_root), env=_exec_env(source_root),
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    )
-    assert process.stdout is not None and process.stderr is not None
-    assert process.stdout.readline()
-    process.stdout.close()
-    stderr = process.stderr.read()
-    code = process.wait(timeout=30)
-    assert code != 0
-    assert b"BrokenPipeError" not in stderr
-    assert b"Traceback (most recent call last)" not in stderr
+def test_cli_matrix_json_broken_pipe_through_main(tmp_path, monkeypatch, gate):
+    root = _write_root(tmp_path, _manifest())
+    monkeypatch.setattr("runevidence.cli._STREAM_METRIC_MATRIX_JSON", gate)
+    failures = ("write", "flush") if gate else ("write",)
+    for failure in failures:
+        stream = _BrokenStdout(fail_on=failure)
+        monkeypatch.setattr(sys, "stdout", stream)
+        assert main(["matrix", str(root), "--json"]) == 1
+        assert stream.closed
+        if gate and failure == "write":
+            assert stream.chunks == []
 
+    if os.name == "posix":
+        large = tmp_path / "large"
+        large.mkdir()
+        runs = [{"id": f"run-{index:03d}", "name": f"Run {index}"} for index in range(100)]
+        results = [
+            {
+                "id": f"r-{run_index:03d}-{metric_index:03d}",
+                "run_id": f"run-{run_index:03d}",
+                "name": f"metric-{metric_index:03d}",
+                "value": float(metric_index),
+            }
+            for run_index in range(100)
+            for metric_index in range(100)
+        ]
+        (large / "runevidence.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "0.2",
+                    "project": {"id": "p", "name": "P"},
+                    "runs": runs,
+                    "results": results,
+                },
+                separators=(",", ":"),
+            ),
+            encoding="utf-8",
+        )
+        source_root = Path(__file__).resolve().parents[1]
+        wrapper = (
+            "import sys\n"
+            "import runevidence.cli as cli\n"
+            f"cli._STREAM_METRIC_MATRIX_JSON = {gate!r}\n"
+            "raise SystemExit(cli.main(sys.argv[1:]))\n"
+        )
+        process = subprocess.Popen(
+            [sys.executable, "-c", wrapper, "matrix", str(large), "--json"],
+            cwd=str(source_root), env=_exec_env(source_root),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        assert process.stdout is not None and process.stderr is not None
+        assert process.stdout.readline()
+        process.stdout.close()
+        stderr = process.stderr.read()
+        code = process.wait(timeout=30)
+        assert code != 0
+        assert b"BrokenPipeError" not in stderr
+        assert b"Traceback (most recent call last)" not in stderr
 
 def test_streaming_gate_matches_runtime_version():
     import runevidence.cli as cli_module
