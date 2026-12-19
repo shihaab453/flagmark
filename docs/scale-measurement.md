@@ -466,7 +466,21 @@ single-manifest runs-list-json 160.059 to 95.941 MiB (40.06% cut, wall 0.597x) a
 1.036x and identical output bytes and SHA; workspace runs JSON controls (list 24.67% cut, dict
 +0.35% noise), text controls and workspace matrix JSON controls stay within noise with identical
 output SHAs. Loader and model retention, text-mode serialization and workspace matrix default
-large-scalar limits remain residuals; no claim is extended.
+large-scalar limits remain residuals; no claim is extended. Single-manifest runs text bounded
+JSON-prefix output is delivered as specified by `docs/runs-text-bounded-prefix-rfc.md` on Python
+3.12 final merged-base three-run medians: single-manifest runs-dict-text 128.070 to 95.883 MiB
+(25.13% cut, wall 0.408x) and runs-list-text 128.020 to 96.000 MiB (25.01% cut, wall 0.550x),
+confirmed at 25.05% and 25.11% with walls 0.659x and 0.472x, identical output bytes and SHA;
+workspace runs text controls stayed within +0.5 MiB absolute noise and JSON controls stayed flat
+with identical output SHAs. The literal pre-registered wall rule failed on two untouched control
+cells across those final sessions: workspace-runs-dict-text 1.387x then 1.260x and loader
+load-dict 1.364x then 1.502x (17 to 55 ms absolute; workspace-list 0.997x then 1.367x; JSON worst
+1.130x). The panel recorded that literal failure and waived it as sequential-block host noise on
+routes not reaching changed code (the wall clock starts after imports), with no threshold change
+and no extra confirmation session. Wide-metadata Python validation is 2.0x to 2.6x slower in
+direct helper timing while CLI timing stays within manifest-load noise. Loader/model retention,
+workspace text serialization and matrix/public eager large-scalar limits remain residuals; no
+claim is extended.
 
 The compare near-cap pair is record-only at 1,502.453 MiB with 2 reads, 4 parses and 2 loads.
 The single-large arm measures 135.859 MiB at 20 members against 135.809 MiB at 1, which shows
