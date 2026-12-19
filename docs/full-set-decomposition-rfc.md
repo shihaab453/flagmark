@@ -234,20 +234,19 @@ document, refusal, with zero `read_member_manifest`; base is document, N member 
 
 ### 3.6 The `report --baseline` residual
 
-`report --baseline` streams its baseline side as specified by `docs/report-baseline-rfc.md`, and remains a
-residual because the target set stays live. `cmd_report` keeps the delivered `_loaded` call plus
-`report_data(loaded, ..., baseline_root=)`, not the index. `baseline_diff` loads the baseline document through
-`_load_workspace_core` under the delivered existence guard and `WorkspaceError` swallow, then reads and parses one
-baseline member at a time through `_streamed_manifests`, and projects and compares it as it arrives, so the second
-model set is never live. The target set stays live because whole-object equality reads `item.manifest` from it. No
-indexed baseline-diff variant and no second baseline-diff body are added.
+`report --baseline` streams its baseline side as specified by `docs/report-baseline-rfc.md` and its target side as
+amended by `docs/report-baseline-target-compact-rfc.md`. `cmd_report` uses `_report_baseline_phases` on the indexed
+single pass with a private compact target state side map collected from the first parse; `baseline_diff` keeps its
+signature and streams the baseline document through `_load_workspace_core` under the existing existence guard and
+`WorkspaceError` swallow, then reads and parses one baseline member at a time through `_streamed_manifests`, so
+neither full target models nor a second baseline model set stays live. The read count remains 2N + N_b: target index
+and check passes plus the baseline load, not 3N. No second baseline-diff body is added; one comparison body serves
+both the indexed route and the direct full-model adapter.
 
-Three reasons make it a residual. First, whole-object equality compares `_projection` dumps on both sides, so sharing
-the index parse would retain one full projection per member, 1.321 MiB each, about 1.29 GiB at 1,000 members
-(arithmetic), and the route cannot pass the heavy-against-heavy-padded band. Second, `baseline_diff` is called inside
-`report_data` and reads `item.manifest` from the target set, so indexed members would give a silently empty `current`
-projection and every object would read as removed. Third, the read count is 2N + N_b, the target load and check pass
-plus the baseline load, not 3N, because the baseline count need not equal the target count.
+The earlier full-projection retention estimate remains why exact target projection data is rejected (measured
+0.51% and 0.34% cuts on heavy 250 and 1,000); compact per-object SHA-256 tokens from `model_dump(mode="json")`
+output preserve whole-object equality without that retention. The route remains a measured residual without a new
+300 MiB or 2.5x claim.
 
 The shared core interface keeps the key order without a post-hoc assignment. `_report_data_core` takes a `baseline`
 keyword value and places it inline in the envelope literal at the delivered position, between `check_policy` and
@@ -591,12 +590,10 @@ codes are unchanged, and the second stale check under the lock stays.
 
 ### 12.4 Residuals
 
-`report --baseline` streams its baseline side as specified by `docs/report-baseline-rfc.md`, and the target stays
-on the delivered `_loaded` path, so the route keeps its whole-object projection equality and its 2N + N_b read count.
-The target set stays live, so the route remains a residual.
-`graph --detail --format json` remains on the delivered `_loaded` path
-because it dumps every field of every object. The object-dense regime remains a residual shape. No indexed variant of
-either path was added.
+`report --baseline` streams its baseline side as specified by `docs/report-baseline-rfc.md`, and its target side now
+records the compact equality-token state specified by `docs/report-baseline-target-compact-rfc.md`. It keeps 2N + N_b
+reads, whole-object equality and identical bytes; the route remains a measured residual without a new claim.
+The object-dense rich shape remains a report-phase deadline residual.
 
 ### 12.5 Counts and the phase split
 
