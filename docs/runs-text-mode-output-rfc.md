@@ -3,7 +3,12 @@
 Status: design proposal, documentation only. Superseding note (2026-12-19):
 single-manifest legacy matrix JSON streaming is specified by
 [`docs/run-matrix-json-streamed-rfc.md`](run-matrix-json-streamed-rfc.md);
-the legacy matrix residual in section 9 is amended by that RFC. Nothing in
+the legacy matrix residual in section 9 is amended by that RFC.
+Single-manifest `runevidence runs` text large-scalar serialization and
+`format_runs` are specified by
+[`docs/runs-text-bounded-prefix-rfc.md`](runs-text-bounded-prefix-rfc.md);
+the single-manifest text non-goal and residual statements below are amended
+by that RFC. Nothing in
 this document changes
 source, test, schema, adapter, database, release or authority. It is written
 against merged `main` at `35c64ffd0ebfd3763472978eeb0bb7df1edf18f6`
@@ -64,8 +69,11 @@ the workspace text route holds and emits its rows:
 Non-goals and explicit scope limits:
 
 - Single-manifest `runevidence runs` text output and `format_runs` are
-  unchanged. That route still keeps its loaded `Manifest`, loaded source and
-  row list, and remains a named residual.
+  unchanged by this workspace text RFC; their large-scalar serialization is
+  specified by
+  [`docs/runs-text-bounded-prefix-rfc.md`](runs-text-bounded-prefix-rfc.md).
+  That route still keeps its loaded `Manifest`, loaded source and row list,
+  which remains a named residual.
 - Workspace `runs --json`, `runs_data`, `_runs_streamed`, `_runs_envelope`,
   `_runs_json_rows`, `_runs_json_stream`, `inventory_rows` and the layout
   helper `_write_runs_json_document` keep their signatures, returns and
@@ -478,13 +486,17 @@ Implementation candidate anchors in the proposed change:
 - **Single-manifest `runevidence runs` text and loaded manifest retention.**
   The legacy single-manifest route still loads and retains its `Manifest`,
   `LoadedManifest.source_bytes` and row list; its text-mode large scalar
-  serialization remains an accepted residual, while runs JSON large scalar
-  string streaming is specified by
+  serialization is specified for the single-manifest text route by
+  [`docs/runs-text-bounded-prefix-rfc.md`](runs-text-bounded-prefix-rfc.md),
+  while workspace runs text mode remains an accepted residual and runs JSON
+  large scalar string streaming is specified by
   [`docs/runs-json-large-string-streaming-rfc.md`](runs-json-large-string-streaming-rfc.md).
   A focused probe recorded a 32 MiB dict-value writer peak of 32.003 MiB and
   a list-contained 32 MiB peak of 64.004 MiB; a 32 MiB single-manifest
   metadata delta of 128.379 to 128.395 MiB showed no gain from the runs JSON
-  streaming unit. No text-mode change is proposed here.
+  streaming unit. This workspace text RFC proposes no text-mode change here;
+  single-manifest runs text bounded-prefix output is specified by
+  [`docs/runs-text-bounded-prefix-rfc.md`](runs-text-bounded-prefix-rfc.md).
 - **Matrix text mode, public `matrix_data`/`_matrix_streamed` and legacy
   `runevidence matrix`.** Workspace matrix text and the public eager matrix
   APIs still retain full cell lists; legacy `run_matrix.py::metric_matrix` is
