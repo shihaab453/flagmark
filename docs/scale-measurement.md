@@ -480,7 +480,15 @@ routes not reaching changed code (the wall clock starts after imports), with no 
 and no extra confirmation session. Wide-metadata Python validation is 2.0x to 2.6x slower in
 direct helper timing while CLI timing stays within manifest-load noise. Loader/model retention,
 workspace text serialization and matrix/public eager large-scalar limits remain residuals; no
-claim is extended.
+claim is extended. The discover/init member-manifest size cap is delivered as specified by
+`docs/discover-member-manifest-cap-rfc.md` on the two discover/init reads only, reusing the
+existing 50 MiB protected member limit inclusive (52,428,800 bytes). Feasibility scratch
+prototype three-run medians on one host refused the padded child rows at C/json 90.07, C/init
+89.97, D/json 90.07 and D/init 90.11 MiB absolute (max 90.18) against pre-patch current-main
+324.21, 324.17, 358.02 and 358.07 MiB, reading exactly 52,428,801 bytes (cap + 1) of the child
+manifest, with boundary outputs and refusal parity on discover and init. The cap bounds raw bytes
+on those reads only and claims no general memory ceiling; direct routes, the retained-error row
+and the parked shared-cap direction remain residuals, and no claim is extended.
 
 The compare near-cap pair is record-only at 1,502.453 MiB with 2 reads, 4 parses and 2 loads.
 The single-large arm measures 135.859 MiB at 20 members against 135.809 MiB at 1, which shows

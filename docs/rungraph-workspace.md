@@ -357,10 +357,18 @@ exit `2`. The 200 MiB claim covers a refused tree only when its post-refusal pre
 is at or below 200 MiB, so a refusal does not remove retained member or earlier-error payload
 that is already above the cap.
 
-A proposed discover/init member-manifest size cap and fixed refusal text are specified by
-[`docs/discover-member-manifest-cap-rfc.md`](discover-member-manifest-cap-rfc.md). That RFC is a
-design proposal for the discover and init member-manifest read only; the delivered path remains
-uncapped there until it is implemented.
+The discover and init member-manifest read is capped at 50 MiB inclusive (52,428,800 bytes),
+reusing the same protected member-manifest limit every downstream workspace route already
+applies; the design is [`docs/discover-member-manifest-cap-rfc.md`](discover-member-manifest-cap-rfc.md).
+Exactly 52,428,800 raw bytes on disk are accepted and 52,428,801 are refused before decoding,
+parsing or validation. A refused member keeps `loads: false`, `schema_version: null` and the
+fixed error `manifest '<resolved name>' is too large`, appears at its member position in
+`errors`, and exits `2`. `init` without `--force` refuses through the discovery error envelope and
+writes nothing; `init --force` keeps its delivered behavior. The two discover and `--check`
+member reads are capped only; direct single-file routes, rescan, protected member reads and the
+16 MiB workspace document cap are unchanged, and direct routes still accept legal manifests
+above 50 MiB. The cap bounds raw manifest bytes on these two reads and claims no general memory
+ceiling.
 
 `discover` reads each declared member manifest once, in its own folder scan, and does not retain
 the per-member model that the full load builds. The five row routes stream their initial member
