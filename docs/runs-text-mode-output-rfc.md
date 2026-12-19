@@ -477,12 +477,14 @@ Implementation candidate anchors in the proposed change:
 
 - **Single-manifest `runevidence runs` text and loaded manifest retention.**
   The legacy single-manifest route still loads and retains its `Manifest`,
-  `LoadedManifest.source_bytes` and row list; its one large scalar chunk and
-  list-contained newline-replace copy remain accepted size limits. A focused
-  probe recorded a 32 MiB dict-value writer peak of 32.003 MiB and a
-  list-contained 32 MiB peak of 64.004 MiB; a 32 MiB single-manifest metadata
-  delta of 128.379 to 128.395 MiB showed no gain from the runs JSON streaming
-  unit. No change is proposed here.
+  `LoadedManifest.source_bytes` and row list; its text-mode large scalar
+  serialization remains an accepted residual, while runs JSON large scalar
+  string streaming is specified by
+  [`docs/runs-json-large-string-streaming-rfc.md`](runs-json-large-string-streaming-rfc.md).
+  A focused probe recorded a 32 MiB dict-value writer peak of 32.003 MiB and
+  a list-contained 32 MiB peak of 64.004 MiB; a 32 MiB single-manifest
+  metadata delta of 128.379 to 128.395 MiB showed no gain from the runs JSON
+  streaming unit. No text-mode change is proposed here.
 - **Matrix text mode, public `matrix_data`/`_matrix_streamed` and legacy
   `runevidence matrix`.** Workspace matrix text and the public eager matrix
   APIs still retain full cell lists; legacy `run_matrix.py::metric_matrix` is

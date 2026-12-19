@@ -1,8 +1,14 @@
 # `runs --metadata` output and emitter RFC
 
-Status: design proposal, documentation only. Nothing in this document changes
-source, test, schema, adapter, database, release or authority. It is written
-against `main` at `54d7d5068d6dbc2c05d2e9e79b894c019d446c06` (`54d7d506`,
+Status: design proposal, documentation only. Superseding note (2026-12-19):
+runs JSON large scalar string streaming for these two emitters is specified by
+[`docs/runs-json-large-string-streaming-rfc.md`](runs-json-large-string-streaming-rfc.md);
+the single large scalar token and list-contained newline-replace statements in
+sections 4.1, 4.6, 7, 8.3 and 9 are amended by that RFC for the two runs
+emitters, while the envelope, indentation, key order, encoding flags and
+matrix-route default behavior remain as described. Nothing in this document
+changes source, test, schema, adapter, database, release or authority. It is
+written against `main` at `54d7d5068d6dbc2c05d2e9e79b894c019d446c06` (`54d7d506`,
 FlagMark `0.2.0a2` release). A scratch prototype was measured on one Linux
 host to check byte identity and memory behavior; every prototype figure is
 labelled and none is a bound. No public text, schema, schema version, adapter,
@@ -145,8 +151,13 @@ accepted size limit, not a bound. CPython's list encoder yields a separator
 and the encoded item in one chunk, and a list member's chunk contains a
 newline, so a list-contained large scalar also takes the newline-replace path
 and copies that chunk. This replace copy is disclosed next to the single-token
-limit, not fixed: a focused `tracemalloc` probe measured a 32 MiB dict-value
-scalar at 32.003 MiB writer peak and the same string in a list at 64.004 MiB.
+limit, not fixed in the original proposal: a focused `tracemalloc` probe
+measured a 32 MiB dict-value scalar at 32.003 MiB writer peak and the same
+string in a list at 64.004 MiB. Amended (2026-12-19): the two runs emitters
+opt into bounded large-string streaming as specified by
+`docs/runs-json-large-string-streaming-rfc.md`; calls that keep the default
+flag, including workspace matrix JSON, retain this token and replace-copy
+limit.
 Empty rows write `[]`. After the closing bracket the helper writes
 `,\n  "exit_code": <json value>`, `\n}\n` and calls `stream.flush()`. Header
 scalar values are serialized through the caller's scalar encoder, never
@@ -396,9 +407,11 @@ Mid-stream failure contract, consistent with
   which transiently encodes them to bytes internally as part of the text
   stream; no whole-output Python `bytes` object and no accumulated document
   string are built. A single large scalar token is still one encoded chunk
-  from the caller's encoder, which is an accepted size limit, not a bound. The
-  list-contained scalar replace copy disclosed in 4.1 also remains an
-  accepted size limit next to that token limit, not avoided.
+  from the caller's encoder, which is an accepted size limit, not a bound on
+  the default-flag path. The list-contained scalar replace copy disclosed in
+  4.1 is avoided for the two runs emitters by the opt-in streaming in
+  `docs/runs-json-large-string-streaming-rfc.md`; the default-flag path
+  retains that limit.
 - The old alias survival pin
   `tests/test_row_route_streamed_load.py:839` is replaced by
   `tests/test_row_route_streamed_load.py:876`
@@ -544,9 +557,11 @@ Changed in the scratch prototype:
    digest on entry and on failure. Single-manifest keeps its one loaded
    `Manifest`; only its whole output string is removed. The writer builds no
    whole-row string and no whole-row indented copy, flushes explicitly, and
-   has no whole-output Python bytes object or accumulated document string; a
-   single large scalar token and the list-contained replace copy disclosed in
-   4.1 remain accepted size limits, not bounds.
+   has no whole-output Python bytes object or accumulated document string; the
+   single large scalar token and list-contained replace copy disclosed in 4.1
+   are amended for the two runs emitters by
+   `docs/runs-json-large-string-streaming-rfc.md` and remain limits on the
+   default-flag path, not bounds.
 6. Public `runs_data`, `runs_manifest`, `format_runs` and `_runs_streamed`
    signatures and behavior are unchanged; the structural pins are updated on
    purpose rather than loosened; no public type or flag is added; no text
@@ -717,8 +732,10 @@ the same 32 MiB string contained in a list, where the CPython list chunk
 contains a newline and takes the replace copy. Both routes still transiently
 hold one encoded chunk for a large scalar token and one text-layer encoding
 transient while the loaded manifest stays live; the probe records those
-observations without a bound or claim. A single large scalar token and the
-list-contained replace copy remain accepted size limits, not bounds. The
+observations without a bound or claim. The single large scalar token and
+list-contained replace copy are amended for the two runs emitters by
+`docs/runs-json-large-string-streaming-rfc.md`; the recorded probe remains
+pre-amendment evidence and the default-flag path keeps the limit. The
 `single-manifest-metadata` row measures only the large metadata payload
 emitter shape and still retains its loaded `Manifest`, `LoadedManifest` and
 row list; remaining text-mode and single-manifest large model retention rows
@@ -733,8 +750,10 @@ stay queued residuals. These are record-only one-run probes, never bounds.
   kinds live. No count pre-pass was attempted.
 - Single-manifest model and row retention: `runevidence runs` still retains
   its one loaded `Manifest`, `LoadedManifest` and row list; only the whole
-  output string is removed. A single large scalar token and the list-contained
-  replace copy remain accepted size limits, not bounds.
+  output string is removed. Runs JSON large scalar string streaming is
+  specified by `docs/runs-json-large-string-streaming-rfc.md` (Python 3.12
+  measured; loader/model residual remains); the default-flag path, including
+  workspace matrix JSON, keeps the token and replace-copy limits, not bounds.
 - Real closed-pipe SIGPIPE behavior on POSIX for these two routes and Windows
   broken-pipe and exit-code parity remain named residuals; only injected
   `BrokenPipeError` unit coverage is present.
