@@ -1396,6 +1396,7 @@ def _runs_json_stream(
         exit_code=0,
         encode=_encode_workspace_runs_json,
         encode_chunks=_encode_workspace_runs_json_chunks,
+        stream_large_strings=True,
     )
     return 0
 

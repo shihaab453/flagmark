@@ -747,6 +747,7 @@ def _write_runs_json(data: dict) -> None:
         exit_code=data["exit_code"],
         encode=_encode_runs_json,
         encode_chunks=_encode_runs_json_chunks,
+        stream_large_strings=True,
     )
 
 
