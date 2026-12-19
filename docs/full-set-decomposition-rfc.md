@@ -651,7 +651,7 @@ delivered unit is reopened.
 Forward note, 2026-12-02. The full-set base comparator arm ran at `c699c12` through the `21c4688` harness. The five
 250-member cells (`validate`, `report`, `impact`, `graph` and `_author`) are admitted as measured instrumented
 three-run reductions on 2026-12-02, per route and member count. The 1,000-member cells, the near-cap rows, the
-rich-object rows and the plain tracer-off arm remain residuals or record-only, and no bound is claimed. This note
+rich-object rows and the plain tracer-off arm remain residuals or record-only for memory, and no bound is claimed. This note
 records the outcome and does not rewrite the design above.
 
 ### 12.7 Head-only scope and the post-merge series

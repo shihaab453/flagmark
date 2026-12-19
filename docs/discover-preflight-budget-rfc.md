@@ -634,9 +634,14 @@ The exact basis for the pair index is the requested allocation reported by
 `sys.getsizeof`, not an allocator size class: the `array` object is 80 B, its data
 block is 4 B per allocated slot, and the pre-sized outer list is 56 B plus 8 B per
 slot. The string model remains `internal(s)` from section 5.1, with the 49 B ASCII
-or 76 B non-ASCII header and one, two or four bytes per character. The measured
-16 B CPython string gap is inside the 1.20 margin, so the margin covers the
-difference and no cap moves. The 200.0 MiB threshold, the 144,004,437 B integer
+or 76 B non-ASCII header and one, two or four bytes per character. The model
+is a safe upper bound rather than a runtime equality on every Python version:
+CPython 3.12 reports headers of 41 B ASCII, 58 B BMP and 60 B astral against
+the model's 49 B and 76 B, and stores Latin-1 as one byte per character while
+the model charges two. `sys.getsizeof` equality is asserted only on Python
+older than 3.12 for ASCII and astral strings; the measured 16 B CPython string
+gap on the POSIX mixed paths is inside the 1.20 margin, so the margin covers
+the difference and no cap moves. The 200.0 MiB threshold, the 144,004,437 B integer
 limit and the 300.0 MiB process budget are unchanged.
 
 ### 16.6 The two refusal texts
