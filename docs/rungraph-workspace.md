@@ -196,7 +196,11 @@ cycles are reported per strongly connected component with a bounded example list
   time and per-run artifact/result counts. Adapter metadata is opt-in with `--metadata`;
   `--summaries` adds whitelisted MLflow/Sacred/W&B fields without raw metadata;
   `--member` restricts the inventory. It reads the loaded manifest snapshot and no artifact.
-- `impact` returns the claims whose dependency closure contains the requested node.
+- `impact` returns the claims whose dependency closure contains the requested node. A design
+  proposal to compute each claim state's support closure once per report impact construction
+  instead of once per finding is in
+  [`docs/report-impact-state-closure-rfc.md`](report-impact-state-closure-rfc.md); that RFC
+  delivers no behavior or timing claim by itself.
 - `compare` prints recorded values for one metric; `matrix` lays members against metrics;
   `leaderboard` ranks finite numeric values with ties sharing a rank; `stats` summarizes each
   metric. Rows are identified by `(member, run, result ID)`, so duplicate result names are
