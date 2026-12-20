@@ -1,6 +1,6 @@
 # Readable GitHub Action failure and findings summary RFC
 
-Status: design proposal v2, documentation only, second design-gate amendment to
+Status: design proposal v3, documentation only, third design-gate amendment to
 the Q05 CI verification RFC for Q09. Nothing in this document changes source,
 tests, schemas, adapters, workflows, release automation or runtime behaviour.
 It is written against `main` at
@@ -17,8 +17,9 @@ No implementation is authorised until that panel unanimously accepts this RFC.
 Amendment history and verification are recorded in section 7.
 
 Queue order: the priority queue orders Q09 after Q08 (Action adversarial
-qualification). At this amendment Q08 is PR #364 on
-`fix/q08-action-adversarial` (head `972b2ea9`), open and not merged. Q09
+qualification). At this amendment, as a point-in-time snapshot, Q08 is PR #364
+on `fix/q08-action-adversarial` (head
+`3fe8f93296142249f526c733293cc2c32d12e6a3`), open and not merged. Q09
 implementation waits for Q08 to be accepted and merged, or for the owner to
 record an explicit deviation; this RFC changes no Action code.
 
@@ -65,14 +66,20 @@ The proposed contract is:
   treated as untrusted PR data. They are NFC-normalized, control characters,
   ANSI escapes, newlines, bidi and zero-width characters are rendered as
   visible escapes, HTML and Markdown syntax is neutralized, and Markdown
-  punctuation including `:`, `@`, `[`, `]`, `*`, `_`, `~`, `#`, `!`, `|`,
-  backslash and backtick is escaped. Colon escaping blocks workflow-command
-  `::` sequences and scheme-based autolinks such as `http://` and
-  `javascript:` but does not block GFM `www.` autolinks, which need no colon.
-  The dot immediately after a case-insensitive `www` is therefore escaped as
-  `\.` so `www.example.com` and `WWW.EXAMPLE.COM` cannot form autolinks. The
-  escaping is verified with cmark-gfm, and absolute local or runner paths are
-  redacted.
+  punctuation including `:`, `[`, `]`, `*`, `_`, `~`, `#`, `!`, `|`,
+  backslash and backtick is escaped. `@` is rendered as the visible
+  four-character ASCII escape `\x40` so no `@` reaches the Markdown renderer.
+  Colon escaping blocks workflow-command `::` sequences and the direct
+  `http://`, `https://` and `javascript:` autolinks tested in cmark-gfm, but it
+  is not a general scheme guard: cmark-gfm still forms `mailto:` and `xmpp:`
+  autolinks from scheme text with an escaped colon, and forms email autolinks
+  from `user\@example.com`, `user\@example\.com` and `user&#64;example.com`.
+  Removing `@` blocks those email, `mailto:` and `xmpp:` forms. The dot
+  immediately after a case-insensitive `www` is escaped as `\.`, including the
+  first dot of an appended truncation suffix, so `www.example.com`,
+  `WWW.EXAMPLE.COM` and a field truncated right after `www` (`www\...`) cannot
+  form autolinks. The escaping is verified with cmark-gfm, and absolute local
+  or runner paths are redacted.
 - Relative links are rendered only for paths that resolve inside the workspace
   to an existing path and pass strict relative-path checks. Absolute paths,
   schemes such as `http:`, `https:`, `javascript:` and `file:`, traversal,
@@ -97,12 +104,17 @@ The proposed contract is:
   fixed error summary to stdout inside a stop-commands frame when stdout is
   writable, and writes no step summary because runner path containment has not
   been checked yet. Otherwise summaries are emitted first and writing the
-  three `GITHUB_OUTPUT` fields is the final write. If that write fails, the
-  outcome becomes error `2`, a fixed framed correction line is emitted on
-  stdout when writable, the same correction line is appended to any step
-  summary already written, a fixed sanitized error is logged, and the process
-  exits `2`. A clean summary is final and uncorrected only when the Action
-  exits `0` and every output and summary write succeeded.
+  three `GITHUB_OUTPUT` fields in one buffered append payload is the final
+  write. If that write fails or is partial, the outcome becomes error `2`, a
+  fixed framed correction line is attempted on stdout, the same correction
+  line is appended to any step summary already written on a best-effort basis,
+  and a best-effort append of `exit-code=2` and `status=error` overrides is
+  attempted on a fresh line boundary. A fixed sanitized error is logged and
+  the process exits `2`. If a correction or override append also fails, the
+  process still exits `2` and the error outputs are authoritative; an
+  already-written clean summary may remain uncorrected. A clean summary is
+  final and uncorrected only when the Action exits `0` and every output and
+  summary write succeeded.
 - The Action still exits `0` for clean, `1` for findings and `2` for every
   error or could-not-check case. Its three fixed outputs keep their existing
   values and meanings.
@@ -268,10 +280,12 @@ these rules, which this amendment preserves and extends:
   path from the CLI contract; Q09 must not copy it into the summary.
 - Sanitize untrusted claim IDs, result IDs, paths and messages before any
   Markdown or HTML rendering: strip or escape control characters and ANSI,
-  neutralize workflow-command lines, escape Markdown and HTML, escape the dot
-  after case-insensitive `www` to block GFM autolinks, refuse untrusted
-  `javascript:`, `http:` and `www.` link targets, and make relative paths safe
-  links only inside the known workspace layout.
+  neutralize workflow-command lines, escape Markdown and HTML, render `@` as a
+  visible escape and escape the dot after case-insensitive `www` (including a
+  truncated suffix) to block GFM email, `mailto:`, `xmpp:` and `www.`
+  autolinks, refuse untrusted `javascript:`, `http:`, `mailto:`, `xmpp:` and
+  `www.` link targets, and make relative paths safe links only inside the
+  known workspace layout.
 - Never turn partial, cancelled, unverified or failed output into a success
   summary. Show the original CLI exit code, distinguish findings `1` from
   error `2`, and cap rows and bytes.
@@ -365,20 +379,38 @@ Order in the launcher is fixed:
 6. Emit the canonical summary to standard output inside its fresh
    per-summary stop-commands frame. If this write fails, set the outcome to
    error `2`, log a fixed sanitized error, suppress and redirect standard
-   output safely, and if a non-error step summary was already written append
-   the fixed correction line from section 3.5.
+   output safely, and if a non-error step summary was already written attempt
+   to append the fixed correction line from section 3.5. A failed correction
+   append is logged, still exits `2`, and leaves the error output fields
+   authoritative.
 7. Emit the existing final metadata line. If that write fails, apply the same
-   error outcome, safe stdout suppression and step summary correction, and
-   write error values rather than clean values in the output step.
-8. Write the existing three fields to `GITHUB_OUTPUT` for the final outcome.
-   This is the final write. If it fails, set the outcome to error `2`, log the
-   fixed sanitized error `Could not write GITHUB_OUTPUT; exit code 2.`, emit
-   the fixed framed correction line on standard output when stdout is
-   writable, append the same correction line to any step summary already
-   written, and return `2`. No clean output is committed on a failed write.
+   error outcome, safe stdout suppression and best-effort step summary
+   correction, and write error values rather than clean values in the output
+   step.
+8. Write the existing three fields to `GITHUB_OUTPUT` for the final outcome in
+   one buffered append payload containing `exit-code=<...>`,
+   `status=<...>` and `flagmark-version=<...>`, each with its trailing LF.
+   Verify the write returned the full character count and the file grew by the
+   payload byte length. This is the final write. If the write fails, returns
+   short, leaves a partial payload or fails the size check, set the outcome to
+   error `2`, log the fixed sanitized error
+   `Could not write GITHUB_OUTPUT; exit code 2.`, attempt to emit the fixed
+   framed correction line on standard output when stdout is writable, attempt
+   to append the same correction line to any step summary already written, and
+   attempt one best-effort append of the `exit-code=2` and `status=error`
+   override lines on a fresh line boundary. If the file is non-empty and does
+   not end with LF, or its tail cannot be read safely, the override append
+   starts with one LF. If the override append also fails, log the fixed
+   sanitized error `Could not append GITHUB_OUTPUT error overrides; exit code
+   2.` and still return `2`. If a correction write also fails, log a fixed
+   sanitized error and still return `2`. No clean output is committed on a
+   failed or partial write; exit `2` and any error overrides are authoritative.
 9. Return the final Action exit code. A clean summary is final and uncorrected,
    and clean output values are reported, only when the Action exits `0` and
-   every `GITHUB_OUTPUT`, step-summary and stdout write succeeded.
+   every `GITHUB_OUTPUT`, step-summary and stdout write succeeded. If a
+   correction stdout or step-summary write also fails, the already-written
+   clean summary may remain uncorrected, while exit `2` and the error output
+   fields remain authoritative.
 
 The summary is emitted for these terminal outcomes:
 
@@ -394,8 +426,9 @@ The summary is emitted for these terminal outcomes:
 | Step summary path set but unsafe, unwritable or over the ceiling | unchanged | `error`, `2` | Step summary skipped, fixed sanitized error logged, stdout carries the rebuilt error summary and outputs record error `2` |
 | Malformed, truncated, missing or inconsistent validation JSON | any | `error`, `2` | Error summary naming the original CLI exit and fixed parse, capture-limit or consistency reason; no findings claim and no success claim. A CLI exit `1` becomes Action error `2` when JSON exceeds 2097152 bytes or fails consistency. |
 | Cancellation, timeout, killed launcher or killed child | non-zero or cancelled | error `2` if the launcher regains control; otherwise cancelled or failed job | Never green. No summary is guaranteed after an external kill; if the launcher handles the unexpected child return or signal it emits an error summary. A partially written summary never changes the job result to green. |
-| Broken pipe or closed stdout reader | unchanged | `error`, `2` | Outcome becomes error `2`, `GITHUB_OUTPUT` records `exit-code=2` and `status=error`, any written step summary is corrected with the fixed correction line, and stdout is redirected to the null device so Python shutdown does not override the exit code. |
-| `GITHUB_OUTPUT` write failure after summaries were written | unchanged | `error`, `2` | Fixed framed correction line on stdout when writable, fixed correction line appended to any previously written step summary, fixed sanitized error logged, no clean summary left uncorrected, no clean output committed, exit `2` |
+| Broken pipe or closed stdout reader | unchanged | `error`, `2` | Outcome becomes error `2`, `GITHUB_OUTPUT` records `exit-code=2` and `status=error`, any written step summary is corrected with the fixed correction line on a best-effort basis, and stdout is redirected to the null device so Python shutdown does not override the exit code. If the correction write also fails, exit `2` and the error output fields remain authoritative and the summary may remain uncorrected. |
+| `GITHUB_OUTPUT` write failure after summaries were written | unchanged | `error`, `2` | Fixed framed correction line attempted on stdout when writable, fixed correction line appended to any previously written step summary on a best-effort basis, best-effort `exit-code=2` and `status=error` override append on a fresh line boundary, fixed sanitized error logged, no clean output committed, exit `2`. If a correction write or the override append also fails, exit `2` and error outputs remain authoritative and an already-written clean summary may remain uncorrected. |
+| Partial `GITHUB_OUTPUT` write after summaries were written | unchanged | `error`, `2` | The single three-field buffered payload is detected as partial by a short return or file-size check; the launcher maps to error `2`, attempts stdout and step-summary correction, attempts `exit-code=2` and `status=error` overrides on a fresh line boundary, logs the fixed sanitized errors, does not commit clean output, and exits `2`. If a correction or override append also fails, exit `2` and error outputs remain authoritative and the clean summary may remain uncorrected. |
 
 The Action still writes only the existing `exit-code`, `status` and
 `flagmark-version` outputs. The summary is not a new Action output, not a
@@ -435,10 +468,11 @@ launcher refuses to write the file, logs a fixed sanitized error such as
 maps the outcome to error `2` and status `error`, skips the step summary,
 rebuilds the stdout error summary and writes error values to `GITHUB_OUTPUT`.
 If bytes might already have been appended before the failure, it attempts to
-append the fixed correction line; a failed correction append is logged and
-still exits `2`. This is the accepted fail-closed policy for a set-but-unsafe
-or unwritable `GITHUB_STEP_SUMMARY`: the Action does not degrade to a warning
-while keeping a clean validation result. It never writes inside the workspace
+append the fixed correction line; a failed correction append is logged, still
+exits `2`, and leaves error output fields authoritative even if the summary
+bytes remain uncorrected. This is the accepted fail-closed policy for a
+set-but-unsafe or unwritable `GITHUB_STEP_SUMMARY`: the Action does not degrade
+to a warning while keeping a clean validation result. It never writes inside the workspace
 to recover and never silently drops a requested runner summary while reporting
 clean. The runner file is a runner-provided file outside the checkout; it
 requires no GitHub token permission, no secret and no new workflow
@@ -583,22 +617,42 @@ sanitizer:
      reach the summary.
    - Replace `&` with `&amp;`, `<` with `&lt;` and `>` with `&gt;`, so raw HTML
      cannot form.
-   - Prefix `\`, `|`, `[`, `]`, backtick, `*`, `_`, `~`, `:`, `@`, `#` and `!`
+   - Prefix `\`, `|`, `[`, `]`, backtick, `*`, `_`, `~`, `:`, `#` and `!`
      with a backslash. This escapes Markdown emphasis, code, links, images,
-     headings, table separators and mention syntax. Escaping colon and `@`
-     blocks workflow-command `::` sequences, scheme-based autolinks such as
-     `http://`, `https://` and `javascript:`, and email-like mentions, but it
-     is not sufficient for GFM `www.` autolinks because those need no colon.
-     In addition, when the character is `.` and the three raw normalized
+     headings, table separators and workflow-command syntax.
+   - Replace `@` with the visible four-character ASCII escape `\x40` (the
+     literal backslash, `x`, `4`, `0`; a Markdown source that displays the
+     sequence outside a code span writes \\x40 so the backslash survives).
+     The inserted backslash is not escaped again. Removing `@` prevents GFM
+     email autolinks, including `user\@example.com`, `user\@example\.com` and
+     `user&#64;example.com`, which cmark-gfm otherwise renders as `mailto:`
+     links even when `@` is backslash-escaped or HTML-entity encoded, and it
+     prevents mention syntax.
+   - Colon escaping blocks workflow-command `::` sequences and the direct
+     `http://`, `https://` and `javascript:` autolinks tested in cmark-gfm,
+     but it is not a general scheme guard: cmark-gfm still forms `mailto:` and
+     `xmpp:` autolinks from scheme text with an escaped colon when an `@` is
+     present. Removing `@` blocks those email, `mailto:` and `xmpp:` forms in
+     the probe. Colon escaping alone also does not block GFM `www.` autolinks,
+     which need no colon.
+   - In addition, when the character is `.` and the three raw normalized
      characters immediately before it are `www` in any letter case, render
      `\.` instead of `.`. This prevents `www.example.com` and
      `WWW.EXAMPLE.COM` from becoming autolinks while leaving ordinary
-     sentence periods readable. A cmark-gfm probe confirmed that
-     `www.example.com` autolinks, while `www\.example.com`,
-     `WWW\.example.com` and `http\://example.invalid/path` render as plain
-     text.
+     sentence periods readable. Apply the same dot rule to the first dot of
+     the appended truncation suffix when the truncated raw text ends with
+     `www` in any letter case, so a field truncated immediately after `www`
+     renders `www\...`, not `www...`; cmark-gfm autolinks `www...` to
+     `http://www` and renders `www\...` as plain text. A cmark-gfm probe
+     confirmed that `www.example.com` and `www...` autolink, while
+     `www\.example.com`, `WWW\.example.com`, `www\...` and
+     `http\://example.invalid/path` render as plain text, and that email,
+     `mailto:` and `xmpp:` inputs with `@` replaced by `\x40` render plain.
    - Keep printable Unicode letters, digits, spaces and ordinary punctuation.
-3. Append `...` when the raw field was truncated.
+3. Append `...` when the raw field was truncated, except that when the
+   truncated raw text ends with `www` in any letter case, append `\.` as the
+   first suffix dot followed by `..`, so the rendered suffix is `\...` and the
+   field ends `www\...`.
 
 Field limits are: subject and claim ID 120 characters, path 240, message 300,
 hint 300, code 80, member ID 120, labels 80 each. These limits apply before
@@ -783,8 +837,9 @@ Failure and broken-pipe discipline:
   summary was already written for a non-error outcome, the launcher appends
   the exact correction line
   `_Correction: Action output failed while writing the summary or outputs; final Action status is error (exit 2)._`.
-  If the correction append also fails, the process still exits `2` and
-  `GITHUB_OUTPUT` still records error.
+  If the correction append also fails, the process still exits `2`,
+  `GITHUB_OUTPUT` error fields or error overrides remain authoritative, and
+  the already-written summary bytes may remain uncorrected.
 - Startup `GITHUB_OUTPUT` validation fails closed before validation or any
   step summary: a missing, relative, workspace-contained or otherwise unsafe
   path logs the fixed sanitized error
@@ -794,48 +849,66 @@ Failure and broken-pipe discipline:
   path containment has not been checked. Nothing is validated or installed,
   `Scope`, `Path` and `Strict` are `not validated`, and the process exits `2`.
 - After the startup path check succeeds, summaries are emitted before the
-  final `GITHUB_OUTPUT` write. If the final `GITHUB_OUTPUT` write fails, the
+  final `GITHUB_OUTPUT` write. The three output lines are built into one
+  buffered append payload and written once; a short return, exception or file
+  size mismatch is a failed or partial write. On failure or partial write the
   outcome becomes error `2` and status `error`, the fixed sanitized error
   `Could not write GITHUB_OUTPUT; exit code 2.` is logged, the fixed framed
-  correction line is emitted on stdout when stdout is writable, and the same
-  correction line is appended to any step summary already written. This is
+  correction line is attempted on stdout when writable, and the same
+  correction line is attempted on any step summary already written. This is
   the same correction line used for broken pipe and summary write failures.
+  The launcher then attempts one best-effort appended override block containing
+  `exit-code=2` and `status=error`, preceded by one LF when the non-empty file
+  does not end with LF or its tail cannot be read safely. If the override
+  append also fails, the fixed sanitized error
+  `Could not append GITHUB_OUTPUT error overrides; exit code 2.` is logged and
+  the process still exits `2`. If the stdout or step-summary correction also
+  fails, a fixed sanitized error is logged and the process still exits `2`.
   If the write fails after a clean or findings summary was emitted, the
-  correction marks the final error status; no clean summary remains
-  uncorrected and no clean output is committed. Any later attempt to append
-  error output fields that also fails follows the same correction and log
-  rule and still exits `2`.
+  correction marks the final error status when the correction writes succeed;
+  if a correction write also fails, the already-written clean summary may
+  remain uncorrected, but exit `2` and the error output fields remain
+  authoritative and no clean output is committed.
 - A `GITHUB_STEP_SUMMARY` refusal or failure maps to error `2` as described in
   section 3.2, rebuilds the stdout error summary, and writes error output
-  fields. A failure to write final output fields after that still logs,
-  corrects any writable surface and exits `2`. A clean summary is final and
-  uncorrected only when the Action exits `0` and every `GITHUB_OUTPUT`, step
-  summary and stdout write succeeded. No output write failure can leave a
-  clean Action exit or a clean `status` output.
+  fields. A failure or partial write of final output fields after that still
+  logs, attempts correction and error overrides, and exits `2`. A clean
+  summary is final and uncorrected only when the Action exits `0` and every
+  `GITHUB_OUTPUT`, step summary and stdout write succeeded. No output write
+  failure can leave a clean Action exit or a clean `status` output; where a
+  correction write also fails, exit `2` and error output fields or overrides
+  are authoritative even if a clean summary remains visible.
 
 ## 4. Design-only prototype and golden summaries
 
 A disposable prototype under the working directory, not tracked in the
 repository, parsed actual `flagmark ... validate --strict --json` output from
 disposable copies of `examples/generic-experiment` and
-`examples/workspace-study`. The amended prototype includes the case-insensitive
-`www.` dot escape, named-prefix redaction that preserves generic JSON Pointer
+`examples/workspace-study`. The amended prototype includes the `@` visible
+`\x40` escape, the case-insensitive `www.` dot escape and its application to a
+truncation suffix, named-prefix redaction that preserves generic JSON Pointer
 locators, the tightened experiment, workspace, member, claim and impact
-consistency rules, and the startup `GITHUB_OUTPUT` refusal case. The changed
-baseline metric copy changes `runs/baseline/metrics.json` `accuracy` from
-`0.5` to `0.4`, so only `claim-tuning-helps` is affected and
-`claim-tuned-perfect` stays supported. The missing manifest copy removes
-`runevidence.json`; the corrupt workspace copy replaces
-`tuned/runevidence.json` with invalid JSON; the invalid workspace copy
-replaces `rungraph.json` with invalid JSON. A synthetic tricky fixture injects
-Markdown, HTML, ANSI, control, newline, bidi, zero-width, `www.` autolink
-spellings, a multi-component JSON Pointer locator, stable BMP Unicode, long ID
-and long path strings, and a truncation fixture injects 60 long findings. The
+consistency rules, the startup `GITHUB_OUTPUT` refusal case, the single
+buffered three-field `GITHUB_OUTPUT` payload, partial-write error overrides and
+double correction failure. The changed baseline metric copy changes
+`runs/baseline/metrics.json` `accuracy` from `0.5` to `0.4`, so only
+`claim-tuning-helps` is affected and `claim-tuned-perfect` stays supported.
+The missing manifest copy removes `runevidence.json`; the corrupt workspace
+copy replaces `tuned/runevidence.json` with invalid JSON; the invalid workspace
+copy replaces `rungraph.json` with invalid JSON. A synthetic tricky fixture
+injects Markdown, HTML, ANSI, control, newline, bidi, zero-width, email,
+`mailto:` and `xmpp:` autolink attempts with raw, backslash-escaped and
+HTML-entity encodings, `www.` spellings, a field truncated immediately after
+`www`, a multi-component JSON Pointer locator, stable BMP Unicode, long ID and
+long path strings, and a truncation fixture injects 60 long findings. The
 prototype also simulated closed stdout, startup invalid `GITHUB_OUTPUT`, a
-failed `GITHUB_OUTPUT` write after summary emission, and step summary path
-checks. No repository file was modified by the prototype. A cmark-gfm render
+failed full `GITHUB_OUTPUT` write, partial `GITHUB_OUTPUT` writes with error
+overrides, double correction failure, and step summary path checks. No
+repository file was modified by the prototype. A cmark-gfm 2025.10.22 render
 probe over the tricky golden confirmed that only the intended relative link
-renders as a link and no `www.`, `http` or `javascript:` autolink forms.
+renders as a link, email, `mailto:`, `xmpp:`, `www.`/`www...`, `http` and
+`javascript:` autolink forms do not render as links, and `\x40` and `www\...`
+render as plain text.
 
 Observed CLI and summary records, with commands expressed relative to the
 disposable workspace:
@@ -851,7 +924,7 @@ disposable workspace:
 | Startup invalid `GITHUB_OUTPUT` path | not run | not run | `462` | `075b28968fb92f9493278399b176e20d7929902bf22c1f344a4d2ef37468fb8b` |
 | Assurance failure after clean validate | validation `0`, assurance nonzero | `0` validation, Action `2` | `525` | `6f4e925e92d508fbcd764261bd4c38229708da9fc8b6c281b9fdc5db8133f7d7` |
 | Partial validation JSON | truncated JSON after CLI `0` | `0` CLI, Action `2` | `495` | `b0057926cea1aa2278d718e9eeda2ce783aee23787c7d5914225d3a5ab8cf856` |
-| Tricky strings | synthetic JSON from existing schema | `1` | `2069` | `f8dccc908f37c47e156abbce2f99bdd3864e54df70f24e4e4c29167d14037459` |
+| Tricky strings | synthetic JSON from existing schema | `1` | `2773` | `ec053b4ee8221bd45ae35821c77dbe230d7ab31326347e530fcd2e65b7c37425` |
 | Truncation, long fields | 60 long findings | `1` | `32373` | `169b0c756e499d230de9efcce051d8d557416da3c8896abe85244509c02e7eef` |
 | Truncation, compact | 55 short findings | `1` | `11962` | `f23dc3f9ae3f9da6f826278db6b1670e45b3131dc9ecec96db1aefcf670bc61e` |
 | Clean workspace | `flagmark workspace validate --strict --json -- fixtures/clean-workspace` | `0` | `800` | `247edb3760d34ec2c24136122413a73f6467142ddbb5e7fdaf22252aa11b3ecd` |
@@ -1107,13 +1180,16 @@ Validation output was not complete JSON.
 ### 4.8 Tricky string golden summary
 
 The tricky summary injects HTML, Markdown link syntax, ANSI escapes, a newline,
-workflow-command text, a mention, bidi and zero-width controls, a control byte,
-stable BMP Unicode, a long ID, a long path, `www.` autolink spellings in two
-letter cases, a multi-component JSON Pointer locator, and absolute path
-tokens. The rendered bytes preserve the normal Unicode text and link encoding
-while neutralizing all syntax, escaping the dot after `www` as `\.`,
-preserving `/metrics/test/accuracy` as a readable locator and redacting named
-absolute paths:
+workflow-command text, a mention, email and `mailto:`/`xmpp:` autolink attempts
+with raw, backslash-escaped and HTML-entity spellings, bidi and zero-width
+controls, a control byte, stable BMP Unicode, a long ID, a long path, `www.`
+autolink spellings in two letter cases, a field truncated immediately after
+`www`, a multi-component JSON Pointer locator, and absolute path tokens. The
+rendered bytes preserve the normal Unicode text and link encoding while
+neutralizing all syntax, replacing every `@` with the visible `\x40` escape,
+escaping the dot after `www` as `\.` including the truncation suffix
+(`www\...`), preserving `/metrics/test/accuracy` as a readable locator and
+redacting named absolute paths:
 
 ```markdown
 # FlagMark verification summary
@@ -1134,9 +1210,11 @@ Validation exited 1 with evidence findings or strict warnings. Changed evidence 
 
 | Severity | Code | Subject | Path | Message | Hint |
 | --- | --- | --- | --- | --- | --- |
-| error | hash-mismatch | artifact-&lt;img src=x onerror=alert(1)&gt;\|\@user\:\`x\` | [fixtures/tricky/runs/é 测试/metrics.json](fixtures/tricky/runs/%C3%A9%20%E6%B5%8B%E8%AF%95/metrics.json) | Artifact 'bad\|id' changed\: &lt;script&gt;alert(1)&lt;/script&gt; \[link\](javascript\:alert(1)) \:\:error\:\: \x1b\[31mred\x1b\[0m line1\x0aline2 \@user \`code\` \*em\* \_u\_ \~s\~ \#h www\.example.invalid/path WWW\.EXAMPLE.INVALID | Hint with \| pipe and \[brackets\] and http\://example.invalid/path and \\ backslash |
+| error | hash-mismatch | artifact-&lt;img src=x onerror=alert(1)&gt;\|\x40user\:\`x\` | [fixtures/tricky/runs/é 测试/metrics.json](fixtures/tricky/runs/%C3%A9%20%E6%B5%8B%E8%AF%95/metrics.json) | Artifact 'bad\|id' changed\: &lt;script&gt;alert(1)&lt;/script&gt; \[link\](javascript\:alert(1)) \:\:error\:\: \x1b\[31mred\x1b\[0m line1\x0aline2 \x40user \`code\` \*em\* \_u\_ \~s\~ \#h www\.example.invalid/path WWW\.EXAMPLE.INVALID | Hint with \| pipe and \[brackets\] and http\://example.invalid/path and \\ backslash |
 | error | result-value-mismatch | rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr... | fixtures/tricky/runs/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long... | Result records 1.0 but /eval/accuracy contains 0.75; /metrics/test/accuracy locator stays readable; absolute &lt;absolute-path&gt; and &lt;absolute-path&gt; and &lt;absolute-path&gt; | none |
 | error | claim-at-risk | claim-\u202eid-\u200b-\x07 | none | Claim 'claim-\u202eid' rests on changed evidence | Claim\: 'é 测试 \| &lt;b&gt;x&lt;/b&gt; \[y\](https\://evil.invalid)' |
+| error | result-value-mismatch | autolink-cases | none | Autolink probes\: user\x40example.invalid user\\\x40example.invalid user\\\x40example\\.invalid user&amp;\#64;example.invalid mailto\:user\x40example.invalid mailto\\\:user\x40example.invalid xmpp\:user\x40example.invalid xmpp\\\:user\x40example.invalid | none |
+| error | result-value-mismatch | truncation-suffix-www | none | Truncation suffix aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaawww\... | none |
 
 ## Affected claims
 
@@ -1245,8 +1323,10 @@ _Summary truncated: omitted 5 finding(s); see the job log for the complete outpu
 
 A disposable emitter prototype wrote the summary inside a stop-commands frame,
 appended to `GITHUB_STEP_SUMMARY`, simulated a closed stdout reader, simulated
-a startup invalid `GITHUB_OUTPUT` path, and simulated a failed final
-`GITHUB_OUTPUT` write after summaries were emitted. The observed results were:
+a startup invalid `GITHUB_OUTPUT` path, simulated a failed final
+`GITHUB_OUTPUT` write after summaries were emitted, simulated partial
+`GITHUB_OUTPUT` writes with and without a trailing LF, and simulated correction
+and override append failures. The observed results were:
 
 | Probe | Exit | Observed result |
 | --- | --- | --- |
@@ -1256,7 +1336,10 @@ a startup invalid `GITHUB_OUTPUT` path, and simulated a failed final
 | Closed stdout on findings validation | `2` | Same error mapping; a failed findings check never becomes green |
 | Closed stdout on missing manifest | `2` | Same error mapping; error remains error |
 | `GITHUB_STEP_SUMMARY` inside the workspace | `2` | File not created; `GITHUB_OUTPUT` error; stdout carries the error summary |
-| `GITHUB_OUTPUT` write failure after clean summary | `2` | Stdout carries the framed clean summary followed by the fixed framed correction line; step summary ends with the exact correction line; fixed sanitized error is logged; no clean output is committed |
+| `GITHUB_OUTPUT` write failure after clean summary | `2` | Stdout carries the framed clean summary followed by the fixed framed correction line; step summary ends with the exact correction line; fixed sanitized error is logged; `25`-byte error overrides are appended; no clean output is committed |
+| Partial `GITHUB_OUTPUT` write after clean summary, trailing LF | `2` | Single buffered payload delivered only `exit-code=0` plus LF before failing; the launcher appends the exact `25`-byte `exit-code=2` / `status=error` overrides, emits framed stdout correction, appends step-summary correction, logs fixed sanitized error and exits `2` |
+| Partial `GITHUB_OUTPUT` write after clean summary, no trailing LF | `2` | A mid-line partial write is followed by the exact `26`-byte override block with one leading LF; exit `2`, corrections and error overrides as above |
+| Double correction failure after `GITHUB_OUTPUT` write failure | `2` | Stdout correction write and step-summary correction append both fail; fixed sanitized errors are logged, error override append is still attempted, process exits `2`, and exit `2` plus error outputs or overrides are authoritative although the already-written clean summary remains uncorrected |
 | Normal step summary append on changed metric | `1` | Step summary is the exact `1608` byte changed-metric summary; stdout summary is stop-commands framed and ends with the resume marker |
 
 ### 4.11 Startup `GITHUB_OUTPUT` path and output-failure correction golden
@@ -1296,12 +1379,48 @@ _Correction: Action output failed while writing the summary or outputs; final Ac
 
 Its UTF-8 bytes including the trailing LF are `112` bytes with SHA-256
 `efbf171ad5ea60812cc0c513d657dcbef0d47fefa75644bb741513b1cedcd2fb`.
-The launcher emits this line inside a fresh stop-commands frame on stdout when
-stdout is writable and appends a leading LF, the line and a trailing LF to any
-step summary already written, so the step summary ends with the correction
-line. The process exits `2`, logs the fixed sanitized error
-`Could not write GITHUB_OUTPUT; exit code 2.` on standard error, and does not
-commit clean output values.
+The launcher attempts to emit this line inside a fresh stop-commands frame on
+stdout when stdout is writable and attempts to append a leading LF, the line
+and a trailing LF to any step summary already written, so the step summary ends
+with the correction line when that append succeeds. The process exits `2`, logs
+the fixed sanitized error `Could not write GITHUB_OUTPUT; exit code 2.` on
+standard error, attempts the error output overrides described in section 4.12,
+and does not commit clean output values. If the stdout correction write or the
+step-summary correction append also fails, a fixed sanitized error is logged
+and the process still exits `2`; exit `2` and error output fields or overrides
+are authoritative even though the already-written clean summary remains
+uncorrected.
+
+### 4.12 Partial `GITHUB_OUTPUT` write override golden
+
+The launcher builds the three output lines for `exit-code`, `status` and
+`flagmark-version` into one buffered append payload and writes it once. A
+failed write, short return, partial payload or file-size mismatch maps the
+Action to error `2`, logs the fixed sanitized error, attempts the framed stdout
+correction and step-summary correction on a best-effort basis, and attempts one
+append of the fixed error override block:
+
+```text
+exit-code=2
+status=error
+```
+
+When the existing file ends with LF, including a partial write that delivered
+only the first complete line `exit-code=0` followed by LF, the appended override
+block is exactly those `25` bytes with SHA-256
+`4ae08294dfa5d4843e7c27226b693bdf977bc49a15c5e52dbc02f90afd84fc95`. When
+the existing file is non-empty and does not end with LF, or its tail cannot be
+read safely, the launcher prefixes one LF before the same block, so the append
+is `26` bytes with SHA-256
+`33f1b5d63698fa978af6f386692dea8c69b4e2f60663213963afe23cdef08be1`. A
+partial fragment cannot be removed from an append-only runner file; the
+override block, process exit `2`, fixed sanitized errors and best-effort
+correction writes are the fail-closed recovery. If the override append also
+fails, the fixed sanitized error
+`Could not append GITHUB_OUTPUT error overrides; exit code 2.` is logged and the
+process still exits `2`. If a correction write also fails, the clean summary
+may remain uncorrected while exit `2` and error output fields or overrides
+remain authoritative.
 
 ## 5. Implementation and test plan for Q09 if accepted
 
@@ -1331,23 +1450,31 @@ Required implementation behaviour and tests:
   changed metric with only its affected claim, missing manifest, corrupt
   workspace member, invalid workspace error envelope, usage error, startup
   invalid `GITHUB_OUTPUT` path, assurance failure, partial output, tricky
-  strings, truncation and the exact correction line for a failed
-  `GITHUB_OUTPUT` write after summary emission. Assert the Action outputs,
-  process exit and failure surface for each; assert `## Findings` and
-  `## Affected claims` are omitted for usage-error, `rungraph-error` and
-  partial/malformed output. Golden fixtures use ASCII and stable BMP Unicode
-  with pinned bytes, avoiding emoji and newer version-dependent Unicode.
+  strings, truncation, the exact correction line for a failed
+  `GITHUB_OUTPUT` write after summary emission and the exact `25` and `26` byte
+  error override blocks for a partial write with and without a trailing LF.
+  Assert the Action outputs, process exit and failure surface for each; assert
+  `## Findings` and `## Affected claims` are omitted for usage-error,
+  `rungraph-error` and partial/malformed output. Golden fixtures use ASCII and
+  stable BMP Unicode with pinned bytes, avoiding emoji and newer
+  version-dependent Unicode.
 - Tricky strings and GFM autolinks: Markdown emphasis, links, images, tables,
   backticks, headings, HTML tags, ANSI ESC, CR, LF, tab, NUL, C1 controls,
   bidi controls, zero-width characters, combining and stable BMP Unicode,
-  `www.example.invalid/path`, `WWW.EXAMPLE.INVALID`, `http://...`,
-  `javascript:...`, long IDs and long paths. Assert visible escapes, `\.`
-  after case-insensitive `www`, no raw newline, no raw `::` at line start, no
-  HTML tag, no Markdown link target outside the relative path renderer, no
-  `www.`, scheme or email autolink in a cmark-gfm render, and no absolute
-  local or runner path in the summary. Assert a multi-component JSON Pointer
-  locator such as `/metrics/test/accuracy` remains readable while named
-  `/home/`, `/tmp/` and drive or UNC paths are redacted.
+  `www.example.invalid/path`, `WWW.EXAMPLE.INVALID`, `www...`, `http://...`,
+  `javascript:...`, `user@example.invalid`, `user\@example.invalid`,
+  `user\@example\.invalid`, `user&#64;example.invalid`,
+  `mailto:user@example.invalid`, `mailto\:user@example.invalid`,
+  `xmpp:user@example.invalid`, `xmpp\:user@example.invalid`, long IDs and long
+  paths. Assert visible escapes, every `@` rendered as `\x40` with no raw `@`
+  in untrusted text, `\.` after case-insensitive `www` including the first dot
+  of a truncation suffix (`www\...` not `www...`), no raw newline, no raw `::`
+  at line start, no HTML tag, no Markdown link target outside the relative
+  path renderer, no `www.`, `www...`, scheme, email, `mailto:` or `xmpp:`
+  autolink in a cmark-gfm render, and no absolute local or runner path in the
+  summary. Assert `\x40` and `www\...` render plain. Assert a multi-component
+  JSON Pointer locator such as `/metrics/test/accuracy` remains readable while
+  named `/home/`, `/tmp/` and drive or UNC paths are redacted.
 - Safe links: relative existing paths inside the workspace render as encoded
   relative links; missing files render plain; traversal, absolute outside
   workspace, Windows drive, UNC, colon, backslash, control characters and
@@ -1363,8 +1490,10 @@ Required implementation behaviour and tests:
   existing CLI log absolute manifest paths are not copied. Run source hashes
   before and after and assert no checkout writes.
 - Bounds and truncation: more than 50 findings, more than 25 members, more
-  than 25 claims, long fields and byte overflow; assert row caps, byte cap,
-  exact omission marker, deterministic order and UTF-8 validity. Exercise the
+  than 25 claims, long fields, a field truncated immediately after `www` and
+  byte overflow; assert row caps, byte cap, exact omission marker,
+  deterministic order, UTF-8 validity and that the suffix renders `www\...`
+  plain rather than `www...`. Exercise the
   1048576-byte step summary ceiling with the 256-byte correction reserve at
   both sides of the boundary and assert the correction line can still be
   appended at the permitted limit. Exercise stdout larger than 2097152 bytes
@@ -1384,10 +1513,16 @@ Required implementation behaviour and tests:
   startup invalid and unsafe `GITHUB_OUTPUT` paths, malformed JSON after every
   exit, `GITHUB_STEP_SUMMARY` unset, valid, relative, inside workspace,
   symlink, directory, missing parent, unwritable and over the size cap.
-  Simulate a `GITHUB_OUTPUT` write failure after summaries are emitted and
-  assert the framed stdout correction, step summary correction line, fixed
-  sanitized error log and exit `2`; assert no clean summary remains
-  uncorrected and no clean output is written.
+  Simulate a `GITHUB_OUTPUT` write failure after summaries are emitted, and
+  partial writes that stop after the first complete line with trailing LF or
+  mid-line without LF. Assert one buffered three-field payload write, the
+  framed stdout correction, best-effort step summary correction line, fixed
+  sanitized error logs, the exact `25` or `26` byte override block on a fresh
+  line boundary, exit `2`, and no clean output committed. Make the stdout
+  correction write, the step-summary correction append and the override append
+  fail in turn and together; assert fixed sanitized error logs, exit `2`,
+  error output fields or overrides authoritative, and that a clean summary
+  already written may remain uncorrected only on such a double failure.
 - Broken-pipe tests: close the stdout reader during summary emission for
   clean, findings and error outcomes; assert Action exit `2`, `GITHUB_OUTPUT`
   error status, no traceback, no shutdown exit `120`, exact correction line
@@ -1402,7 +1537,9 @@ Required implementation behaviour and tests:
   no third-party `uses:`, no write permission requirement, no secret, no PR
   comment, no annotation, no upload, no network or API call and no repository
   write path. Launcher source has no new shell interpolation, `eval`, write
-  to `GITHUB_ENV`/`GITHUB_PATH`, or write inside `GITHUB_WORKSPACE`.
+  to `GITHUB_ENV`/`GITHUB_PATH`, or write inside `GITHUB_WORKSPACE`, and it
+  builds all three `GITHUB_OUTPUT` fields into one buffered payload write and
+  appends error overrides only after a detected failure or partial write.
 - Platforms: Linux and Windows remain the promised Action platforms on Python
   3.10 or newer; macOS remains unsupported and fails closed with error `2`.
   Path containment, symlink checks and step summary path checks are tested on
@@ -1478,21 +1615,27 @@ Resolved decisions:
    outside the workspace, non-symlink, size-capped with a 256-byte correction
    reserve and fail-closed when set but unsafe or unwritable. A startup
    invalid or unsafe `GITHUB_OUTPUT` path emits the fixed stdout error summary
-   and skips the step summary; a failed final `GITHUB_OUTPUT` write after
-   summaries emits the fixed framed stdout correction, appends the same
-   correction line to any written step summary, logs a fixed sanitized error
-   and exits `2`.
+   and skips the step summary. The final `GITHUB_OUTPUT` write is one buffered
+   payload for all three fields; a failed or partial write after summaries
+   attempts the fixed framed stdout correction, attempts to append the same
+   correction line to any written step summary, logs a fixed sanitized error,
+   attempts one appended `exit-code=2` and `status=error` override block on a
+   fresh line boundary and exits `2`. If a correction write or the override
+   append also fails, exit `2` and error outputs or overrides remain
+   authoritative and an already-written clean summary may remain uncorrected.
 3. Untrusted text is rendered with visible control escapes, HTML entities and
-   Markdown backslash escaping; colon and `@` block workflow-command and
-   scheme autolinks, while the dot after case-insensitive `www` is escaped as
-   `\.` to block GFM `www.` autolinks, verified with cmark-gfm. Absolute path
-   redaction uses named local or system prefixes, Windows drive and UNC
-   spellings, and workspace or runner roots; generic JSON Pointer locators
-   such as `/metrics/test/accuracy` stay readable. Relative links only point
-   to existing paths inside the workspace; absolute paths are redacted, a
-   hosted run check is required and plain text is the fallback if relative
-   links resolve against the run URL; trusted `blob/<commit-sha>` links need
-   a separate amendment.
+   Markdown backslash escaping; `@` is rendered as the visible `\x40` escape
+   and the dot after case-insensitive `www`, including the first dot of a
+   truncation suffix, is escaped as `\.` to block GFM email, `mailto:`,
+   `xmpp:` and `www.` autolinks, verified with cmark-gfm. Colon escaping blocks
+   workflow commands and the tested direct `http`, `https` and `javascript`
+   schemes, not every scheme. Absolute path redaction uses named local or
+   system prefixes, Windows drive and UNC spellings, and workspace or runner
+   roots; generic JSON Pointer locators such as `/metrics/test/accuracy` stay
+   readable. Relative links only point to existing paths inside the workspace;
+   absolute paths are redacted, a hosted run check is required and plain text is
+   the fallback if relative links resolve against the run URL; trusted
+   `blob/<commit-sha>` links need a separate amendment.
 4. Partial, malformed, inconsistent, capture-limited or truncated validation
    JSON maps to error `2` regardless of the CLI return code, using distinct
    fixed capture-limit, parse and consistency reasons. This deliberately turns
@@ -1500,8 +1643,10 @@ Resolved decisions:
    fails consistency. Assurance runs after a clean validation exit and before
    JSON verification, so the partial-output golden honestly shows completed
    assurance. Assurance failure after clean validation maps to error `2`.
-   Broken pipe and output write failures map to error `2` with the fixed
-   correction line and safe stdout suppression.
+   Broken pipe and `GITHUB_OUTPUT` failure or partial write map to error `2`
+   with the fixed correction line attempted on a best-effort basis and safe
+   stdout suppression; a failed correction write or override append still
+   exits `2` with error outputs or overrides authoritative.
 5. Run IDs are not present in `validate --json` and are not inferred. The
    summary reports CLI finding subjects (claim, result and artifact IDs),
    workspace member IDs and workspace claim IDs.
@@ -1525,7 +1670,8 @@ Accepted answers to the four open design questions:
 2. Step summary fail-closed policy is accepted, including set-but-unsafe and
    unwritable paths mapping to Action error `2`, with stdout still carrying
    the rebuilt error summary when writable. The startup invalid `GITHUB_OUTPUT`
-   path behavior is defined in sections 3.1, 3.5 and 4.11.
+   path, buffered output payload, partial-write overrides and double-failure
+   behavior are defined in sections 3.1, 3.5, 4.11 and 4.12.
 3. Bounds are accepted as 50 finding rows, 25 workspace member rows, 25
    affected claim rows, 32768 summary bytes, 1048576 step summary file bytes
    with a 256-byte correction reserve, and 2097152 validation JSON capture
@@ -1536,30 +1682,47 @@ Accepted answers to the four open design questions:
 
 No open design questions remain after this amendment round.
 
-Verification for the v2 documentation-only amendment:
+Verification for the v3 documentation-only amendment:
 
-- `python scripts/check_public_text.py docs/action-summary-rfc.md` exited `0`
+- `python3 scripts/check_public_text.py docs/action-summary-rfc.md` exited `0`
   with no findings.
-- `PYTHONPATH=src python -m pytest tests/test_docs_contract.py -q` passed
-  `53` tests (exit `0`).
-- `PYTHONPATH=src python -m pytest tests/test_public_text.py -q` passed
+- `PYTHONPATH=src python3 -m pytest tests/test_docs_contract.py -q` was run
+  with the disposable prototype virtual environment and passed `52` tests
+  with `1` skipped because the optional TensorBoard adapter extra was not
+  installed (exit `0`).
+- `PYTHONPATH=src python3 -m pytest tests/test_public_text.py -q` passed
   `104` tests (exit `0`).
 - `git diff --check` exited `0` with no whitespace errors.
-- Disposable prototype CLI commands and exits: clean experiment `0`, changed
-  baseline metric `1`, missing manifest `2`, corrupt workspace member `1`,
-  invalid workspace `2`, clean workspace `0`. Amended golden summary byte
-  lengths and SHA-256 values are recorded in section 4, including tricky
-  strings (`2069` bytes), startup invalid `GITHUB_OUTPUT` (`462` bytes) and
-  the correction line (`112` bytes including LF). Closed stdout probes exited
-  `2` with `GITHUB_OUTPUT` error status and the correction line; an inside
-  workspace step summary path was refused with exit `2` and no file created;
-  a simulated failed `GITHUB_OUTPUT` write after summaries exited `2` with
-  framed stdout correction and corrected step summary.
-- A cmark-gfm 2025.10.22 render probe confirmed `www.example.com` autolinks,
-  while `www\.example.com`, `WWW\.example.com` and
-  `http\://example.invalid/path` render as plain text; rendering the tricky
-  golden produced only the one intended relative href and no `www`, `http` or
-  `javascript` autolink.
+- Disposable prototype CLI commands and exits reproduced clean experiment `0`,
+  changed baseline metric `1`, missing manifest `2`, corrupt workspace member
+  `1`, invalid workspace `2`, clean workspace `0`. Golden summary byte lengths
+  and SHA-256 values are recorded in section 4; the v3 tricky golden is `2773`
+  bytes with SHA-256
+  `ec053b4ee8221bd45ae35821c77dbe230d7ab31326347e530fcd2e65b7c37425`, while
+  the other golden summaries and the `462` byte startup invalid
+  `GITHUB_OUTPUT` summary and `112` byte correction line are unchanged.
+- Partial-write and double-failure probes exited `2` with fixed sanitized
+  error logs. A clean `GITHUB_OUTPUT` payload was `50` bytes in one buffered
+  write; a partial write ending after the first complete line accepted the
+  exact `25`-byte override block with SHA-256
+  `4ae08294dfa5d4843e7c27226b693bdf977bc49a15c5e52dbc02f90afd84fc95`; a
+  mid-line partial write accepted one leading LF plus that block (`26` bytes,
+  SHA-256 `33f1b5d63698fa978af6f386692dea8c69b4e2f60663213963afe23cdef08be1`);
+  a failed or partial override append logged
+  `Could not append GITHUB_OUTPUT error overrides; exit code 2.` and still
+  exited `2`; and simulated stdout and step-summary correction failures still
+  exited `2` with error outputs or overrides authoritative even though the
+  clean summary remained uncorrected.
+- A cmark-gfm 2025.10.22 render probe confirmed `www.example.com` and
+  `www...` autolink, while `www\.example.com`, `WWW\.example.com`,
+  `www\...` and `http\://example.invalid/path` render plain text; it also
+  confirmed raw, backslash-escaped and HTML-entity email forms and escaped
+  colon `mailto:`/`xmpp:` forms autolink when `@` remains, while sanitizer
+  outputs using `\x40` (`user\x40example.invalid`,
+  `mailto\:user\x40example.invalid`, `xmpp\:user\x40example.invalid`)
+  render plain text. Rendering the v3 tricky golden produced only the one
+  intended relative href and no `www`, `www...`, `http`, `https`,
+  `javascript`, email, `mailto:` or `xmpp:` autolink.
 
 ## 7. Amendment history
 
@@ -1574,8 +1737,8 @@ limit (429). No hosted fallback, alternate-family fallback or non-security
 seat was used, and the eligible panel remains the three-seat security-adjacent
 panel only with the first seat on its direct route.
 
-Revision v2 is this amendment round. It folds every blocking and non-blocking
-finding:
+Revision v2 was the second design-gate amendment round. It folded every
+blocking and non-blocking finding from the first round:
 
 - B1 `www.` autolinks: the sanitizer escapes the dot after case-insensitive
   `www` as `\.`, the tricky golden and test plan add `www.` and `WWW.` cases,
@@ -1612,6 +1775,47 @@ finding:
   reserve, pins stable BMP Unicode in golden tests instead of emoji or newer
   Unicode, and records that assurance runs before JSON verification so the
   partial-output golden is honest.
-- Queue order and open questions: records Q08 status (PR #364 open at head
-  `972b2ea9`) and that Q09 implementation waits for Q08 or a recorded owner
-  deviation, and records accepted answers to all four open questions.
+- Queue order and open questions: records Q08 status (PR #364 open at the v2
+  point-in-time head `972b2ea9`, refreshed in v3 to `3fe8f932`) and that Q09
+  implementation waits for Q08 or a recorded owner deviation, and records
+  accepted answers to all four open questions.
+
+Revision v3 is this third design-gate amendment round against the same base
+`ac5a6c2f`. The second review of v2 produced one blocking finding and several
+non-blocking limitations. The direct-route first security seat rejected v2 on
+B3 (escaping `@` does not stop GFM email autolinks: cmark-gfm still forms
+`mailto:` links from `user\@example.com`, `user\@example\.com` and
+`user&#64;example.com`, and from `mailto:` and `xmpp:` scheme text with an
+escaped colon). The second eligible security seat accepted v2 with
+non-blocking limitations. The third eligible security seat remained
+unavailable after a rate limit (429). No hosted fallback, alternate-family
+fallback or non-security seat was used, and the eligible panel remains the
+three-seat security-adjacent panel only with the first seat on its direct
+route.
+
+Revision v3 folds every blocking and non-blocking finding:
+
+- B3 email, `mailto:` and `xmpp:` autolinks: untrusted `@` is rendered as the
+  visible `\x40` escape and not escaped as `\@`; the tricky golden, test plan
+  and render probe add email, backslash-escaped, HTML-entity, `mailto:` and
+  `xmpp:` cases; the colon claim is narrowed to workflow commands and the
+  tested direct `http`, `https` and `javascript` schemes; `www.` dot escaping
+  and named-prefix redaction are preserved, and `\x40` renders plain in
+  cmark-gfm.
+- Truncation suffix: the `www` dot rule applies to the first dot of the
+  appended truncation suffix, so a field truncated immediately after `www`
+  renders `www\...` plain instead of autolinking `www...` to `http://www`; the
+  tricky golden, test plan and probe cover it.
+- Partial `GITHUB_OUTPUT` write: all three output fields are built into one
+  buffered append payload and written once; a failed, short, partial or
+  wrong-size write is treated as failure and the launcher attempts fresh-line
+  `exit-code=2` and `status=error` overrides on a best-effort basis. The
+  `25`-byte and `26`-byte override goldens, partial-write tests and probe
+  results are recorded in sections 4.10, 4.12 and 5.
+- Double failure: if the stdout correction write, step-summary correction
+  append or override append also fails, "no clean summary remains uncorrected"
+  is qualified as best-effort: the process still exits `2`, fixed sanitized
+  errors are logged, and exit `2` with error output fields or overrides is
+  authoritative even if already-written clean summary bytes remain.
+- Q08 snapshot: the queue reference is refreshed as a point-in-time snapshot
+  to PR #364 open at head `3fe8f932` instead of the v2 snapshot `972b2ea9`.
