@@ -1,0 +1,44 @@
+name: FlagMark verify
+description: Run read-only FlagMark validation for one experiment or workspace path.
+inputs:
+  scope:
+    description: Validation scope, either experiment or workspace (case-sensitive).
+    required: true
+  path:
+    description: One explicit path relative to the repository checkout.
+    required: true
+  strict:
+    description: Lowercase true to pass --strict, or false to omit it.
+    required: false
+    default: "true"
+  version:
+    description: Exact FlagMark package version to install. Provide exactly one of version or source-revision.
+    required: false
+  source-revision:
+    description: Full 40-hex lowercase FlagMark commit SHA to build. Provide exactly one of version or source-revision.
+    required: false
+outputs:
+  exit-code:
+    description: FlagMark result code 0 for clean, 1 for findings, 2 for error.
+    value: ${{ steps.verify.outputs.exit-code }}
+  status:
+    description: Status label clean, findings, or error.
+    value: ${{ steps.verify.outputs.status }}
+  flagmark-version:
+    description: Installed FlagMark version, or empty when install failed before detection.
+    value: ${{ steps.verify.outputs.flagmark-version }}
+runs:
+  using: composite
+  steps:
+    - name: Verify FlagMark evidence
+      id: verify
+      shell: bash
+      env:
+        FLAGMARK_INPUT_SCOPE: ${{ inputs.scope }}
+        FLAGMARK_INPUT_PATH: ${{ inputs.path }}
+        FLAGMARK_INPUT_STRICT: ${{ inputs.strict }}
+        FLAGMARK_INPUT_VERSION: ${{ inputs.version }}
+        FLAGMARK_INPUT_SOURCE_REVISION: ${{ inputs['source-revision'] }}
+      run: |
+        set +x
+        exec python -I "$GITHUB_ACTION_PATH/launcher.py"
