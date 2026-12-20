@@ -1,23 +1,23 @@
 # Deliberate claim-text correction RFC (Q12)
 
-Status: design proposal, documentation only. Nothing in this document changes
-source, tests, schemas, adapters, database, release or authority by itself. It
-is written against `main` at
-`e9c50f70121c3f013e666091ab0198610dedf6e0`, which includes the merged Q01,
-Q02, Q04, Q05 and Q28 work. The prototype used the disposable clone under
-`/tmp/opencode/q12-rfc` at that base and added no tracked code.
+Status: design proposal, documentation only. Amendment 1, 20 December 2026,
+folds design-review clarifications into the proposal as recorded in section 7;
+it approves nothing. Nothing in this document changes source, tests, schemas,
+adapters, database, release or authority by itself. It is written against
+`main` at `e9c50f70121c3f013e666091ab0198610dedf6e0`, which includes the merged
+Q01, Q02, Q04, Q05 and Q28 work. The prototype used a disposable clone outside
+the repository at that base and added no tracked code.
 
 Classification: **[DESIGN GATE] [SECURITY-ADJACENT]**. The unit adds an opt-in
 manifest writer with its own input envelope, protected writer admission,
 stale-base checks, backup generation, atomic replacement and redacted refusal
-messages. It therefore uses the restricted three-seat security-adjacent panel
-defined by the queue operating contract only. The ordinary four-seat panel is
-not eligible. The two additional non-security reviewer seats and any hosted
+messages. It therefore uses only the restricted three-seat security-adjacent
+panel: Opus on the direct route, Sol and DeepSeek. Neon/Gemini and any hosted
 fallback are excluded for this unit, including its implementation and security
-review. An
-unavailable seat is recorded as unavailable, never as an acceptance, and no
-other seat is substituted. No implementation is authorised until that panel
-unanimously accepts this RFC. Design acceptance is not implementation
+review; the ordinary four-seat panel is not eligible. An unavailable seat is
+recorded as unavailable, never as an acceptance, and no other seat is
+substituted. No implementation is authorised until all three eligible seats
+accept this RFC unanimously. Design acceptance is not implementation
 acceptance.
 
 ## 1. Summary and decision
@@ -43,10 +43,10 @@ it takes no lock, writes nothing, creates no backup and returns exit `0` or a
 refusal exit `2`. With `--apply` it holds the existing protected writer
 admission lock, verifies the expected manifest digest, locates exactly one
 claim, applies the existing evidence-edit validation to the claim text,
-creates the next manifest backup generation, and performs one staged atomic
-replacement. It never invents, substitutes or generates claim prose, never
-changes numeric result values, never verifies scientific truth and never marks
-a claim authenticated or its science evaluated.
+creates or reuses the next manifest backup generation, and performs one staged
+atomic replacement. It never invents, substitutes or generates claim prose,
+never changes numeric result values, never verifies scientific truth and never
+marks a claim authenticated or its science evaluated.
 
 The command is new and opt-in rather than an extension of `claim-review`, which
 stays strictly read-only, or `evidence edit`, which keeps its existing general
@@ -88,14 +88,15 @@ artifact.
   says that claim prose is not semantically validated and no prose was
   rewritten.
 
-The heuristic limit is concrete in the Celeste-RL stale-prose case. After the
-recorded PPO median moves from `0.8709` to `0.75`, the old claim literal
-`0.8709` is `0.1209` away from the new value, far beyond the one-percent
-threshold. Current-manifest heuristic review therefore reports `0` outstanding
-even though the claim text still says `0.8709`. The authoritative
-`--before` review reports `1` outstanding with `0.8709 -> 0.75`. The command
-RFC here does not change that heuristic or present a clean heuristic result as
-proof that prose is current.
+The heuristic limit is concrete in the Celeste-RL stale-prose case. Once the
+recorded PPO median has moved from `0.8709` to `0.75` and `rehash` has recorded
+`0.75`, the old claim literal `0.8709` is `0.1209` away from the new value, far
+beyond the one-percent threshold. Current-manifest heuristic review therefore
+reports `0` outstanding even though the claim text still says `0.8709`. The
+authoritative `--before` review against the pre-change snapshot reports `1`
+outstanding and names the claim with `0.8709 -> 0.75`. The command RFC here
+does not change that heuristic or present a clean heuristic result as proof
+that prose is current.
 
 ### 2.2 Evidence edit and authoring validation
 
@@ -143,8 +144,15 @@ exact file bytes and `parse_manifest_source` at
 `_unique_object` at `src/runevidence/manifest.py:224`, restricts non-finite
 constants to recorded result values, decodes UTF-8 and validates the schema.
 `LoadedManifest` carries `source_bytes` at `src/runevidence/manifest.py:209`,
-the exact snapshot that validation used. The manifest stores no digest of its
-own file bytes and no monotonic revision counter. A manifest query such as
+the exact snapshot that validation used. The loader resolves the path,
+requires an existing file, reads the complete file bytes (its optional
+`max_bytes` defaults to `None`, so this route has no size cap), and raises
+`ManifestLoadError` with path-bearing findings on resolution, readability,
+UTF-8, duplicate-key, non-finite, JSON or schema failure. `_load_or_report` at
+`src/runevidence/cli.py:155` prints those findings or a report document, so the
+new command must call `load_manifest` directly and discard the findings to keep
+its fixed redacted refusal envelope. The manifest stores no digest of its own
+file bytes and no monotonic revision counter. A manifest query such as
 `fingerprint` hashes normalized recorded assertions, not exact file bytes.
 
 A stable base token is therefore the SHA-256 of the exact manifest file bytes
@@ -219,16 +227,20 @@ The existing writer seams are reused unchanged:
 - Backup generation exists for `author-batch` and some migration/init paths,
   but not for `evidence edit` or `rehash`. `_write_backup_generation` at
   `src/runevidence/cli.py:4122` writes the next `runevidence.json.bak`,
-  `.bak.2`, and so on, reusing the newest generation only when it is a regular
-  non-alias file holding exactly the current bytes. Earlier backups are never
-  overwritten or deleted. `cmd_author_batch` at `src/runevidence/cli.py:1314`
-  rechecks current bytes, creates that backup before `save_raw`, and names the
-  backup in its failure JSON if replacement fails.
+  `.bak.2`, and so on. It returns the newest existing generation unchanged (so
+  no new file is created) only when that file is a regular non-alias file
+  holding exactly the current bytes; `_backup_existing` at
+  `src/runevidence/cli.py:4140` reports that reused case as "already saved in".
+  Earlier backups are never overwritten or deleted. `cmd_author_batch` at
+  `src/runevidence/cli.py:1314` rereads current manifest bytes and compares
+  them with the loaded snapshot before calling `_write_backup_generation`,
+  creates or reuses that backup before `save_raw`, and names the backup in its
+  failure JSON if replacement fails.
 
 The proposal reuses the existing writer admission lock, stale-byte check,
-staged replacement and backup-generation helper for the new command. It does
-not add backup generation to `evidence edit`, `rehash` or any other existing
-command.
+staged replacement and backup-generation helper (including honest reporting of
+new versus reused backup generations) for the new command. It does not add
+backup generation to `evidence edit`, `rehash` or any other existing command.
 
 ### 2.6 Unchanged manual workflow and operator burden
 
@@ -259,13 +271,21 @@ still succeeds on top of the intervening change and creates no backup. The
 proposed plan binds the reviewed manifest digest and refuses that stale base
 with no write and no backup.
 
-The new command saves these concrete steps: no general evidence patch file,
-expected manifest digest checked under the writer lock, one preview with exact
-old/new text and exact current and prospective manifest digests, explicit
-`--apply`, automatic next backup generation on a changed apply, and fixed
-refusal codes that do not leak paths or raw input. It does not remove the
-human decisions about what the prose should say or whether the research claim
-is justified.
+The new command modestly reduces this surrounding bookkeeping: no general
+evidence patch file, expected manifest digest checked under the writer lock,
+one preview with exact old/new text and exact current and prospective manifest
+digests, explicit `--apply`, automatic next backup generation (or reuse of the
+newest identical one) on a changed apply, and fixed refusal codes that do not
+leak paths or raw input. It does not remove the human decisions about what the
+prose should say or whether the research claim is justified, and the command
+does not judge scientific truth.
+
+The expected digest is an ordinary hash of the exact manifest file. On Linux,
+`sha256sum experiment/runevidence.json` prints the lowercase digest. In Windows
+PowerShell, `Get-FileHash -Algorithm SHA256 -Path .\experiment\runevidence.json`
+prints the same digest in uppercase; the plan accepts either hex case and
+normalizes to lowercase. Any manifest edit or `rehash` changes the digest, so
+the human recomputes it before preparing a new plan.
 
 ## 3. Proposed design
 
@@ -294,9 +314,16 @@ with `evidence edit` and `author-batch`.
 
 ### 3.2 Exact plan JSON
 
-The plan file must be one UTF-8 JSON object, at most 65,536 bytes, opened as a
-regular file with bounded reads, with duplicate object keys and non-finite
-constants refused. It must contain exactly these four keys and no others:
+The plan file must be one UTF-8 JSON object, at most 65,536 bytes. It is opened
+read-only with non-blocking and close-on-exec flags where the platform
+provides them, checked with `fstat` on the opened descriptor to require a
+regular file, and read through that descriptor in bounded chunks. A symlink
+whose target is a regular file is accepted because `fstat` on the opened
+descriptor reports a regular file; a symlink to a directory, FIFO, device or
+other non-regular file, a dangling or looping symlink, and any open, `fstat`
+or mid-read `OSError` are refused with `INVALID_PLAN`, exit `2` and no
+traceback. Duplicate object keys and non-finite constants are refused. The
+plan must contain exactly these four keys and no others:
 
 ```json
 {
@@ -310,22 +337,28 @@ constants refused. It must contain exactly these four keys and no others:
 Field rules:
 
 - `format` must equal `runevidence-claim-text-correction-plan-v1`.
-- `claim_id` must be a non-empty string and must match exactly one claim ID in
-  the loaded manifest. It is not a pattern, glob or list.
+- `claim_id` must be a string containing at least one non-whitespace
+  character; a whitespace-only string is refused as `INVALID_PLAN`. It is used
+  literally without trimming and must match exactly one claim ID in the loaded
+  manifest. It is not a pattern, glob or list.
 - `expected_manifest_sha256` must be a 64-hex-character string, accepted in
   either case and normalized to lowercase for comparison. It is the SHA-256
   of the exact `runevidence.json` bytes reviewed by the human, not a
   fingerprint digest, schema version, artifact digest or shortened token.
-- `claim` must be a non-empty string with at least one non-whitespace
-  character; it is the full replacement text, compared and written literally.
+- `claim` must be a string containing at least one non-whitespace character;
+  it is the full replacement text, compared and written literally.
 
 The caller obtains the manifest digest with an ordinary local hashing tool
-before writing the plan. The new command itself does not generate digest
-commands, substitute values, parse numeric literals or compare claim meaning.
-A plan is refused before any manifest read with `INVALID_PLAN` and exit `2` if
-it is malformed, missing or extra keys, duplicate-key JSON, wrong type, bad
-hex digest, whitespace-only text, non-UTF-8, non-regular, unreadable or over
-65,536 bytes.
+before writing the plan (`sha256sum experiment/runevidence.json` on Linux or
+`Get-FileHash -Algorithm SHA256 -Path .\experiment\runevidence.json` in
+Windows PowerShell; the field accepts either hex case). The new command itself
+does not generate digest commands, substitute values, parse numeric literals
+or compare claim meaning. A plan is refused before any manifest read with
+`INVALID_PLAN` and exit `2` if it is malformed, missing or extra keys,
+duplicate-key JSON, wrong type, bad hex digest, blank or whitespace-only
+`claim_id` or `claim`, non-UTF-8, a non-regular target after following a
+symlink, unreadable, encounters an open/fstat/read error or exceeds 65,536
+bytes.
 
 ### 3.3 Preview and apply semantics
 
@@ -339,21 +372,28 @@ in-memory raw copy. Preview takes no writer lock, creates no backup, leaves
 the manifest bytes untouched and reports the exact old and new claim text plus
 the current and prospective manifest SHA-256 values. If the planned text
 equals the current claim text, it reports a no-op with `changed: false`,
-`written: false`, `backup: null` and exit `0`; no write or backup occurs.
+`written: false`, `backup: null`, `backup_created: false` and exit `0`; no
+write or backup occurs. A plan whose expected digest does not match the
+current manifest bytes, including reusing an already-applied plan without
+refreshing `expected_manifest_sha256`, refuses `STALE_MANIFEST` before any
+no-op check. A no-op apply therefore also requires the refreshed expected
+digest to match the current bytes.
 
 Apply performs one locked operation in this order:
 
 1. Parse and validate the plan.
 2. Acquire `_writer_lock` for the manifest path before loading it. `BUSY` and
    `LOCK_UNAVAILABLE` refusals occur before any manifest read or write.
-3. Load and validate the manifest through the existing loader. A missing,
-   unreadable, oversized, duplicate-key, invalid-JSON, non-finite or
-   schema-invalid manifest refuses with `MANIFEST_INVALID`, exit `2`, no write
-   and no backup.
+3. Load and validate the manifest through the existing loader
+   (`load_manifest`, called directly rather than through `_load_or_report`). A
+   missing, unreadable, non-finite, duplicate-key, invalid-JSON, invalid-UTF-8
+   or schema-invalid manifest refuses with `MANIFEST_INVALID`, exit `2`, no
+   write and no backup.
 4. Compute SHA-256 of the loaded snapshot bytes and compare it in constant
    time with the plan's expected digest. A mismatch refuses with
    `STALE_MANIFEST`, exit `2`, no write and no backup. This catches a second
-   intervening edit, rehash, migration or any other manifest byte change.
+   intervening edit, rehash, migration or any other manifest byte change,
+   including reuse of an already-applied plan without a refreshed digest.
 5. Require exactly one claim with the planned ID in the loaded manifest. Zero
    matches refuse `CLAIM_NOT_FOUND`; multiple matches refuse
    `AMBIGUOUS_CLAIM`. Both exit `2` with no write and no backup.
@@ -368,15 +408,25 @@ Apply performs one locked operation in this order:
 8. Serialize the result with `dump_raw`. The result digest is SHA-256 of those
    exact encoded bytes; preview reports it as the prospective digest and apply
    reports it as the saved manifest digest.
-9. On apply, create the next backup generation from the loaded snapshot bytes
-   through `_write_backup_generation`. A backup failure refuses
-   `BACKUP_FAILED`, exit `2`, leaves the manifest not replaced, and never
-   modifies or deletes an earlier backup.
-10. Call `save_raw` with the loaded snapshot bytes as `expected_bytes`. A
-    failure before replacement refuses `SAVE_FAILED`, exit `2`; the manifest
-    remains at its old bytes, and if the backup was created it remains and is
-    reported by filename. A successful replace returns exit `0` with
-    `written: true`, `changed: true` and the backup filename.
+9. On apply, reread the current manifest file bytes immediately before backup
+   creation and compare them with the loaded snapshot, mirroring
+   `cmd_author_batch`. A read error or byte mismatch refuses `STALE_MANIFEST`,
+   exit `2`, no write and no backup. Then call `_write_backup_generation` with
+   the loaded snapshot bytes. The helper either writes the next generation or
+   reuses the newest existing generation when it is a regular non-alias file
+   holding exactly those bytes. A backup failure refuses `BACKUP_FAILED`,
+   exit `2`, leaves the manifest not replaced, and never modifies or deletes
+   an earlier backup. The success envelope sets `backup_created: true` for a
+   newly written generation and `backup_created: false` when an existing
+   generation was reused, with `backup` naming the file either way.
+10. Call `save_raw` with the loaded snapshot bytes as `expected_bytes`. Every
+    `OSError` from `save_raw`, including its internal stale-byte check
+    (`Manifest changed since it was loaded...`) that can still fire after the
+    pre-backup recheck, maps to `SAVE_FAILED`, exit `2`; the manifest is not
+    replaced by `claim-correct`, and if a backup was created or reused it
+    remains and is named by filename in the refusal JSON and text. A
+    successful replace returns exit `0` with `written: true`, `changed: true`,
+    the backup filename and `backup_created` as in step 9.
 
 The manifest path handling, symlink resolution, containment checks, POSIX
 folder admission lock and stale-byte behavior are inherited from the existing
@@ -407,6 +457,7 @@ Success uses one stable JSON document with `format:
   "current_manifest_sha256": "b99e510df21a8f580e56d027dea86eb12fd02c0205cc68dc42edd97ba5088ef6",
   "result_manifest_sha256": "243b52eeae6463b294c4cc60a1fe42db4f0255efeb8d3b89b0d406a5d3eaeed0",
   "backup": null,
+  "backup_created": false,
   "human_review": "human_supplied_claim_text",
   "evidence_verification": "not_performed",
   "scientific_validity": "not_evaluated",
@@ -415,14 +466,26 @@ Success uses one stable JSON document with `format:
 ```
 
 Field values vary only by mode and change state: preview has `dry_run: true`,
-`written: false`, `backup: null`; changed apply has `dry_run: false`,
-`written: true`, `backup` set to the backup filename only; no-op has
-`changed: false`, `written: false`, `backup: null` and identical current and
-result digests. `claim_id`, `old_claim` and `new_claim` are JSON-escaped with
-ASCII escaping in text output and are the only manifest content intentionally
-echoed on success. No filesystem path appears in the envelope.
+`written: false`, `backup: null`, `backup_created: false`; changed apply has
+`dry_run: false`, `written: true`, `backup` set to the backup filename,
+`backup_created: true` when a new generation was written and `false` when the
+newest existing generation was reused; no-op has `changed: false`,
+`written: false`, `backup: null`, `backup_created: false` and identical
+current and result digests. `claim_id`, `old_claim` and `new_claim` are
+JSON-escaped with ASCII escaping and are the only manifest content
+intentionally echoed on success. No filesystem path appears in the envelope.
 
-Text preview uses the same JSON-escaped values:
+Success JSON bytes are exact: UTF-8 ASCII-only text produced by
+`json.dumps(document, ensure_ascii=True, allow_nan=False, indent=2)` followed
+by exactly one LF. Keys appear in the insertion order shown above: `format`,
+`ok`, `dry_run`, `written`, `changed`, `claim_id`, `old_claim`, `new_claim`,
+`expected_manifest_sha256`, `current_manifest_sha256`,
+`result_manifest_sha256`, `backup`, `backup_created`, `human_review`,
+`evidence_verification`, `scientific_validity`, `exit_code`. There is no
+compact JSON form, byte order mark, CR, blank line or trailing whitespace.
+
+Text preview uses the same JSON-escaped string literals and these exact lines,
+each ending in LF, with no blank line or trailing spaces:
 
 ```text
 Claim "claim-control-ppo-loss" text would change:
@@ -433,41 +496,63 @@ Evidence verification: not performed. Scientific validity: not evaluated.
 Dry run: nothing was written. No backup was made.
 ```
 
-Text apply replaces the first line with `Claim "..." text changed.` and adds
-`Saved the previous manifest to runevidence.json.bak.2` before the evidence
-verification footer. Text no-op says the claim already has the requested text
-and that nothing was written or backed up. The trailing `Next:` legacy hint is
+`claim_id`, `old_claim`, `new_claim` and both digests are rendered as JSON
+string literals with `json.dumps(value, ensure_ascii=True)`. Text apply uses
+`Claim "<claim_id>" text changed.` as the first line, keeps the next three
+lines (old claim, new claim, manifest digests), and inserts either `Saved the
+previous manifest to <backup>` for a newly written generation or `The
+previous manifest is already saved in <backup>` when the existing generation
+was reused, immediately before the evidence verification footer. Text no-op
+uses `Claim "<claim_id>" already has the requested text.`, `Manifest sha256:
+"<current>" (unchanged)`, the evidence verification footer, and then `Dry
+run: nothing was written. No backup was made.` for preview or `Nothing was
+written. No backup was made.` for apply. The trailing `Next:` legacy hint is
 not added, keeping the new command's text path-free.
 
-Refusals use `format: "runevidence-claim-correct-v1"`, `ok: false`, a stable
-`code`, one fixed `error` sentence, optional `backup` filename only when a
-backup exists after a save failure, and `exit_code: 2`. Text refusals are one
-line: `ERROR (CODE): fixed sentence`. Refusal messages never include the
-manifest path, plan path, raw plan bytes, claim text, claim ID, raw OS error,
-exception text, traceback or filesystem listing. The fixed codes are:
+Refusals use `format: "runevidence-claim-correct-v1"`, `ok: false`, an exact
+`code`, the fixed `error` sentence from the table below, `exit_code: 2`, and
+optional `backup` filename only when a backup exists after a save failure.
+Refusal JSON uses the same `json.dumps(document, ensure_ascii=True,
+allow_nan=False, indent=2)` plus one trailing LF, with keys in the exact order
+`format`, `ok`, `code`, `error`, `exit_code`, then `backup` last only when
+present. The `error` value never contains the `ERROR (CODE): ` wrapper. Text
+refusals are exactly one line `ERROR (CODE): <error sentence>` followed by LF:
+the formatter adds that single fixed prefix exactly once and never prefixes an
+already prefixed string. In particular, `BUSY` and `LOCK_UNAVAILABLE` reuse
+the existing fixed value-free sentences without the `ERROR (...)` prefix
+already present in `BUSY_TEXT` and `LOCK_UNAVAILABLE_TEXT`, so text carries
+exactly one prefix and JSON `error` carries only the sentence. Refusal
+messages never include the manifest path, plan path, raw plan bytes, claim
+text, claim ID, raw OS error, exception text, traceback or filesystem listing.
+The fixed codes, sentences and effects are:
 
-| Code | Trigger | Write and backup effect |
-| --- | --- | --- |
-| `INVALID_PLAN` | Unreadable, non-regular, over-65,536-byte, malformed, duplicate-key, extra/missing-key, wrong-type, bad-digest or blank plan | No manifest read, no lock, no write, no backup |
-| `MANIFEST_INVALID` | Missing, unreadable, oversized, invalid UTF-8/JSON, duplicate-key, non-finite or schema-invalid manifest | No write, no backup |
-| `STALE_MANIFEST` | Loaded manifest bytes differ from `expected_manifest_sha256` | No write, no backup |
-| `CLAIM_NOT_FOUND` | No evidence entry has the planned ID | No write, no backup |
-| `AMBIGUOUS_CLAIM` | More than one evidence entry has the planned ID | No write, no backup |
-| `INVALID_EDIT` | Existing evidence edit validation rejects the in-memory edit | No write, no backup |
-| `BUSY` | Another cooperating writer holds the folder admission lock | No manifest read, no write, no backup |
-| `LOCK_UNAVAILABLE` | POSIX writer admission cannot resolve or lock the folder | No write, no backup |
-| `BACKUP_FAILED` | Next backup generation could not be created | Manifest not replaced, no earlier backup touched |
-| `SAVE_FAILED` | Staged replacement could not complete | Manifest not replaced; a created backup remains and is named |
+| Code | Trigger | Write and backup effect | Fixed `error` sentence |
+| --- | --- | --- | --- |
+| `INVALID_PLAN` | Unreadable, non-regular after following a symlink, over-65,536-byte, malformed, duplicate-key, extra/missing-key, wrong-type, bad-digest, blank or whitespace-only `claim_id`/`claim` plan, or open/fstat/read error | No manifest read, no lock, no write, no backup | `The claim correction plan is malformed, unavailable or too large; nothing was written.` |
+| `MANIFEST_INVALID` | Missing, unreadable, invalid UTF-8/JSON, duplicate-key, non-finite or schema-invalid manifest | No write, no backup | `The manifest could not be loaded; nothing was written.` |
+| `STALE_MANIFEST` | Loaded bytes differ from `expected_manifest_sha256`, or the pre-backup current-byte recheck fails or differs | No write, no backup | `The manifest changed since the plan was prepared; nothing was written. No backup was made.` |
+| `CLAIM_NOT_FOUND` | No evidence entry has the planned ID | No write, no backup | `The manifest has no claim with the planned ID; nothing was written.` |
+| `AMBIGUOUS_CLAIM` | More than one evidence entry has the planned ID | No write, no backup | `The manifest has more than one claim with the planned ID; nothing was written.` |
+| `INVALID_EDIT` | Existing evidence edit validation rejects the in-memory edit | No write, no backup | `The planned claim text is not valid for this manifest; nothing was written.` |
+| `BUSY` | Another cooperating writer holds the folder admission lock | No manifest read, no write, no backup | `another RunEvidence writer is updating the manifest. Nothing was written.` |
+| `LOCK_UNAVAILABLE` | POSIX writer admission cannot resolve or lock the folder | No write, no backup | `the manifest folder could not be locked. Nothing was written.` |
+| `BACKUP_FAILED` | Next backup generation could not be created | Manifest not replaced, no earlier backup touched | `The previous manifest could not be backed up; the manifest was not replaced.` |
+| `SAVE_FAILED` | Staged replacement could not complete, including `save_raw` stale-byte `OSError` | Manifest not replaced by this command; a created or reused backup remains and is named | `The manifest could not be replaced. The previous manifest is saved in {backup}.` |
 
-`BUSY` and `LOCK_UNAVAILABLE` reuse the existing fixed value-free text
-sentences. Apply admission failures before load, including an unresolvable or
-missing containing folder, map to `LOCK_UNAVAILABLE` as in existing authoring
-writers; preview maps the same loader failure to `MANIFEST_INVALID`. Command
-grammar errors before plan parsing use the existing CLI's standard exit `2`
-usage refusal, are outside the plan JSON envelope and never read the manifest
-or write. Exit code `1` is never returned by `claim-correct`; it remains the
-findings exit for `validate`, `claim-review --gate` and other checking
-commands.
+Manifest loading calls `load_manifest` directly, never `_load_or_report`, so
+the existing path-bearing findings or report JSON are never emitted. The
+existing loader resolves the path, requires a file, reads the complete file
+bytes with no command-level size cap (`max_bytes` defaults to `None`, matching
+existing authoring commands), and raises `ManifestLoadError` on resolution,
+read, UTF-8, JSON, duplicate-key, non-finite or schema failure; every such
+error maps to the fixed `MANIFEST_INVALID` sentence. Apply admission failures
+before load, including an unresolvable or missing containing folder, map to
+`LOCK_UNAVAILABLE` as in existing authoring writers; preview has no lock and
+maps the same loader failure to `MANIFEST_INVALID`. Command grammar errors
+before plan parsing use the existing CLI's standard exit `2` usage refusal,
+are outside the plan JSON envelope and never read the manifest or write. Exit
+code `1` is never returned by `claim-correct`; it remains the findings exit for
+`validate`, `claim-review --gate` and other checking commands.
 
 ### 3.5 Human review versus evidence verification
 
@@ -492,18 +577,18 @@ consistency only, not scientific validity.
 
 ## 4. Design-only prototype evidence
 
-All prototype work used the disposable clone `/tmp/opencode/q12-rfc` at base
-`e9c50f70121c3f013e666091ab0198610dedf6e0`, a fresh environment
-`/tmp/opencode/q12-venv`, and copied fixture material under
-`/tmp/opencode/q12`. `/home/user/projects/rungraph` and `/home/user/celeste-rl`
-were not modified. The design-only command prototype lives outside the
-repository at `/tmp/opencode/q12/tools/prototype_claim_correct.py`; it imports
-the base clone's existing loader, authoring, writer-lock, backup and save
-helpers.
+All prototype work used a disposable clone of the base
+`e9c50f70121c3f013e666091ab0198610dedf6e0`, a fresh disposable Python
+environment and copied fixture material, all outside the tracked repository.
+Neither the working repository nor the external Celeste-RL checkout was
+modified. The design-only command prototype lives outside the repository; it
+imports the base clone's existing loader, authoring, writer-lock, backup and
+save helpers. Its untracked logs and fixture copies are local design evidence;
+the exact commands, digests and outcomes are recorded below.
 
 ### 4.1 Fixture construction and unchanged source boundary
 
-- Celeste-RL checkout: `/home/user/celeste-rl`, HEAD
+- External Celeste-RL checkout at HEAD
   `750a166dff1cc4fd796c3e328dd26dd77d2e76eb`, matching the pinned commit in
   `scripts/make_celeste_fixture.py` at line 24. The five public file SHA-256
   values before and after the prototype were unchanged:
@@ -517,16 +602,16 @@ helpers.
     `69c0d89b6786fb4b39ae997cb4521c424042c3f7c27886db854fae9ae037ac97`
   - `docs/room1-retention-pilot.md`:
     `6b809f19ee4e628f4278824731a3adfb81986d012d33f93cfbc50b33c94fc84e`
-- `scripts/make_celeste_fixture.py --source /home/user/celeste-rl --out
-  /tmp/opencode/q12/fixture` exited `0` and copied the five pinned files into
-  the copied experiment fixture without writing to Celeste-RL.
+- The fixture generator run against the external checkout and an outside
+  output path exited `0` and copied the five pinned files into the copied
+  experiment fixture without writing to the Celeste-RL checkout.
 - `init` exited `0`; `author-batch` exited `0` with 7 runs, 17 results and 3
   evidence claims added and backup `runevidence.json.bak`; `validate --strict`
   exited `0`; clean `claim-review --json` exited `0` with 0 outstanding of 3.
 
 ### 4.2 Reproducing the PPO `0.8709` to `0.75` stale-prose case
 
-On `/tmp/opencode/q12/variation`, the copied PPO JSON had
+On a copied variation fixture, the copied PPO JSON had
 `/decision/median_drop` changed from `0.8709` to `0.75` without touching the
 source checkout. The copied file digest changed from `6375fe19...` to
 `2e1676e17d42c0f53b0bd2d53d172d30492c42a9fecbd77fa4562d94f26357dd`;
@@ -535,8 +620,12 @@ the pre-rehash manifest was `8fd9a66938d4457b295bc757cd4fcded86d54397592937590e8
 - `validate --strict` exited `1` with `hash-mismatch`,
   `result-value-mismatch [control-ppo-loss-median]` and `claim-at-risk
   [claim-control-ppo-loss]`.
-- `claim-review --before before-rehash.json --json` exited `0` and reported
-  failed integrity, result `0.8709 -> 0.75`, and the affected claim.
+- `claim-review --before before-rehash.json --json` exited `0` with
+  `outstanding: 0` and `claims: []`; it reported failed integrity and
+  source-value mismatch findings (`hash-mismatch` and `result-value-mismatch
+  [control-ppo-loss-median]`) and no claim ID. The affected claim ID came
+  from `validate --strict`'s `claim-at-risk [claim-control-ppo-loss]`
+  finding, not from this pre-rehash review.
 - `rehash ... id:docs-results-mixed-self-distillation-ppo.json` exited `0`,
   re-recorded the digest and changed the recorded result value `0.8709 ->
   0.75`, naming `claim-control-ppo-loss` for re-reading. The post-rehash
@@ -544,7 +633,8 @@ the pre-rehash manifest was `8fd9a66938d4457b295bc757cd4fcded86d54397592937590e8
   `b99e510df21a8f580e56d027dea86eb12fd02c0205cc68dc42edd97ba5088ef6`.
 - `validate --strict` then exited `0` while the claim still read `0.8709`.
 - `claim-review --before before-rehash.json` exited `0` and reported `1 of 3`
-  outstanding; `--gate` exited `1`. The claim text digest was old
+  outstanding for `claim-control-ppo-loss`, with recorded result
+  `0.8709 -> 0.75`; `--gate` exited `1`. The claim text digest was old
   `f016f3e92386e469f9725ab4579442b29a4efe3ca9dfe97450fef0a027032211`.
 - Without `--before`, `claim-review --json` reported `0` outstanding because
   `0.8709` is not within the one-percent near-miss threshold of `0.75`; its
@@ -557,6 +647,11 @@ The plan for the correction contained `claim_id` `claim-control-ppo-loss`,
 `expected_manifest_sha256` `b99e510d...`, and the full replacement sentence
 changing only `(median 0.8709)` to `(median 0.75)`; the new claim text digest
 was `b2258e2480f5e01141f2fc548aa26bf91308f2621363d50dd21e6a513d5a6295`.
+This replacement is an illustrative human-supplied wording edit for an
+already-rehashed recorded value. Neither the prototype nor the command
+assesses whether `0.75` is scientifically correct, whether `0.8709` was
+scientifically wrong or whether changing the prose is justified; outputs state
+`scientific_validity: not_evaluated`.
 
 - Preview (`--json` and text) exited `0` with `dry_run: true`,
   `written: false`, `changed: true`, `backup: null`, current digest `b99e510d...`
@@ -571,14 +666,14 @@ was `b2258e2480f5e01141f2fc548aa26bf91308f2621363d50dd21e6a513d5a6295`.
   appended manifest suffix returned `MANIFEST_INVALID`; a separate fixture
   with duplicate evidence IDs returned `AMBIGUOUS_CLAIM`; and a held folder
   writer lock returned `BUSY`. No refusal created a new backup.
-- A separate copy `/tmp/opencode/q12/stale-case` was prepared from the same
+- A separate copied stale-case fixture was prepared from the same
   plan digest `b99e510d...`. Preview exited `0`; then existing `flagmark
   experiment evidence edit` changed a different claim and exited `0`, moving
   the manifest to
   `99681251ccac0166299b358da298d120094fd20b054f599324990ac4fe2386a2`. Applying
   the prepared plan then exited `2` with `STALE_MANIFEST`; the manifest stayed
   at `99681251...` and no new backup appeared.
-- Apply on `/tmp/opencode/q12/variation` exited `0` with `written: true`,
+- Apply on the variation fixture exited `0` with `written: true`,
   `changed: true`, `backup: "runevidence.json.bak.2"` and result digest
   `243b52ee...`. The manifest changed from 13,665 bytes at `b99e510d...` to
   13,663 bytes at `243b52ee...`; a unified diff showed only the one `"claim"`
@@ -593,20 +688,26 @@ was `b2258e2480f5e01141f2fc548aa26bf91308f2621363d50dd21e6a513d5a6295`.
   reasons `claim_changed` and `dependency_changed`; the heuristic check
   reported old literal `0.8709` absent and new literal `0.75` present. No
   review candidate state was cleared by the writer.
-- A refreshed plan expecting `243b52ee...` with the same text returned
-  `changed: false`, `written: false`, `backup: null` in preview and apply,
-  exit `0`, with manifest bytes and backup listing unchanged.
+- Reusing the original plan against the now-current manifest exited `2` with
+  `STALE_MANIFEST`, wrote nothing and created no backup. A refreshed plan
+  expecting `243b52ee...` with the same text returned `changed: false`,
+  `written: false`, `backup: null` in preview and apply, exit `0`, with
+  manifest bytes and backup listing unchanged.
+- Follow-up prototype checks confirmed that a symlink whose target is a
+  regular plan file was accepted and previewed the no-op, and that a
+  whitespace-only `claim_id` was refused with `INVALID_PLAN`.
 - On a separate manual copy, existing `evidence edit --dry-run --json` exited
   `0` without writing; an unrelated `evidence edit` then exited `0`; and the
   original manual `evidence edit` still exited `0` on top of that intervening
   change with no backup. This demonstrates the missing preview-to-apply base
   binding that the plan digest adds.
 
-Exact captures are under `/tmp/opencode/q12/log-01-fixture.txt` through
-`log-09-lock-busy.txt`; before and after manifests and backups are under
-`/tmp/opencode/q12/variation`, `/tmp/opencode/q12/stale-case`,
-`/tmp/opencode/q12/ambiguous` and `/tmp/opencode/q12/corrupt`. The prototype
-added no tracked code.
+Prototype captures `log-01-fixture.txt` through `log-09-lock-busy.txt`, the
+before and after fixture manifests and backups, and the separate stale,
+ambiguous and corrupt fixtures were kept as untracked local design evidence
+outside the repository. The prototype added no tracked code. Its logs predate
+the amended `backup_created` field and the normalized refusal `error` sentence
+rule in section 3.4; Q13 implements the amended envelope.
 
 ## 5. Q13 verification and test plan
 
@@ -622,31 +723,45 @@ default behavior.
   `dump_raw` bytes with the expected SHA-256, leaves every other claim field,
   claim order, result, artifact, run, relationship and section preserved,
   preserves POSIX mode, leaves no temp file, and writes the previous bytes to
-  the next backup generation. Pin old/new bytes and backup equality.
+  the next backup generation (or reuses the newest identical generation).
+  Pin old/new bytes, backup equality and `backup_created`.
 - Preview, explicit `--dry-run`, no-op preview and no-op apply: exit `0`,
   unchanged manifest bytes, no new backup, no lock on preview; verify preview
-  works while another process holds the folder lock.
+  works while another process holds the folder lock. Reusing an applied plan
+  without a refreshed expected digest refuses `STALE_MANIFEST`; only a plan
+  whose expected digest matches the current bytes reaches the no-op result.
 - Plan validation matrix: malformed JSON, duplicate keys, missing and extra
-  keys, wrong types, invalid hex, empty and whitespace-only claim, non-UTF-8,
-  non-finite constants, oversized file and non-regular file; all exit `2`
-  with `INVALID_PLAN`, no write and no backup.
-- Refusal matrix: missing/unreadable/schema-invalid/duplicate-key manifest
-  (`MANIFEST_INVALID`), stale digest and second intervening edit
-  (`STALE_MANIFEST`), unknown ID (`CLAIM_NOT_FOUND`), duplicate IDs
-  (`AMBIGUOUS_CLAIM`), existing validation failure such as broken
-  `supports` reference (`INVALID_EDIT`), both `--apply` and `--dry-run` usage
-  exit `2`. Every case asserts exact pre/post manifest bytes and no new
-  backup.
+  keys, wrong types, invalid hex, empty and whitespace-only `claim` and
+  `claim_id`, non-UTF-8, non-finite constants, the 65,536-byte acceptance
+  boundary and 65,537-byte refusal, non-regular file, symlink to a regular
+  file accepted, symlink to a non-regular target refused without blocking,
+  dangling or looping symlink refused, and an injected mid-read `OSError`
+  mapped to `INVALID_PLAN`; all refusals exit `2` with no traceback, no write
+  and no backup.
+- Refusal matrix: missing, unreadable, non-finite, duplicate-key or
+  schema-invalid manifest (`MANIFEST_INVALID`), wrong expected digest, second
+  intervening edit, reuse of an applied plan, and a changed or unreadable
+  manifest at the pre-backup current-byte recheck (`STALE_MANIFEST`), unknown
+  ID (`CLAIM_NOT_FOUND`), duplicate IDs (`AMBIGUOUS_CLAIM`), existing
+  validation failure such as broken `supports` reference (`INVALID_EDIT`),
+  both `--apply` and `--dry-run` usage exit `2`. Every case asserts the
+  manifest bytes are unchanged by the command, no write and no new backup.
 - Concurrency and crash simulation: two-process contention yields `BUSY` and
   no write; lock unavailable/manipulated admission yields fixed
   `LOCK_UNAVAILABLE`; held lock killed releases on process death; injected
-  `save_raw` stale-byte mismatch refuses with old bytes intact; injected
-  `os.replace` failure reports `SAVE_FAILED` with the backup filename and old
-  manifest intact; backup creation failure reports `BACKUP_FAILED` without
-  replacing the manifest or changing earlier backups; injected cleanup
-  failure after a committed replace does not report failure; retargeted
-  manifest symlink and directory/special-file targets follow existing writer
-  admission refusal behavior with no write.
+  pre-backup current-byte mismatch or read failure yields `STALE_MANIFEST`
+  with no new backup; an injected `save_raw` stale-byte mismatch (including
+  the internal `Manifest changed since it was loaded...` `OSError`) yields
+  `SAVE_FAILED`, names the existing backup filename and does not let the
+  command replace the current manifest; injected `os.replace` failure reports
+  `SAVE_FAILED` with the backup filename and manifest not replaced; backup
+  creation failure reports `BACKUP_FAILED` without replacing the manifest or
+  changing earlier backups; backup reuse when the newest identical regular
+  non-alias generation is present creates no new file, sets
+  `backup_created: false` and reports "already saved in" in text; injected
+  cleanup failure after a committed replace does not report failure;
+  retargeted manifest symlink and directory/special-file targets follow
+  existing writer admission refusal behavior with no write.
 - Reference and integration checks: `validate --strict` green after a
   corrected rehash; `claim-review --before --gate` still reports the changed
   claim until the baseline is refreshed; current-manifest review reflects the
@@ -657,9 +772,12 @@ default behavior.
   and does not alter result values or numeric substitution.
 - Redaction/security tests: put canary path, canary secret and canary claim
   ID/text in plan and manifest cases and assert refusal text/JSON contains
-  none of them and no traceback; assert `BUSY`/`LOCK_UNAVAILABLE` messages
-  stay value-free; assert success output never includes manifest or plan
-  paths; assert text and JSON envelopes match exactly.
+  none of them, no path-bearing loader finding and no traceback; assert
+  `BUSY`/`LOCK_UNAVAILABLE` messages stay value-free and text carries exactly
+  one `ERROR (CODE): ` prefix while JSON `error` carries the bare fixed
+  sentence; assert success output never includes manifest or plan paths;
+  assert JSON pretty/indent/key-order/trailing-LF bytes and text line bytes
+  match the pinned formats exactly.
 - Platform behavior: run the normal POSIX lock tests and simulate unavailable
   directory flock (and Windows CI legs) to confirm the legacy unlocked path
   still applies without claiming serialization; test stale digest and
@@ -677,14 +795,21 @@ default behavior.
 
 Documentation updates in Q13 must add both `flagmark experiment claim-correct`
 and `runevidence claim-correct` rows to `docs/cli-reference.md`, describe the
-plan schema, preview/apply workflow, refusal codes, backup and evidence
-boundary in `docs/claim-review-and-assurance.md`, add an optional correction
-walkthrough to `docs/tutorial-celeste-rl.md` while keeping the existing manual
-`evidence edit` route documented, and note the plan shape in
-`docs/authoring-files.md`. The RFC does not change `README.md` feature
-claims, schema pages or migration docs unless implementation review chooses a
-minimal route row. All relative links and generated counts must pass docs
-checks.
+plan schema, digest commands, preview/apply workflow, refusal codes, backup
+creation and reuse reporting and evidence boundary in
+`docs/claim-review-and-assurance.md`, add an optional correction walkthrough
+to `docs/tutorial-celeste-rl.md` while keeping the existing manual `evidence
+edit` route documented, and note the plan shape in `docs/authoring-files.md`.
+The tutorial walkthrough must present any numeric replacement only as an
+illustrative human-supplied wording update for an already rehashed recorded
+value, not as a correct scientific correction or a finding that the old value
+was scientifically wrong. It must show the `scientific_validity:
+"not_evaluated"`, `evidence_verification: "not_performed"` and `human_review:
+"human_supplied_claim_text"` boundary and state that a human decides whether
+the wording and value are justified. The RFC does not change `README.md`
+feature claims, schema pages or migration docs unless implementation review
+chooses a minimal route row. All relative links and generated counts must pass
+docs checks.
 
 Explicitly out of scope: automatic prose generation or numeric substitution,
 scientific or semantic adjudication, changing claim prose outside the supplied
@@ -705,15 +830,16 @@ marking `BLOCKED` with evidence. If design review concludes existing
 `claim-review` plus manual `evidence edit --dry-run` and `evidence edit` are
 already adequate for the actual user burden, mark Q13 `SKIP: existing CLI
 adequate`, publish only the documented manual workflow and open no
-implementation. If the prototype does not show a material reduction in the
-operator burden beyond a wrapper script, mark `NOT JUSTIFIED` and stop. Any
+implementation. If the prototype does not show a modest but real reduction in
+the operator burden beyond a wrapper script, mark `NOT JUSTIFIED` and stop. Any
 security-adjacent rejection or unavailable required seat stays recorded as
 such; never treat silence as acceptance and never substitute a reviewer.
 
 Implementation remains **[SECURITY-ADJACENT]** because it adds an input
 parser, lock-ordered stale-state writer, atomic replacement and backup path;
-it must use the same restricted three-seat panel with no additional
-non-security seats or hosted fallback.
+it must use the same restricted three-seat security-adjacent panel (Opus on
+the direct route, Sol and DeepSeek), with Neon/Gemini and any hosted fallback
+excluded.
 
 ## 6. Open design questions for the panel
 
@@ -724,12 +850,36 @@ amend them before implementation:
    and legacy `runevidence` spellings.
 2. Confirm default preview with explicit `--apply`, rather than the older
    authoring convention of writing by default with `--dry-run`.
-3. Confirm the 65,536-byte single-plan cap and strictly regular plan-file read.
-4. Confirm creating the next backup generation on every changed apply while
-   keeping existing `evidence edit` backup behavior unchanged.
+3. Confirm the 65,536-byte single-plan cap, symlink-to-regular acceptance and
+   non-blocking descriptor/`fstat` regular-file rule.
+4. Confirm creating or reusing the next backup generation on every changed
+   apply while keeping existing `evidence edit` backup behavior unchanged,
+   and confirm `backup_created` reporting.
 5. Confirm no-op apply returns exit `0` with `changed: false`, `written:
-   false`, `backup: null`, and no backup.
+   false`, `backup: null`, `backup_created: false`, and no backup, and requires
+   the refreshed expected digest to match.
 6. Confirm fixed redacted refusal messages instead of forwarding existing
-   authoring validation text, and confirm the proposed code names.
+   authoring validation text, and confirm the proposed code names and the
+   single `ERROR (CODE):` text prefix.
 7. Confirm the deferred documentation/count refresh and Q27 writer review are
    part of Q13 acceptance rather than this design-only branch.
+
+## 7. Amendment history
+
+- Amendment 1, 20 December 2026: folded design-gate clarifications into the
+  proposal. Corrected the pre-rehash `claim-review --before` evidence: it
+  reported failed integrity and source-value findings with `outstanding: 0`
+  and `claims: []`, while `validate --strict` reported the affected claim and
+  post-rehash `claim-review --before` named it. Specified whitespace-only
+  `claim_id` refusal; one `ERROR (CODE):` text prefix with bare fixed JSON
+  `error` sentences; backup-generation reuse and `backup_created` reporting;
+  exact JSON pretty-print, key order, newline and text line formats; plan-file
+  symlink, non-blocking open, `fstat` regular check, bounded read and mid-read
+  `OSError` rules; `STALE_MANIFEST` for reusing an applied plan without a
+  refreshed expected digest; a pre-backup current-byte recheck and
+  `SAVE_FAILED` mapping for `save_raw` stale-byte `OSError`; existing
+  `load_manifest` behavior without an undefined oversized-manifest cap and no
+  `_load_or_report` output; the tutorial's human-supplied wording and
+  `not_evaluated` scientific boundary; exact digest commands; removal of
+  unnecessary local absolute paths; and accurate security-adjacent panel
+  eligibility. This amendment is design-only and approves nothing.
