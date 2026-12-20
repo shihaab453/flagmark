@@ -24,12 +24,14 @@ from typing import Any, Optional
 from pydantic import ValidationError
 
 from . import authoring
+from .checks.csv import CsvProfile, CsvProfileError
 from .checks.files import _is_absolute, _read_snapshot_parts, _targeted_parts
 from .checks.results import (
     MAX_JSON_BYTES,
     _MISSING,
     _LocatorValues,
     resolve_pointer,
+    select_csv_cell,
     select_jsonl_value,
     values_match,
 )
@@ -40,7 +42,13 @@ from .locator_profiles import (
     parse_json_document,
 )
 from .manifest import LoadedManifest, artifact_to_dict, dump_raw, validate_manifest
-from .models import Artifact, ID_PATTERN, JsonlLocator, is_excluded_at_discovery
+from .models import (
+    Artifact,
+    CsvCellLocator,
+    ID_PATTERN,
+    JsonlLocator,
+    is_excluded_at_discovery,
+)
 
 BATCH_FORMAT = "runevidence-author-batch-v1"
 MAX_BATCH_FILE_BYTES = 4 * 1024 * 1024
@@ -94,7 +102,8 @@ def _unsupported_locator_message(where: str) -> str:
     return (
         f"{where}.locator uses an unsupported locator kind; batch authoring "
         "accepts a JSON-pointer string locator, a jsonl locator object "
-        "(schema 0.3 or later), or null."
+        "(schema 0.3 or later), a csv-cell locator object (schema 0.4 or "
+        "later), or null."
     )
 
 
@@ -125,10 +134,45 @@ def _jsonl_locator_shape_message(where: str, exc: ValidationError) -> str:
     )
 
 
-def _structured_jsonl_locator(entry: dict[str, Any]) -> Optional[JsonlLocator]:
+def _csv_cell_locator_shape_message(where: str, exc: ValidationError) -> str:
+    """Map pydantic csv-cell locator errors to fixed safe messages."""
+    errors = exc.errors()
+    types = {error.get("type") for error in errors}
+    if "extra_forbidden" in types or "missing" in types:
+        return (
+            f"{where}.locator must be a csv-cell locator object with exactly "
+            "the keys kind, row, column and header"
+        )
+    fields = {
+        error["loc"][-1]
+        for error in errors
+        if isinstance(error.get("loc"), tuple) and error["loc"]
+    }
+    if "row" in fields:
+        return f"{where}.locator.row must be an integer from 1 to 9223372036854775807"
+    if "column" in fields:
+        return f"{where}.locator.column must be an integer from 1 to 9223372036854775807"
+    if "header" in fields:
+        return (
+            f"{where}.locator.header must be a non-empty UTF-8 string of at "
+            "most 65536 code points"
+        )
+    return (
+        f"{where}.locator must be a csv-cell locator object with exactly the "
+        "keys kind, row, column and header"
+    )
+
+
+def _structured_locator(
+    entry: dict[str, Any],
+) -> Optional[JsonlLocator | CsvCellLocator]:
     locator = entry.get("locator")
-    if isinstance(locator, dict) and locator.get("kind") == "jsonl":
+    if not isinstance(locator, dict):
+        return None
+    if locator.get("kind") == "jsonl":
         return JsonlLocator.model_validate(locator)
+    if locator.get("kind") == "csv-cell":
+        return CsvCellLocator.model_validate(locator)
     return None
 
 
@@ -414,28 +458,52 @@ def _normalise_result(
                     f"{where} locator {pointer!r} is not a JSON Pointer (it must be empty or start with '/')"
                 )
         elif isinstance(locator, dict):
-            if locator.get("kind") != "jsonl":
-                raise BatchAuthoringError(_unsupported_locator_message(where))
-            hint = authoring._locator_schema_hint(
-                "jsonl", schema_version, where=where
-            )
-            if hint is not None:
-                raise BatchAuthoringError(hint)
-            try:
-                model = JsonlLocator.model_validate(locator)
-            except ValidationError as exc:
-                raise BatchAuthoringError(
-                    _jsonl_locator_shape_message(where, exc)
-                ) from None
-            entry["locator"] = _sort_nested(model.model_dump(mode="json"))
-            value = entry.get("value")
-            if value is not None and not (
-                type(value) in (str, bool, int, float)
-                and not (type(value) is float and not math.isfinite(value))
-            ):
-                raise BatchAuthoringError(
-                    f"{where}.value is not a supported scalar for this locator kind"
+            kind = locator.get("kind")
+            if kind == "jsonl":
+                hint = authoring._locator_schema_hint(
+                    "jsonl", schema_version, where=where
                 )
+                if hint is not None:
+                    raise BatchAuthoringError(hint)
+                try:
+                    model = JsonlLocator.model_validate(locator)
+                except ValidationError as exc:
+                    raise BatchAuthoringError(
+                        _jsonl_locator_shape_message(where, exc)
+                    ) from None
+                entry["locator"] = _sort_nested(model.model_dump(mode="json"))
+                value = entry.get("value")
+                if value is not None and not (
+                    type(value) in (str, bool, int, float)
+                    and not (type(value) is float and not math.isfinite(value))
+                ):
+                    raise BatchAuthoringError(
+                        f"{where}.value is not a supported scalar for this locator kind"
+                    )
+            elif kind == "csv-cell":
+                hint = authoring._locator_schema_hint(
+                    "csv-cell", schema_version, where=where
+                )
+                if hint is not None:
+                    raise BatchAuthoringError(hint)
+                try:
+                    model = CsvCellLocator.model_validate(locator)
+                except ValidationError as exc:
+                    raise BatchAuthoringError(
+                        _csv_cell_locator_shape_message(where, exc)
+                    ) from None
+                entry["locator"] = _sort_nested(model.model_dump(mode="json"))
+                if "value" not in entry or type(entry["value"]) is bool or (
+                    type(entry["value"]) not in (int, float)
+                ) or (
+                    type(entry["value"]) is float
+                    and not math.isfinite(entry["value"])
+                ):
+                    raise BatchAuthoringError(
+                        f"{where}.value is not a supported scalar for this locator kind"
+                    )
+            else:
+                raise BatchAuthoringError(_unsupported_locator_message(where))
         else:
             raise BatchAuthoringError(_unsupported_locator_message(where))
     if "metadata" in entry and not isinstance(entry["metadata"], dict):
@@ -561,9 +629,11 @@ def _validate_locator(
     artifact_bytes: bytes | bytearray,
     root: Path,
     *,
-    structured_locator: Optional[JsonlLocator] = None,
+    structured_locator: Optional[JsonlLocator | CsvCellLocator] = None,
     structured_lines: Optional[dict[str, set[int]]] = None,
+    structured_rows: Optional[dict[str, set[int]]] = None,
     locator_values_cache: Optional[dict[str, _LocatorValues]] = None,
+    csv_profiles: Optional[dict[str, CsvProfile | None]] = None,
 ) -> None:
     locator = result.get("locator")
     if locator is None:
@@ -574,30 +644,87 @@ def _validate_locator(
         result_id = _safe_id(result["id"])
         safe_artifact_id = _safe_id(artifact_id)
         display = display_locator(structured_locator)
-        if not path.replace("\\", "/").lower().endswith(".jsonl"):
+        extension = path.replace("\\", "/").lower()
+        if isinstance(structured_locator, JsonlLocator):
+            if not extension.endswith(".jsonl"):
+                raise BatchAuthoringError(
+                    f"result {result_id} locator {display} needs a .jsonl artifact "
+                    f"(artifact {safe_artifact_id})"
+                )
+            assert artifact_bytes is not None
+            assert structured_lines is not None and locator_values_cache is not None
+            values = locator_values_cache.get(artifact_id)
+            if values is None:
+                values = _LocatorValues(artifact_bytes)
+                lines = structured_lines.get(artifact_id)
+                if lines:
+                    values.request_lines(lines)
+                locator_values_cache[artifact_id] = values
+            actual, failure = select_jsonl_value(structured_locator, values)
+            if failure == "profile":
+                raise BatchAuthoringError(
+                    f"result {result_id} locator {display} could not be read under "
+                    f"the strict profile in source artifact {safe_artifact_id}"
+                )
+            if failure in ("not_selectable", "not_found"):
+                raise BatchAuthoringError(
+                    f"result {result_id} locator {display} was not found in source "
+                    f"artifact {safe_artifact_id}"
+                )
+            if failure == "unsupported_value":
+                raise BatchAuthoringError(
+                    f"result {result_id} locator {display} selects an unsupported "
+                    f"value in source artifact {safe_artifact_id}"
+                )
+            recorded = result.get("value")
+            if not compare_values(recorded, actual):
+                raise BatchAuthoringError(
+                    f"result {result_id} locator {display} does not match the "
+                    f"recorded value in source artifact {safe_artifact_id}"
+                )
+            return
+        if not extension.endswith(".csv"):
             raise BatchAuthoringError(
-                f"result {result_id} locator {display} needs a .jsonl artifact "
+                f"result {result_id} locator {display} needs a .csv artifact "
                 f"(artifact {safe_artifact_id})"
             )
         assert artifact_bytes is not None
-        assert structured_lines is not None and locator_values_cache is not None
-        values = locator_values_cache.get(artifact_id)
-        if values is None:
-            values = _LocatorValues(artifact_bytes)
-            lines = structured_lines.get(artifact_id)
-            if lines:
-                values.request_lines(lines)
-            locator_values_cache[artifact_id] = values
-        actual, failure = select_jsonl_value(structured_locator, values)
+        assert structured_rows is not None and csv_profiles is not None
+        if artifact_id not in csv_profiles:
+            try:
+                csv_profiles[artifact_id] = CsvProfile(
+                    artifact_bytes, rows=structured_rows.get(artifact_id)
+                )
+            except CsvProfileError:
+                csv_profiles[artifact_id] = None
+        profile = csv_profiles[artifact_id]
+        actual, failure = select_csv_cell(structured_locator, profile)
         if failure == "profile":
             raise BatchAuthoringError(
                 f"result {result_id} locator {display} could not be read under "
                 f"the strict profile in source artifact {safe_artifact_id}"
             )
-        if failure in ("not_selectable", "not_found"):
+        if failure == "not_found":
             raise BatchAuthoringError(
                 f"result {result_id} locator {display} was not found in source "
                 f"artifact {safe_artifact_id}"
+            )
+        if failure == "not_selectable":
+            raise BatchAuthoringError(
+                f"result {result_id} locator {display} was not selectable in "
+                f"source artifact {safe_artifact_id}"
+            )
+        if failure == "header_mismatch":
+            raise BatchAuthoringError(
+                f"result {result_id} locator {display} selected header does not "
+                f"match the header at this column in source artifact "
+                f"{safe_artifact_id}"
+            )
+        if failure == "not_numeric":
+            raise BatchAuthoringError(
+                f"result {result_id} locator {display} selected cell is not a "
+                f"number under the csv-cell profile in source artifact "
+                f"{safe_artifact_id}"
             )
         if failure == "unsupported_value":
             raise BatchAuthoringError(
@@ -662,7 +789,7 @@ def _result_artifact_source(
     existing_artifacts: dict[str, dict[str, Any]],
     root: Path,
     existing_reads: dict[str, tuple[str, Any]],
-    structured_locator: Optional[JsonlLocator],
+    structured_locator: Optional[JsonlLocator | CsvCellLocator],
 ) -> tuple[dict[str, Any], Optional[bytes | bytearray]]:
     artifact_id = entry["artifact_id"]
     locator = entry.get("locator")
@@ -895,6 +1022,7 @@ def _plan_batch(
         if entry.get("locator") is not None and isinstance(entry.get("artifact_id"), str)
     }
     structured_lines: dict[str, set[int]] = {}
+    structured_rows: dict[str, set[int]] = {}
     result_artifact_uses: dict[str, int] = {}
     for entry in normalised["results"]:
         artifact_id = entry.get("artifact_id")
@@ -903,14 +1031,14 @@ def _plan_batch(
                 result_artifact_uses.get(artifact_id, 0) + 1
             )
         locator = entry.get("locator")
-        if (
-            isinstance(locator, dict)
-            and locator.get("kind") == "jsonl"
-            and isinstance(artifact_id, str)
-        ):
-            structured_lines.setdefault(artifact_id, set()).add(locator["line"])
+        if isinstance(locator, dict) and isinstance(artifact_id, str):
+            if locator.get("kind") == "jsonl":
+                structured_lines.setdefault(artifact_id, set()).add(locator["line"])
+            elif locator.get("kind") == "csv-cell":
+                structured_rows.setdefault(artifact_id, set()).add(locator["row"])
     existing_reads: dict[str, tuple[str, Any]] = {}
     locator_values_cache: dict[str, _LocatorValues] = {}
+    csv_profiles: dict[str, CsvProfile | None] = {}
 
     def release_result_source(artifact_id: Any) -> None:
         if not isinstance(artifact_id, str) or artifact_id not in result_artifact_uses:
@@ -921,6 +1049,7 @@ def _plan_batch(
             artifact_bytes.pop(artifact_id, None)
             existing_reads.pop(artifact_id, None)
             locator_values_cache.pop(artifact_id, None)
+            csv_profiles.pop(artifact_id, None)
     for entry in sorted(normalised["artifacts"], key=lambda item: item["id"]):
         ident = entry["id"]
         raw_path = entry["path"]
@@ -1044,7 +1173,7 @@ def _plan_batch(
         ident = entry["id"]
         locator = entry.get("locator")
         artifact_id = entry.get("artifact_id")
-        structured_locator = _structured_jsonl_locator(entry)
+        structured_locator = _structured_locator(entry)
         if ident in existing_ids:
             if existing_ids[ident] != "results":
                 raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
@@ -1098,7 +1227,9 @@ def _plan_batch(
                         root,
                         structured_locator=structured_locator,
                         structured_lines=structured_lines,
+                        structured_rows=structured_rows,
                         locator_values_cache=locator_values_cache,
+                        csv_profiles=csv_profiles,
                     )
             elif locator is not None:
                 if structured_locator is not None:
@@ -1168,7 +1299,9 @@ def _plan_batch(
                 root,
                 structured_locator=structured_locator,
                 structured_lines=structured_lines,
+                structured_rows=structured_rows,
                 locator_values_cache=locator_values_cache,
+                csv_profiles=csv_profiles,
             )
         new_entries["results"].append(entry)
         final_results.add(ident)

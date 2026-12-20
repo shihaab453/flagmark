@@ -33,7 +33,7 @@ DEFAULT_JSONL = (
 UNSUPPORTED_MESSAGE = (
     "results[0].locator uses an unsupported locator kind; batch authoring "
     "accepts a JSON-pointer string locator, a jsonl locator object (schema "
-    "0.3 or later), or null."
+    "0.3 or later), a csv-cell locator object (schema 0.4 or later), or null."
 )
 SHAPE_MESSAGE = (
     "results[0].locator must be a jsonl locator object with exactly the keys "
@@ -508,16 +508,6 @@ def test_jsonl_locator_schema_ineligible_refuses_with_migration_hint(
     "schema,locator",
     [
         pytest.param(
-            "0.4",
-            {"kind": "csv-cell", "row": 1, "column": 1, "header": "prose"},
-            id="csv-cell-0.4",
-        ),
-        pytest.param(
-            "0.4",
-            {"kind": "csv-cell", "row": 1, "column": 1, "header": "prose", "x": "CANARY"},
-            id="csv-cell-extra",
-        ),
-        pytest.param(
             "0.5",
             {"kind": "tensorboard", "tag": "loss", "step": 1, "occurrence": 0},
             id="tensorboard-0.5",
@@ -547,7 +537,7 @@ def test_unsupported_structured_locator_kinds_are_refused(
         batch_path,
         UNSUPPORTED_MESSAGE,
         capsys,
-        forbidden=("CANARY", "csv-cell", "tensorboard", "/val", str(root)),
+        forbidden=("CANARY", "tensorboard", "/val", str(root)),
     )
     _assert_no_backup_or_temp(root)
 

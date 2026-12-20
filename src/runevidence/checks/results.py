@@ -492,6 +492,44 @@ def _check_one_tensorboard_media(
     return findings, False
 
 
+def select_csv_cell(
+    locator: CsvCellLocator,
+    profile: CsvProfile | None,
+    recorded: Any = _MISSING,
+) -> tuple[int | float | None, str | None]:
+    """Select and parse one csv-cell through the shared strict reader.
+
+    Selection order is fixed: structural profile state, row, column, header
+    assertion, optional recorded-value type (when ``recorded`` is supplied),
+    then the numeric cell parse. Returns ``(number, None)`` on a selected
+    numeric cell, or ``(None, failure)`` with a fixed failure token:
+    ``profile``, ``not_found``, ``not_selectable``, ``header_mismatch``,
+    ``unsupported_value`` or ``not_numeric``. Validate and batch authoring
+    share this selection order so the two paths cannot drift; callers map the
+    tokens to their own fixed wording and compare the value.
+    """
+    if profile is None:
+        return None, "profile"
+    if locator.row < 1 or locator.row > profile.row_count:
+        return None, "not_found"
+    if locator.column < 1 or locator.column > profile.column_count:
+        return None, "not_selectable"
+    if profile.header[locator.column - 1] != locator.header:
+        return None, "header_mismatch"
+    if recorded is not _MISSING and (
+        type(recorded) is bool or type(recorded) not in (int, float)
+    ):
+        return None, "unsupported_value"
+    try:
+        return profile.number(locator.row, locator.column), None
+    except (CsvNotNumeric, CsvNumberOverflow):
+        return None, "not_numeric"
+    except CsvProfileError:
+        # The whole-file pass already validated the bytes; this is defense in
+        # depth for a cell decode that cannot be represented, never parser text.
+        return None, "profile"
+
+
 def _check_one_csv_cell(
     result, artifact_path: str, locator: CsvCellLocator, profile: CsvProfile | None
 ) -> tuple[list[Finding], bool]:
@@ -503,7 +541,8 @@ def _check_one_csv_cell(
     on that artifact then gets the same fixed finding.
     """
     findings: list[Finding] = []
-    if profile is None:
+    actual, failure = select_csv_cell(locator, profile, result.value)
+    if failure == "profile":
         finding = _value_error(
             result, artifact_path, locator,
             Code.locator_unreadable,
@@ -511,8 +550,7 @@ def _check_one_csv_cell(
         )
         findings.append(finding.model_copy(update={"hint": CSV_PROFILE_HINT}))
         return findings, True
-
-    if locator.row < 1 or locator.row > profile.row_count:
+    if failure == "not_found":
         findings.append(
             _value_error(
                 result, artifact_path, locator,
@@ -520,7 +558,7 @@ def _check_one_csv_cell(
             )
         )
         return findings, True
-    if locator.column < 1 or locator.column > profile.column_count:
+    if failure == "not_selectable":
         findings.append(
             _value_error(
                 result, artifact_path, locator,
@@ -528,7 +566,7 @@ def _check_one_csv_cell(
             )
         )
         return findings, True
-    if profile.header[locator.column - 1] != locator.header:
+    if failure == "header_mismatch":
         findings.append(
             _value_error(
                 result, artifact_path, locator,
@@ -537,8 +575,7 @@ def _check_one_csv_cell(
             )
         )
         return findings, True
-
-    if type(result.value) is bool or type(result.value) not in (int, float):
+    if failure == "unsupported_value":
         findings.append(
             _value_error(
                 result, artifact_path, locator,
@@ -546,10 +583,7 @@ def _check_one_csv_cell(
             )
         )
         return findings, True
-
-    try:
-        actual = profile.number(locator.row, locator.column)
-    except (CsvNotNumeric, CsvNumberOverflow):
+    if failure == "not_numeric":
         findings.append(
             _value_error(
                 result, artifact_path, locator,
@@ -557,16 +591,6 @@ def _check_one_csv_cell(
                 "selected cell is not a number under the csv-cell profile",
             )
         )
-        return findings, True
-    except CsvProfileError:
-        # The whole-file pass already validated the bytes; this is defense in
-        # depth for a cell decode that cannot be represented, never parser text.
-        finding = _value_error(
-            result, artifact_path, locator,
-            Code.locator_unreadable,
-            "could not be read under the strict profile",
-        )
-        findings.append(finding.model_copy(update={"hint": CSV_PROFILE_HINT}))
         return findings, True
 
     if not compare_values(result.value, actual):
