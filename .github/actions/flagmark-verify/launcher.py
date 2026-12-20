@@ -135,7 +135,6 @@ ABS_PREFIX_RE = re.compile(
     r"/(?:" + "|".join(re.escape(prefix) for prefix in LOCAL_PREFIXES) + r")/" + _PATH_TOKEN +
     r")"
 )
-_POINTER_SEGMENT_RE = re.compile(r"[A-Za-z0-9_~-]+\Z")
 _STDOUT_BROKEN = False
 
 
@@ -885,24 +884,6 @@ def _safe_text(value: object, limit: int) -> str:
     return result
 
 
-def _is_json_pointer_like_data_path(token: str) -> bool:
-    if not token.startswith("/data/"):
-        return False
-    segments = token[1:].split("/")
-    if len(segments) < 3:
-        return False
-    if any(_POINTER_SEGMENT_RE.fullmatch(segment) is None for segment in segments):
-        return False
-    return any(segment.isdigit() for segment in segments[1:])
-
-
-def _redact_abs_match(match: re.Match[str]) -> str:
-    token = match.group(0)
-    if _is_json_pointer_like_data_path(token):
-        return token
-    return "<absolute-path>"
-
-
 def _redact_text(value: str, roots: list[tuple[str, str]], exact_paths: list[str]) -> str:
     text = value
     for needle, replacement in sorted(roots, key=lambda item: len(item[0]), reverse=True):
@@ -911,7 +892,7 @@ def _redact_text(value: str, roots: list[tuple[str, str]], exact_paths: list[str
     for path in sorted(set(exact_paths), key=len, reverse=True):
         if path:
             text = text.replace(path, "<redacted-path>")
-    return ABS_PREFIX_RE.sub(_redact_abs_match, text)
+    return ABS_PREFIX_RE.sub("<absolute-path>", text)
 
 
 def _is_abs_like(raw: str) -> bool:

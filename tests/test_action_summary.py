@@ -1193,16 +1193,19 @@ def test_q09_sanitizer_and_safe_link_helpers(tmp_path: Path, monkeypatch) -> Non
     for raw_text, expected in delimiter_cases:
         assert module._redact_text(raw_text, [], []) == expected
     pointer_text = module._redact_text(
-        "locators /eval/accuracy /metrics/test/accuracy /data/0/loss stay; "
-        "config=/home/runner/secret.txt",
+        "locators /eval/accuracy /metrics/test/accuracy stay; "
+        "named /data/0/loss /data/0/secret and config=/home/runner/secret.txt",
         [],
         [],
     )
     assert "/eval/accuracy" in pointer_text
     assert "/metrics/test/accuracy" in pointer_text
-    assert "/data/0/loss" in pointer_text
-    assert "config=<absolute-path>" in pointer_text
-    assert "/home/runner/secret.txt" not in pointer_text
+    assert "/data/0/loss" not in pointer_text
+    assert "/data/0/secret" not in pointer_text
+    assert pointer_text == (
+        "locators /eval/accuracy /metrics/test/accuracy stay; "
+        "named <absolute-path> <absolute-path> and config=<absolute-path>"
+    )
 
 
 def test_q09_path_rendering_never_probes_untrusted_absolute_paths(
@@ -1269,7 +1272,7 @@ def test_q09_summary_redacts_all_fields_and_preserves_pointers(tmp_path: Path) -
                 "config=/home/runner/secret.txt path:/home/runner/second.txt "
                 ",/opt/third.txt `/var/runner/fourth.txt` =C:\\Users\\runner\\secret.txt "
                 "\\\\server.invalid\\share\\x /eval/accuracy /metrics/test/accuracy "
-                "/data/0/loss"
+                "/data/0/loss /data/0/secret"
             ),
             "subject": "subject=/home/runner/subject.txt",
             "path": "runs/metrics.json",
@@ -1278,7 +1281,7 @@ def test_q09_summary_redacts_all_fields_and_preserves_pointers(tmp_path: Path) -
         {
             "code": "other",
             "severity": "error",
-            "message": "value.json at /eval/accuracy and /data/0/loss",
+            "message": "value.json at /eval/accuracy and /data/0/secret",
             "subject": "plain",
             "path": "/home/runner/secret-finding.txt",
             "hint": None,
@@ -1354,7 +1357,9 @@ def test_q09_summary_redacts_all_fields_and_preserves_pointers(tmp_path: Path) -
     assert "fixtures/ws/<redacted-path>/runs" not in summary
     assert "/eval/accuracy" in summary
     assert "/metrics/test/accuracy" in summary
-    assert "/data/0/loss" in summary
+    assert "/data/0/loss" not in summary
+    assert "/data/0/secret" not in summary
+    assert "/data/" not in summary
     assert summary.count("&lt;absolute-path&gt;") >= 8
     assert "<redacted-path>" in summary
     assert str(workspace) not in summary
@@ -1366,7 +1371,7 @@ def test_q09_summary_redacts_all_fields_and_preserves_pointers(tmp_path: Path) -
         "command": "validate",
         "error": {
             "code": "code=/home/runner/error-code",
-            "message": "config=/home/runner/error.txt at /eval/accuracy and /data/0/loss",
+            "message": "config=/home/runner/error.txt at /eval/accuracy and /data/0/secret",
         },
         "exit_code": 2,
     }
@@ -1384,7 +1389,7 @@ def test_q09_summary_redacts_all_fields_and_preserves_pointers(tmp_path: Path) -
     }
     error_summary = module._build_summary(error_bundle)
     assert "/home/runner" not in error_summary
-    assert "config=&lt;absolute-path&gt; at /eval/accuracy and /data/0/loss" in error_summary
+    assert "config=&lt;absolute-path&gt; at /eval/accuracy and &lt;absolute-path&gt;" in error_summary
     assert "code=&lt;absolute-path&gt;" in error_summary
 
     failure_bundle = {

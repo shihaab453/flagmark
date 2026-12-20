@@ -288,8 +288,9 @@ so an embedded path in `config=/home/runner/secret.txt`,
 `=C:\Users\runner\secret.txt` is also replaced. Redaction uses named prefixes
 and path shape only: generic slash-rooted JSON Pointer locators that do not
 start with a named local or system prefix, such as `/eval/accuracy` and
-`/metrics/test/accuracy`, stay readable, and a `/data/` token with JSON Pointer
-shape and a numeric segment such as `/data/0/loss` also stays readable.
+`/metrics/test/accuracy`, stay readable, while any token that starts with a
+named local or system prefix is replaced with `<absolute-path>` even when it
+has JSON Pointer shape, such as `/data/0/loss` or `/data/0/secret`.
 Redaction is applied to every untrusted summary field, including finding
 subjects, codes, member and claim IDs, labels, paths, messages, hints, load
 errors and failure text.
