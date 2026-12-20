@@ -115,6 +115,32 @@ def _check_link_types(manifest) -> None:
             )
 
 
+def _locator_schema_hint(kind: object, version: object, *, where: str | None = None) -> str | None:
+    """Fixed version hint for a recognized structured locator object.
+
+    One wording source for single-result authoring and batch authoring. Only
+    an allowlisted schema label is ever echoed.
+    """
+    if version not in _KNOWN_SCHEMA_VERSIONS:
+        return None
+    if kind == "jsonl" and version in (SCHEMA_VERSION, SCHEMA_VERSION_0_2):
+        required = "0.3"
+    elif kind == "csv-cell" and version in (
+        SCHEMA_VERSION, SCHEMA_VERSION_0_2, SCHEMA_VERSION_0_3
+    ):
+        required = "0.4"
+    else:
+        return None
+    if where is not None:
+        prefix = f"{where}.locator requires schema_version {required} or later for a {kind} locator object"
+    else:
+        prefix = f"a {kind} locator object requires schema_version {required} or later"
+    return (
+        f"{prefix}; this manifest declares schema {version}. "
+        f"Run 'migrate PATH --to {required}' and retry."
+    )
+
+
 def _manifest_validation_hint(raw: object) -> str | None:
     if not isinstance(raw, dict):
         return None
@@ -133,21 +159,9 @@ def _manifest_validation_hint(raw: object) -> str | None:
         locator = result.get("locator")
         if not isinstance(locator, dict):
             continue
-        kind = locator.get("kind")
-        if kind == "jsonl" and version in (SCHEMA_VERSION, SCHEMA_VERSION_0_2):
-            return (
-                "a jsonl locator object requires schema_version 0.3 or later; "
-                f"this manifest declares schema {version}. "
-                "Run 'migrate PATH --to 0.3' and retry."
-            )
-        if kind == "csv-cell" and version in (
-            SCHEMA_VERSION, SCHEMA_VERSION_0_2, SCHEMA_VERSION_0_3
-        ):
-            return (
-                "a csv-cell locator object requires schema_version 0.4 or later; "
-                f"this manifest declares schema {version}. "
-                "Run 'migrate PATH --to 0.4' and retry."
-            )
+        hint = _locator_schema_hint(locator.get("kind"), version)
+        if hint is not None:
+            return hint
     return None
 
 
