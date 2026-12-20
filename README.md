@@ -56,6 +56,11 @@ ERROR claim-at-risk [claim-tuning-helps]: Claim 'claim-tuning-helps' rests on ev
 FAIL: 4 errors, 0 warnings (exit 1)
 ```
 
+This capture is from the published `0.2.0a1` package. Current
+`flagmark experiment validate` prints the same hint with the FlagMark spelling
+`flagmark experiment rehash <folder> tuned-metrics`; the legacy `runevidence`
+command keeps the captured text.
+
 Read it top to bottom: `hash-mismatch` says the metrics file's bytes changed,
 `result-value-mismatch` shows the recorded value `1.0` against the `0.75` now
 in the file, and `claim-at-risk` names the two claims that relied on that
@@ -187,9 +192,12 @@ claims written in plain words and their supporting evidence. A `rungraph.json`
 workspace document composes several experiment manifests and adds
 cross-member claims and relationships. `flagmark experiment ...` delegates to
 the legacy `runevidence` command and `flagmark workspace ...` delegates to
-`rungraph`, with unchanged arguments, exit codes, output and file effects; both
-legacy commands remain supported. Schema 0.2 is stable; the comparability
-verdict CLI remains experimental, with a read-only readiness preflight.
+`rungraph`, with the same arguments, exit codes, JSON output and file effects.
+Human hint lines under `flagmark` use `flagmark experiment ...` or
+`flagmark workspace ...` spellings; the legacy commands keep their exact
+historical text. Both legacy commands remain supported. Schema 0.2 is stable;
+the comparability verdict CLI remains experimental, with a read-only readiness
+preflight.
 
 Documentation:
 

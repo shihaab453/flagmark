@@ -10,6 +10,7 @@ from collections import defaultdict, deque
 import json
 from typing import Any
 
+from .invocation_text import cli_command
 from .histogram_display import value_to_json
 from .models import Manifest, RelationshipType as T, locator_to_json
 from .run_claim import ClaimDetailsError, claim_details, _display_row, _json_safe
@@ -233,7 +234,10 @@ def claim_lineage(manifest: Manifest, claim_id: str, *, manifest_path: str) -> d
 def format_claim_lineage(data: dict[str, Any]) -> str:
     """Bounded, terminal-safe explanation of the recorded dependency graph."""
     max_field, max_output = 256, 16384
-    footer = "Recorded assertions only. Run 'runevidence validate' separately before trusting evidence."
+    footer = (
+        "Recorded assertions only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately before trusting evidence."
+    )
 
     def compact(value: Any) -> Any:
         if isinstance(value, str) and len(value) > max_field:

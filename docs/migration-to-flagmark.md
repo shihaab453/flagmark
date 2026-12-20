@@ -30,13 +30,26 @@ that accept the new form, such as `flagmark experiment validate` and
 `flagmark workspace validate`, are thin dispatchers over the same code and
 preserve exit status and side effects.
 
-Because the `flagmark` command delegates without rewriting text output, some
-human-readable write, check and footer messages still name the legacy
-`runevidence` form, for example `Next: runevidence validate PATH` or a
-`runevidence rehash` hint. Use `flagmark experiment validate PATH` or
-`flagmark experiment rehash PATH ...`; the hint text is preserved for
-compatibility with the legacy command. Machine-readable JSON formats and exit
-codes are unchanged.
+The `flagmark` command delegates in process without rewriting general output.
+While it delegates, human-readable command hints and footers use FlagMark
+spellings, for example `Next: flagmark experiment validate PATH`, a
+`flagmark experiment rehash` finding hint, `flagmark experiment result edit`
+or `flagmark experiment migrate` error text and report footers naming
+`flagmark experiment validate`. Legacy `runevidence` and `rungraph` human output
+stays byte-identical to earlier releases, including its legacy hint spellings.
+Only fixed literal command tokens in the enumerated human hints are changed;
+paths and IDs are interpolated by the existing expressions and are not
+rewritten or re-quoted. The invocation context is reset with its context
+variable token on every exit, including exceptions, `SystemExit` and broken
+pipes. Command paths are single-threaded; a raw worker thread starts without
+the FlagMark context and falls back to the legacy spelling.
+
+Machine-readable JSON formats, exit codes and disk effects are unchanged.
+Finding `hint` and report `note` fields in JSON stay byte-identical to legacy
+JSON, even when a FlagMark command is used, so those JSON fields can still name
+`runevidence`. Argparse usage and error messages also still show the legacy
+`usage: runevidence` or `usage: rungraph` program names, and scoped `--help`
+matches the legacy help byte for byte.
 
 ## What changed
 

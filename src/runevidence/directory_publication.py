@@ -72,6 +72,7 @@ from pathlib import Path
 from typing import Iterator, Literal, Optional
 
 from . import directory_scanner
+from .invocation_text import cli_command
 from .directory_apply import (
     DirectoryApplyError,
     DirectoryApplyResult,
@@ -1618,6 +1619,12 @@ def _map_apply(exc: DirectoryApplyError) -> DirectoryPublicationError:
 
 def _message(reason: str, phase: Phase, note: Optional[str]) -> str:
     if reason == "INTERNAL_ERROR":
+        if phase == "at-replace":
+            validate = cli_command("runevidence", "validate")
+            return (
+                "ERROR (INTERNAL_ERROR): the directory update failed internally after the "
+                f"manifest may have been replaced. Run {validate} PATH --directory-artifacts."
+            )
         return _INTERNAL_PHASE_TEXT[phase]
     if reason == "backup-durability-failed":
         return (
@@ -1634,7 +1641,14 @@ def _message(reason: str, phase: Phase, note: Optional[str]) -> str:
     message = f"ERROR ({code}): {text}."
     if note == "project-id-mismatch":
         message += " Fixed note: project-id-mismatch."
-    message += " " + _PHASE_SUFFIX[phase]
+    if phase == "at-replace":
+        validate = cli_command("runevidence", "validate")
+        message += (
+            " The manifest may have been replaced; run "
+            f"{validate} with --directory-artifacts."
+        )
+    else:
+        message += " " + _PHASE_SUFFIX[phase]
     return message
 
 

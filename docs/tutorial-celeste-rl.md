@@ -249,10 +249,10 @@ claim until the saved baseline is refreshed. To verify the updated current text,
 `claim-review` without `--before`; it reports the new claim prose and `Scientific validity: not
 evaluated`, not a scientific verdict.
 
-Some human-readable write, check and footer messages still print legacy `runevidence` command
-names next to a `flagmark` invocation (for example `Next: runevidence validate` or a
-`runevidence rehash` hint). Behavior and exit codes are unchanged; use the
-`flagmark experiment ...` form shown in this tutorial.
+Human-readable plan, check and footer messages from `flagmark experiment ...` use FlagMark command
+spellings (for example `Next: flagmark experiment validate` and `flagmark experiment rehash`
+hints). Legacy `runevidence` output keeps its historical spellings, and JSON `hint` and `note`
+fields stay byte-identical to legacy JSON. Behavior and exit codes are unchanged.
 
 After this intended change, `flagmark experiment assurance` also shows the PPO summary's
 `clone_analysis` pin as `declared_mismatch` (the recorded clone digest changed while the

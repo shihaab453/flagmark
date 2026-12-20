@@ -160,8 +160,11 @@ Rescanned /lab/runs with tensorboard (schema 0.5)
   ! tb-res-8698e53500d9fb2d acc @ 1: recorded 0.5, observed 0.6000000238418579 (accepted)
   ~ tb-res-664389e5d9033b7a loss @ 2: no longer observed
 Wrote /lab/runs/runevidence.json
-Next: runevidence validate /lab/runs
+Next: flagmark experiment validate /lab/runs
 ```
+
+This capture uses the `flagmark experiment rescan` form, so its Next line uses the FlagMark
+spelling; legacy `runevidence rescan` keeps `Next: runevidence validate /lab/runs`.
 
 Scalars are float32, so a recorded 0.6 reads back as `0.6000000238418579`;
 the comparison is exact.

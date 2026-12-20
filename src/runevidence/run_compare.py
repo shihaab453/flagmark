@@ -16,6 +16,7 @@ import math
 from fractions import Fraction
 from typing import Any
 
+from .invocation_text import cli_command
 from .findings import display_recorded_name
 from .histogram_display import value_display, value_to_json
 from .metric_steps import latest_names, split_step_name
@@ -364,5 +365,8 @@ def format_comparison(data: dict[str, Any]) -> str:
                     readable_delta = f"{delta:+.12g}" if isinstance(delta, float) else f"{delta:+d}"
                     msg += f" (target minus baseline: {readable_delta})"
             lines.append(f"  {name}: {msg}")
-    lines.append("\nNo artifact files were opened or checked. Run 'runevidence validate' separately before trusting recorded values.")
+    lines.append(
+        "\nNo artifact files were opened or checked. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately before trusting recorded values."
+    )
     return "\n".join(lines)

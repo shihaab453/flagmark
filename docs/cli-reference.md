@@ -1,11 +1,21 @@
 # FlagMark CLI reference
 
 FlagMark's public command is `flagmark`. Its two explicit scopes delegate to the
-existing command-line entry points with unchanged arguments, outputs, exit codes
-and disk effects:
+existing command-line entry points with the same arguments, exit codes, JSON
+output, streams and disk effects:
 
 - `flagmark experiment <args...>` runs the `runevidence` command with the same arguments.
 - `flagmark workspace <args...>` runs the `rungraph` command with the same arguments.
+
+Human-readable hint lines printed by `flagmark experiment ...` use
+`flagmark experiment ...` command spellings, and a future workspace hint uses
+`flagmark workspace ...`. Only fixed literal command tokens in enumerated human
+hints, Next lines, footers and error texts are re-rendered; paths and IDs are
+not rewritten or re-quoted. Legacy `runevidence` and `rungraph` output stays
+byte-identical to its historical text. Machine-readable JSON is unchanged on
+both entry points: finding `hint` and report `note` fields keep the legacy
+command names. Argparse usage and error messages still show `usage: runevidence`
+or `usage: rungraph`, and scoped `--help` is byte-identical to the legacy help.
 
 The legacy `runevidence` and `rungraph` commands remain supported. Every command
 table below shows both the legacy form and the `flagmark` form. The scope is
@@ -361,8 +371,9 @@ diverged job. Write-up: [docs/dogfood-mlp-sweep-20261025.md](dogfood-mlp-sweep-2
 ### Analysis and review commands
 
 These routes read recorded assertions only. They do not hash artifact bytes or re-read source
-values; run `runevidence validate` separately before relying on the evidence. Every route
-below accepts `--json` unless noted, and exits `2` on a load or usage failure.
+values; run `flagmark experiment validate` (or legacy `runevidence validate`) separately before
+relying on the evidence. Every route below accepts `--json` unless noted, and exits `2` on a
+load or usage failure.
 
 | Command | What it does |
 | --- | --- |
@@ -807,7 +818,9 @@ message. A
 line prints the recorded artifact path, digest, member count and size; a rehash
 success line prints the old and new digest/size and the member count but no
 artifact path. Both print the manifest path, any backup path and the next-step
-`runevidence validate PATH --directory-artifacts`. This is guarded
+`flagmark experiment validate PATH --directory-artifacts` under `flagmark`
+(legacy `runevidence validate PATH --directory-artifacts` under `runevidence`).
+This is guarded
 publication, not compare-and-swap: editors, scripts and other nonparticipating
 writers are not locked out, the tree is not frozen, and the tree can change
 between the last scan and replacement. No Windows/macOS, ACL, batch, tree-freeze

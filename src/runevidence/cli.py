@@ -48,6 +48,7 @@ from . import __version__
 from . import adapters as adapters_module
 from . import run_assurance, run_assurance_gate, run_claim_review, run_comparability
 from . import rescan as rescan_core
+from .invocation_text import cli_command, display_finding_hint
 from .adapters import AdapterError, available_adapters, get_adapter
 from .tag_filter import InvalidTagPattern, TagFilter, TagPatternTooExpensive
 from .adapters.generic import valid_slug
@@ -181,7 +182,7 @@ def _load_or_report(target: Path, as_json: bool, redact_manifest_path: bool = Fa
             for f in exc.findings:
                 print(f"ERROR {f.code.value}: {f.message}")
                 if f.hint:
-                    print(f"      hint: {f.hint}")
+                    print(f"      hint: {display_finding_hint(f.code.value, f.hint)}")
             print(f"INVALID: manifest could not be checked (exit {EXIT_INVALID})")
         return None
 
@@ -1004,13 +1005,12 @@ def cmd_fingerprint_compare(args: argparse.Namespace) -> int:
         # redaction never participates in fingerprint or equality decisions.
         explanation = redact_fingerprint_explanation(explanation, show_notes=args.show_notes)
     if is_v2:
-        note = ("Equality of recorded manifest assertions under the same fingerprint v2 format only. "
-                "No artifact contents were checked, and this is not scientific validation. "
-                "Run 'runevidence validate' separately.")
+        note_body = ("Equality of recorded manifest assertions under the same fingerprint v2 format only. "
+                     "No artifact contents were checked, and this is not scientific validation.")
     else:
-        note = ("Equality of recorded manifest assertions under the same fingerprint v1 format only. "
-                "No artifact contents were checked, and this is not scientific validation. "
-                "Run 'runevidence validate' separately.")
+        note_body = ("Equality of recorded manifest assertions under the same fingerprint v1 format only. "
+                     "No artifact contents were checked, and this is not scientific validation.")
+    note = note_body + " Run 'runevidence validate' separately."
     if args.explain:
         note += (" Raw relationship notes explicitly exposed by --show-notes; treat output as sensitive."
                  if args.show_notes else
@@ -1026,11 +1026,20 @@ def cmd_fingerprint_compare(args: argparse.Namespace) -> int:
         print(json.dumps(payload, ensure_ascii=True, allow_nan=False, indent=2))
     else:
         # Reuse the existing bounded, JSON-escaped text renderer on each path.
+        display_note = note_body + (
+            f" Run '{cli_command('runevidence', 'validate')}' separately."
+        )
+        if args.explain:
+            display_note += (
+                " Raw relationship notes explicitly exposed by --show-notes; treat output as sensitive."
+                if args.show_notes else
+                " Relationship note content is redacted by default; object IDs and paths may still be sensitive."
+            )
         print("BEFORE RECORD:\n" + format_fingerprint(first) + "\n"
               + "AFTER RECORD:\n" + format_fingerprint(second) + "\n"
               + ("Recorded fingerprint comparison: MATCH (exit 0)" if matched
                  else "Recorded fingerprint comparison: DIFFERENT (exit 1)") + "\n"
-              + note
+              + display_note
                + ("\n" + format_fingerprint_explanation(explanation)
                   if explanation is not None else ""))
     return code
@@ -1688,7 +1697,10 @@ def _author_manifest(args: argparse.Namespace, mutate, summary: str) -> int:
             if args.json:
                 print(json.dumps({"format": "runevidence-authoring-v1", "ok": True, "changed": summary, "dry_run": False, "written": True, "exit_code": EXIT_OK}))
             else:
-                print(f"Wrote {loaded.path}\nNext: runevidence validate {args.path}")
+                print(
+                    f"Wrote {loaded.path}\n"
+                    f"Next: {cli_command('runevidence', f'validate {args.path}')}"
+                )
             return EXIT_OK
     except _WriterBusy:
         return _authoring_lock_failure(args, "BUSY", BUSY_TEXT)
@@ -2783,7 +2795,7 @@ def _rescan_under_lock(args: argparse.Namespace, manifest_path) -> int:
             ))
             print(
                 "The manifest is unchanged and no backup was made\n"
-                f"Next: runevidence validate {args.path}"
+                f"Next: {cli_command('runevidence', f'validate {args.path}')}"
             )
         else:
             _rescan_print_json(_rescan_envelope(
@@ -2857,7 +2869,10 @@ def _rescan_under_lock(args: argparse.Namespace, manifest_path) -> int:
     if not args.json:
         print(_rescan_text(loaded, adapter_name, schema_version, plan, no_op=False))
         _print_claims_reminder(plan.report.claims_at_risk)
-        print(f"Wrote {out}\nNext: runevidence validate {args.path}")
+        print(
+            f"Wrote {out}\n"
+            f"Next: {cli_command('runevidence', f'validate {args.path}')}"
+        )
     else:
         _rescan_print_json(_rescan_envelope(
             ok=True,
@@ -2964,6 +2979,32 @@ INIT_0_8_REFUSAL = (
     "the adapter writes 0.8 itself) and reapply the first-class values and locators."
 )
 
+_INIT_REFUSALS = {
+    "0.2": INIT_0_2_REFUSAL,
+    "0.3": INIT_0_3_REFUSAL,
+    "0.4": INIT_0_4_REFUSAL,
+    "0.5": INIT_0_5_REFUSAL,
+    "0.6": INIT_0_6_REFUSAL,
+    "0.7": INIT_0_7_REFUSAL,
+    "0.8": INIT_0_8_REFUSAL,
+    "0.9": INIT_0_9_REFUSAL,
+    "0.10": INIT_0_10_REFUSAL,
+    "0.11": INIT_0_11_REFUSAL,
+}
+
+
+def _init_refusal_text(version: str) -> str:
+    """Render an init refusal constant for the active entry point at print time."""
+    text = _INIT_REFUSALS[version]
+    command = cli_command("runevidence", "migrate")
+    if version in ("0.2", "0.3", "0.4"):
+        legacy = f"then runevidence migrate --to {version}"
+        display = f"then {command} --to {version}"
+    else:
+        legacy = f"then run runevidence migrate PATH --to {version}"
+        display = f"then run {command} PATH --to {version}"
+    return text.replace(legacy, display, 1)
+
 
 def _declared_manifest_version(path: Path):
     """Read only the declared schema_version, without validating the manifest."""
@@ -3051,26 +3092,7 @@ def _init_under_lock(args: argparse.Namespace, root: Path, out: Path) -> int:
         # 0.2/0.3/0.4/0.5 declaration means hand-entered data (or a would-be
         # downgrade) is at risk. An unparseable manifest keeps the legacy
         # backup-and-replace path below.
-        if declared == "0.11":
-            print(INIT_0_11_REFUSAL)
-        elif declared == "0.10":
-            print(INIT_0_10_REFUSAL)
-        elif declared == "0.9":
-            print(INIT_0_9_REFUSAL)
-        elif declared == "0.8":
-            print(INIT_0_8_REFUSAL)
-        elif declared == "0.7":
-            print(INIT_0_7_REFUSAL)
-        elif declared == "0.6":
-            print(INIT_0_6_REFUSAL)
-        elif declared == "0.5":
-            print(INIT_0_5_REFUSAL)
-        elif declared == "0.4":
-            print(INIT_0_4_REFUSAL)
-        elif declared == "0.3":
-            print(INIT_0_3_REFUSAL)
-        else:
-            print(INIT_0_2_REFUSAL)
+        print(_init_refusal_text(declared))
         return EXIT_INVALID
 
     old_bytes: Optional[bytes] = None
@@ -3313,7 +3335,7 @@ def _init_under_lock(args: argparse.Namespace, root: Path, out: Path) -> int:
         + (f" ({volatile} volatile)" if volatile else "")
         + f" (adapter: {adapter.name})\n"
         "Next: add results and evidence claims, then run:\n"
-        f"  runevidence validate {args.path}"
+        f"  {cli_command('runevidence', f'validate {args.path}')}"
     )
     return EXIT_OK
 
@@ -3541,7 +3563,14 @@ def _conditions_failure(code: str, as_json: bool, *, version: str | None = None)
         }
         print(json.dumps(document, indent=2, ensure_ascii=True, allow_nan=False))
     else:
-        print(_CONDITIONS_ERROR_TEXT[code])
+        text = _CONDITIONS_ERROR_TEXT[code]
+        if code == "UNSUPPORTED_VERSION":
+            text = text.replace(
+                "runevidence migrate",
+                cli_command("runevidence", "migrate"),
+                1,
+            )
+        print(text)
     return EXIT_INVALID
 
 
@@ -3738,7 +3767,10 @@ def _finish_edit(args: argparse.Namespace, raw: dict, loaded: LoadedManifest, su
     except OSError as exc:
         return _edit_error(exc)
     print(summary)
-    print(f"Wrote {loaded.path}\nNext: runevidence validate {args.path}")
+    print(
+        f"Wrote {loaded.path}\n"
+        f"Next: {cli_command('runevidence', f'validate {args.path}')}"
+    )
     return EXIT_OK
 
 
@@ -3994,7 +4026,9 @@ def _print_directory_result(args: argparse.Namespace, result, *, dry_run: bool) 
                 "WARNING (CLEANUP_WARNING): a temporary copy could not be removed; "
                 "the published backup is complete."
             )
-    lines.append(f"Next: runevidence validate {args.path} --directory-artifacts")
+    lines.append(
+        f"Next: {cli_command('runevidence', f'validate {args.path} --directory-artifacts')}"
+    )
     print("\n".join(lines))
     return EXIT_OK
 

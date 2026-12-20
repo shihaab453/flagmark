@@ -10,6 +10,7 @@ import json
 import math
 from typing import Any, Literal
 
+from .invocation_text import cli_command
 from .histogram_display import value_to_json
 from .metric_steps import latest_names, split_step_name
 from .models import Manifest
@@ -141,5 +142,8 @@ def format_leaderboard(data: dict[str, Any]) -> str:
             lines.append(f"  {label}: {entry['run_id']} ({_shown(entry['run_name'])})")
         if len(data[label]) > 10:
             lines.append(f"  and {len(data[label]) - 10} more {label} runs (see --json)")
-    lines.append("Recorded values only. Run 'runevidence validate' separately before relying on artifact evidence.")
+    lines.append(
+        "Recorded values only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately before relying on artifact evidence."
+    )
     return "\n".join(lines)

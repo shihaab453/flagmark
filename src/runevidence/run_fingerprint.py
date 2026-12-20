@@ -11,6 +11,7 @@ import json
 import math
 from typing import Any
 
+from .invocation_text import cli_command
 from .models import Manifest
 
 
@@ -209,4 +210,5 @@ def format_fingerprint(data: dict[str, Any]) -> str:
             f"Recorded semantic format: {fp['semantic_format']}\n"
             f"Recorded fingerprint ({fp['algorithm']}): {fp['digest']}\n"
             f"Recorded objects: {fp['objects']}; unique typed relationships: {fp['relationships']}\n"
-            "Recorded assertions only, not artifact/file integrity. Run 'runevidence validate' separately.")
+            "Recorded assertions only, not artifact/file integrity. Run '"
+            f"{cli_command('runevidence', 'validate')}' separately.")

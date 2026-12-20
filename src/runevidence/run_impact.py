@@ -10,6 +10,7 @@ from collections import defaultdict, deque
 import json
 from typing import Any
 
+from .invocation_text import cli_command
 from .models import Manifest, RelationshipType as T
 from .run_claim import ClaimDetailsError, _index, _json_safe
 from .run_lineage import _ALLOWED, _edge_candidates, _node
@@ -135,7 +136,10 @@ def claim_impact(manifest: Manifest, object_id: str, *, manifest_path: str) -> d
 def format_claim_impact(data: dict[str, Any]) -> str:
     """Terminal-safe, explicitly truncated display. JSON stays complete."""
     max_field, max_output = 256, 16384
-    footer = "Recorded assertions only. Run 'runevidence validate' separately before trusting evidence."
+    footer = (
+        "Recorded assertions only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately before trusting evidence."
+    )
 
     def compact(value: Any) -> Any:
         if isinstance(value, str) and len(value) > max_field:

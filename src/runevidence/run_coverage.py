@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .invocation_text import cli_command
 from .models import Manifest
 from .run_claim import _json_safe
 from .run_lineage import LineageError, claim_lineage
@@ -137,7 +138,10 @@ def claim_coverage(manifest: Manifest, *, manifest_path: str, only_flagged: bool
 def format_claim_coverage(data: dict[str, Any]) -> str:
     """Deterministic terminal-safe preview with an explicit 16 Ki-character cap."""
     max_field, max_output = 256, 16384
-    footer = "Recorded assertions only. Run 'runevidence validate' separately before trusting evidence."
+    footer = (
+        "Recorded assertions only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately before trusting evidence."
+    )
 
     def compact(value: Any) -> Any:
         if isinstance(value, str) and len(value) > max_field:

@@ -352,6 +352,15 @@ human-hint contract is to be complete.
    no test pins the internal text. It is recorded for completeness and needs
    no CLI change unless it later becomes user-visible.
 
+Complete explicit-binary inventory: every user-visible human output occurrence
+of an explicit legacy binary command token (`runevidence ...` or `rungraph ...`)
+is enumerated in sections 3.2 to 3.6 and re-rendered under FlagMark. The only
+remaining explicit legacy token in a producer string outside those paths is the
+internal, currently unprinted `DirectoryAuthoringError` message in item 9,
+which is intentionally unchanged unless it becomes user-visible. JSON-only
+strings stay canonical as listed in section 3.5. Binary-free subcommand phrases
+remain unchanged as stated in section 4.4.
+
 Binary-free or subcommand-only error strings exist too:
 `_MIGRATE_ERROR_TEXT["INVALID_ARGUMENTS"]` at `cli.py:3122-3125` says
 `Use: migrate PATH --to VERSION (for example, migrate . --to 0.3).`;
@@ -375,13 +384,14 @@ paths and status lines without command hints. `rungraph --help` and
 `Offline workspace composition over RunEvidence manifests.`; scope help is
 pinned byte-identical by `tests/test_flagmark_cli.py` and stays unchanged.
 
-Workspace JSON (`rungraph-*`) embeds member findings and metadata from the
-shared core, so any shared finding `hint` fields inside JSON stay canonical
-under the proposal. Current workspace text does not render finding `hint`
-lines; if a future workspace text view reuses `report.format_finding`, the
-same context helper would render `flagmark experiment ...` for a
-`runevidence` command hint and `flagmark workspace ...` for a `rungraph`
-command hint, preserving scope clarity.
+Workspace JSON (`rungraph-*`) embeds member findings from the shared core, but
+the current report shape records only `code`, `severity`, `subject`, `path` and
+`message`; it omits the finding `hint` entirely. No workspace JSON or text
+output therefore renders a finding `hint` today, and workspace JSON remains
+byte-identical between legacy and FlagMark entry points. If a future workspace
+text view reuses `report.format_finding`, the same context helper would render
+`flagmark experiment ...` for a `runevidence` command hint and `flagmark
+workspace ...` for a `rungraph` command hint, preserving scope clarity.
 
 ### 3.8 Tests, goldens and documentation that pin current strings
 
@@ -499,8 +509,11 @@ Proposed new internal module, for example
 - `ContextVar[Optional[Literal["experiment", "workspace"]]]` with default
   `None`.
 - A context manager (for example `flagmark_invocation(scope)`) that sets the
-  context for the delegated call and resets it in `finally`, including on
-  exceptions and `SystemExit`.
+  context for the delegated call and resets it with `ContextVar.reset(token)`
+  in `finally`, including on exceptions, `SystemExit` and `BrokenPipeError`.
+  Command paths are single-threaded: a raw `threading.Thread` starts with the
+  default context and falls back to the legacy spelling; any future threaded
+  output would need an explicit context copy.
 - `cli_command(family, suffix)`:
   - With context `None` (legacy default): returns
     `f"{family} {suffix}"`, byte-for-byte the current spelling.
@@ -584,7 +597,7 @@ hidden part of the minimal mechanism.
 | --- | --- | --- | --- | --- | --- | --- |
 | `runevidence ...` (legacy) | Byte-identical to base: every legacy string in sections 3.2 to 3.6 unchanged | Unchanged | Unchanged | Unchanged | Unchanged (`usage: runevidence`) | Unchanged |
 | `rungraph ...` (legacy) | No human command hints; unchanged | Unchanged | Unchanged | Unchanged | Unchanged (`usage: rungraph`) | Unchanged |
-| `flagmark experiment ...` | Only enumerated hint substrings change to `flagmark experiment ...`; all other bytes unchanged | Unchanged | Unchanged; same return codes and broken-pipe behaviour | Byte-identical to legacy for every command, including finding `hint` and report `note` fields | Scope `--help` byte-identical to legacy; optional wrapper `flagmark --help` wording decision below | Unchanged except existing normal write effects; `runevidence.json` keys unchanged |
+| `flagmark experiment ...` | Only enumerated hint substrings change to `flagmark experiment ...`; all other bytes unchanged | Unchanged except bounded human formatters: their prefix budget uses the rendered footer length, so the 8-character-longer FlagMark footer truncates a near-cap prefix earlier while keeping the 16,384-character cap and the full footer | Unchanged; same return codes and broken-pipe behaviour | Byte-identical to legacy for every command, including finding `hint` and report `note` fields | Scope `--help` byte-identical to legacy; wrapper `flagmark --help` scope lines now say human hints use FlagMark spellings | Unchanged except existing normal write effects; `runevidence.json` keys unchanged |
 | `flagmark workspace ...` | Currently no human command hints; output byte-identical to `rungraph` | Unchanged | Unchanged | Byte-identical to `rungraph` | Byte-identical to `rungraph` scope help | Unchanged; `rungraph.json` keys unchanged |
 
 Additional invariants:
