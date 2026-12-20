@@ -69,6 +69,9 @@ and `tar -xzf $env:TEMP\flagmark-demo.tar.gz -C $env:TEMP`, validate
 `$env:TEMP\flagmark-example`, and edit `runs\tuned\metrics.json` changing
 `1.0` to `0.75`.
 
+The demo archive is deliberately the pinned `v0.2.0a1` release asset and
+remains compatible with the `0.2.0a2` packages installed above.
+
 From a repository checkout, `examples/generic-experiment` is the same folder
 as `flagmark-example` in the archive.
 
