@@ -58,6 +58,32 @@ merged. IDs name results, artifacts, runs or other evidence in the same manifest
 }
 ```
 
+## Claim-text correction plan (`flagmark experiment claim-correct --plan PLAN.json`)
+
+`claim-correct` reads one strict UTF-8 JSON object of at most 65,536 bytes from `--plan`, with
+exactly these four keys and no others:
+
+```json
+{
+  "format": "runevidence-claim-text-correction-plan-v1",
+  "claim_id": "claim-tuning-helps",
+  "expected_manifest_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "claim": "The complete replacement claim sentence, supplied by a human."
+}
+```
+
+`format` is fixed, `claim_id` is the exact recorded claim ID and not a pattern, `claim` is the
+complete human-supplied replacement text, and `expected_manifest_sha256` is a 64-hex SHA-256 of
+the exact reviewed `runevidence.json` bytes (either hex case accepted and normalized to
+lowercase). Compute it with `sha256sum experiment/runevidence.json` on Linux or
+`Get-FileHash -Algorithm SHA256 -Path .\experiment\runevidence.json` in Windows PowerShell.
+Plan files are opened non-blocking with an `fstat` regular-file check, so a symlink to a regular
+file is accepted while non-regular targets, dangling or looping links, duplicate keys,
+non-finite constants and over-cap files are refused. Preview is the default and writes nothing;
+`--apply` is required for the single locked replacement and backup generation. See
+[Deliberate claim-text correction](claim-review-and-assurance.md#deliberate-claim-text-correction)
+for the exact output and refusal contract.
+
 ## Relationship (`flagmark experiment relationship add --file RELATIONSHIP.json`)
 
 Required: `source`, `target`, `type`. Optional: `note`. Relationships have no ID; remove one by

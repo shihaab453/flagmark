@@ -82,8 +82,14 @@ authoring, plus read-only `claim-review` and `assurance` reports. The
 [Celeste-RL tutorial](https://github.com/shihaab453/flagmark/blob/main/docs/tutorial-celeste-rl.md)
 builds a real public research fixture from five pinned Celeste-RL files with one batch command,
 then demonstrates stale claim prose after an intended metric change and declared-versus-verified
-provenance pins. For CI, `flagmark experiment assurance-gate PATH --policy POLICY` is an
-opt-in read-only policy gate over the same assurance categories; see
+provenance pins. The current source tree also includes `flagmark experiment claim-correct
+PATH --plan PLAN.json` for deliberate human-supplied claim prose updates after `rehash`: it
+previews by default and with `--apply` checks the reviewed manifest digest, saves a backup
+generation and replaces exactly one claim text while leaving `scientific_validity` as
+`not_evaluated`; see
+[Deliberate claim-text correction](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md#deliberate-claim-text-correction).
+For CI, `flagmark experiment assurance-gate PATH --policy POLICY` is an opt-in read-only policy
+gate over the same assurance categories; see
 [Claim review and provenance assurance](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md#assurance-policy-gate).
 
 ## Install

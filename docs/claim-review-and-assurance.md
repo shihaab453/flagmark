@@ -1,9 +1,11 @@
 # Claim review and provenance assurance
 
-`claim-review` and `assurance` are read-only reports over one recorded manifest.
-Neither command edits `runevidence.json`, rewrites claim prose, fetches URLs, executes referenced
-files, or declares a claim scientifically valid. For a worked example, see the
-[Celeste-RL tutorial](tutorial-celeste-rl.md).
+`claim-review`, `assurance` and `assurance-gate` are read-only reports over one recorded
+manifest. None of them edits `runevidence.json`, rewrites claim prose, fetches URLs, executes
+referenced files, or declares a claim scientifically valid. The separate opt-in
+`claim-correct` command previews by default and, with explicit `--apply`, replaces exactly one
+human-supplied claim text after checking an expected manifest digest. For a worked example,
+see the [Celeste-RL tutorial](tutorial-celeste-rl.md).
 
 ## Claim review after evidence changes
 
@@ -53,6 +55,136 @@ The report separately states:
 - **scientific validity**: always `not_evaluated`.
 
 Existing `supported` semantics in `claim`, `coverage` and other commands are unchanged.
+
+## Deliberate claim-text correction
+
+`flagmark experiment claim-correct PATH --plan PLAN.json [--apply] [--dry-run] [--json]` (also
+`runevidence claim-correct`) is an opt-in writer for one exact, human-supplied claim text
+replacement. Default preview and explicit `--dry-run` take no writer lock, create no backup and
+write nothing. `--apply` is the only way to permit a write. Combining `--apply` and `--dry-run`
+is a command grammar error with exit `2`, no manifest read and no write. The command exits `0`
+for success, preview or no-op and `2` for a refusal; it never returns the findings exit `1`.
+
+The plan is one UTF-8 JSON object of at most 65,536 bytes containing exactly these four keys:
+
+```json
+{
+  "format": "runevidence-claim-text-correction-plan-v1",
+  "claim_id": "claim-mixed-copy-retention",
+  "expected_manifest_sha256": "b99e510df21a8f580e56d027dea86eb12fd02c0205cc68dc42edd97ba5088ef6",
+  "claim": "The complete replacement claim sentence, supplied by a human."
+}
+```
+
+- `format` must be `runevidence-claim-text-correction-plan-v1`.
+- `claim_id` is the exact literal ID of exactly one recorded claim entry. It is not trimmed or
+  interpreted as a pattern, and a blank or whitespace-only value is refused.
+- `expected_manifest_sha256` is a 64-hex-character SHA-256 of the exact `runevidence.json`
+  bytes reviewed by the human. Either hex case is accepted and normalized to lowercase. It is
+  not a fingerprint digest, schema version, artifact digest or shortened token.
+- `claim` is the complete literal replacement text and must contain at least one
+  non-whitespace character. The command never generates prose, substitutes numeric values,
+  parses numbers out of the old claim, changes result values or clears review candidates.
+
+Obtain the digest with an ordinary local hashing tool before writing the plan:
+
+```bash
+sha256sum experiment/runevidence.json
+```
+
+In Windows PowerShell, `Get-FileHash -Algorithm SHA256 -Path .\experiment\runevidence.json`
+prints the same digest in uppercase; the plan accepts either case. Any manifest edit or `rehash`
+changes this digest, so recompute it before preparing another plan.
+
+The plan file is opened read-only with non-blocking and close-on-exec flags where available,
+checked with `fstat` on the opened descriptor for a regular file, and read in bounded chunks. A
+symlink whose target is a regular file is accepted; a symlink to a directory, FIFO, device or
+other non-regular file, a dangling or looping symlink, and any open, `fstat` or mid-read
+`OSError` are refused as `INVALID_PLAN` without blocking or a traceback. Duplicate object keys,
+non-finite constants, missing or extra keys, wrong types, bad hex digests and over-65,536-byte
+plans are also `INVALID_PLAN`, refused before any manifest read or write.
+
+With `--apply`, the command takes the existing folder admission lock before loading the
+manifest, verifies the exact current manifest byte digest against the plan, requires exactly
+one matching claim ID, and applies the existing `evidence edit` validation to an in-memory raw
+copy. Only the target claim's `claim` text changes; its ID, `supports`, `contradicts`,
+`source`, `metadata` and every other manifest section remain unchanged. The command then
+rechecks the current manifest bytes, writes or reuses the newest manifest backup generation
+(`runevidence.json.bak`, `.bak.2`, and so on) and performs one staged atomic replacement through
+the existing `save_raw` path. A newly written generation reports `backup_created: true`; a
+newest existing regular non-alias generation holding the exact current bytes is reused without
+creating another file, reports `backup_created: false` and prints `already saved in` wording.
+Earlier backup generations are never overwritten or deleted.
+
+Preview reports the exact old and new claim text, the current manifest SHA-256 and the
+prospective result SHA-256 without writing or creating a backup. A plan whose expected digest no
+longer matches the current manifest refuses `STALE_MANIFEST` before any no-op check, including
+when an already-applied plan is reused without refreshing `expected_manifest_sha256`. A plan
+whose expected digest matches current bytes and whose text already equals the claim returns
+exit `0` with `changed: false`, `written: false`, `backup: null` and `backup_created: false`,
+writes nothing and creates no backup. If the pre-backup current-byte recheck sees a changed or
+unreadable manifest, the command refuses `STALE_MANIFEST` with no backup.
+
+On hosts with POSIX directory flock, `--apply` uses the same cooperative folder admission lock
+as existing writers: a held lock refuses `BUSY` and an unavailable lock refuses
+`LOCK_UNAVAILABLE` before any manifest read or write. Hosts without directory flock, including
+Windows, keep the legacy unlocked writer behavior: no serialization parity is claimed, and
+cooperating or non-cooperating writers can still race. The replacement is not an atomic
+compare-and-swap, and a non-cooperating writer can still race between the final byte check and
+replacement.
+
+Successful `--json` output is one `runevidence-claim-correct-v1` document with keys in this
+order: `format`, `ok`, `dry_run`, `written`, `changed`, `claim_id`, `old_claim`, `new_claim`,
+`expected_manifest_sha256`, `current_manifest_sha256`, `result_manifest_sha256`, `backup`,
+`backup_created`, `human_review`, `evidence_verification`, `scientific_validity`, `exit_code`.
+It is ASCII-escaped pretty JSON (`ensure_ascii=True`, `allow_nan=False`, `indent=2`) followed by
+one LF. Text preview prints `Claim "<id>" text would change:`, the old and new claim lines, the
+current and prospective manifest SHA-256 line, the evidence boundary footer and
+`Dry run: nothing was written. No backup was made.`. Text apply reports `text changed.`, the
+same old/new and digest lines, the `Saved the previous manifest to <backup>` or
+`The previous manifest is already saved in <backup>` line, and the evidence boundary footer. Text
+no-op reports `already has the requested text.` and `(unchanged)` with the mode-specific
+nothing-written line. No output includes the manifest path, plan path or other filesystem path.
+
+The command echoes only `claim_id`, old and new claim text and digests on success, and distinguishes
+three separate claims:
+
+- `human_review: "human_supplied_claim_text"`: a human supplied the exact replacement wording for
+  one named claim.
+- `evidence_verification: "not_performed"`: the command did not check artifact bytes, locators,
+  numeric result values or provenance pins.
+- `scientific_validity: "not_evaluated"`: no scientific truth, freshness or semantic adequacy
+  was judged. A human decides whether the wording and recorded value are justified.
+
+A corrected claim can stop appearing as a current heuristic `claim-review` candidate, while a
+`claim-review --before` report against the pre-correction snapshot continues to list the changed
+claim until the caller refreshes that saved baseline. A clean `validate` or `claim-review`
+result after correction still means recorded consistency only, not scientific validity. An
+independent later source mutation remains a validation and review finding and is never cleared
+by `claim-correct`.
+
+Refusals use the same `runevidence-claim-correct-v1` format with `ok: false`, `code`, the fixed
+redacted `error` sentence, `exit_code: 2`, and `backup` last only for `SAVE_FAILED`. Text
+refusals are exactly one line `ERROR (CODE): <fixed sentence>`. Messages never include the
+manifest path, plan path, raw input, claim text, claim ID, OS error, exception text, traceback or
+filesystem listing. The fixed codes are:
+
+| Code | Trigger | Write and backup effect | Fixed `error` sentence |
+| --- | --- | --- | --- |
+| `INVALID_PLAN` | Unreadable, non-regular, over-cap, malformed, duplicate-key, key/type/digest-invalid or whitespace-only plan, or open/fstat/read error | No manifest read, no lock, no write, no backup | `The claim correction plan is malformed, unavailable or too large; nothing was written.` |
+| `MANIFEST_INVALID` | Missing, unreadable, invalid UTF-8/JSON, duplicate-key, non-finite or schema-invalid manifest | No write, no backup | `The manifest could not be loaded; nothing was written.` |
+| `STALE_MANIFEST` | Expected digest differs from loaded bytes, or the pre-backup current-byte recheck fails or differs | No write, no backup | `The manifest changed since the plan was prepared; nothing was written. No backup was made.` |
+| `CLAIM_NOT_FOUND` | No evidence entry has the planned ID | No write, no backup | `The manifest has no claim with the planned ID; nothing was written.` |
+| `AMBIGUOUS_CLAIM` | More than one evidence entry has the planned ID | No write, no backup | `The manifest has more than one claim with the planned ID; nothing was written.` |
+| `INVALID_EDIT` | Existing evidence edit validation rejects the in-memory edit | No write, no backup | `The planned claim text is not valid for this manifest; nothing was written.` |
+| `BUSY` | Another cooperating writer holds the folder admission lock | No manifest read, no write, no backup | `another RunEvidence writer is updating the manifest. Nothing was written.` |
+| `LOCK_UNAVAILABLE` | POSIX writer admission cannot resolve or lock the folder | No manifest read, no write, no backup | `the manifest folder could not be locked. Nothing was written.` |
+| `BACKUP_FAILED` | Next backup generation could not be created | Manifest not replaced, no earlier backup touched | `The previous manifest could not be backed up; the manifest was not replaced.` |
+| `SAVE_FAILED` | Staged replacement could not complete, including `save_raw` stale-byte `OSError` | Manifest not replaced by this command; a created or reused backup remains and is named by base filename | `The manifest could not be replaced. The previous manifest is saved in {backup}.` |
+
+`claim-correct` changes no existing command's output, bytes or exit codes, adds no manifest
+schema field or version, and does not change JSON or SQLite authority. It never reads or writes
+source artifact files; an artifact mutation remains for `validate` and `claim-review` to report.
 
 ## Evidence assurance report
 

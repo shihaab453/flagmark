@@ -60,7 +60,7 @@ from .manifest import (LoadedManifest, ManifestLoadError, dump_manifest, dump_ra
                        load_manifest, load_raw, parse_manifest_source,
                        resolve_manifest_path, save_manifest, save_raw,
                        validate_manifest)
-from . import adapter_tags, authoring, batch_authoring, capture
+from . import adapter_tags, authoring, batch_authoring, capture, claim_correct
 from .conditions_authoring import FIELDS as CONDITIONS_FIELDS, ConditionsError, author_conditions
 from .migrate import TARGET_VERSIONS, MigrationError, migrate_manifest
 from .models import (
@@ -1148,6 +1148,145 @@ def cmd_claim_review(args: argparse.Namespace) -> int:
     ):
         return 1
     return EXIT_OK
+
+
+def _claim_correct_emit(args: argparse.Namespace, document: dict) -> int:
+    if args.json:
+        print(json.dumps(document, ensure_ascii=True, allow_nan=False, indent=2))
+    elif document["ok"]:
+        print(claim_correct.success_text(document))
+    else:
+        print(claim_correct.refusal_text(document))
+    return int(document["exit_code"])
+
+
+def _claim_correct_refuse(
+    args: argparse.Namespace, code: str, *, backup: str | None = None
+) -> int:
+    return _claim_correct_emit(
+        args, claim_correct.refusal_document(code, backup=backup)
+    )
+
+
+def _claim_correct_under_lock(
+    args: argparse.Namespace,
+    manifest_path,
+    plan: claim_correct.ClaimCorrectionPlan,
+    *,
+    apply: bool,
+) -> int:
+    try:
+        loaded = load_manifest(manifest_path)
+    except (ManifestLoadError, OSError):
+        return _claim_correct_refuse(args, "MANIFEST_INVALID")
+    current_sha = hashlib.sha256(loaded.source_bytes).hexdigest()
+    if not hmac.compare_digest(current_sha, plan.expected_manifest_sha256):
+        return _claim_correct_refuse(args, "STALE_MANIFEST")
+    raw = load_raw(loaded)
+    evidence = raw.get("evidence", [])
+    matches = [
+        entry
+        for entry in evidence
+        if isinstance(entry, dict) and entry.get("id") == plan.claim_id
+    ]
+    if not matches:
+        return _claim_correct_refuse(args, "CLAIM_NOT_FOUND")
+    if len(matches) > 1:
+        return _claim_correct_refuse(args, "AMBIGUOUS_CLAIM")
+    old_claim = matches[0].get("claim")
+    try:
+        authoring.edit_evidence(raw, plan.claim_id, {"claim": plan.claim})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return _claim_correct_refuse(args, "INVALID_EDIT")
+    if not isinstance(old_claim, str):
+        return _claim_correct_refuse(args, "INVALID_EDIT")
+    if plan.claim == old_claim:
+        document = claim_correct.success_document(
+            dry_run=not apply,
+            written=False,
+            changed=False,
+            claim_id=plan.claim_id,
+            old_claim=old_claim,
+            new_claim=plan.claim,
+            expected_manifest_sha256=plan.expected_manifest_sha256,
+            current_manifest_sha256=current_sha,
+            result_manifest_sha256=current_sha,
+            backup=None,
+            backup_created=False,
+        )
+        return _claim_correct_emit(args, document)
+    try:
+        result_bytes = dump_raw(raw).encode("utf-8")
+    except (UnicodeEncodeError, TypeError, ValueError):
+        return _claim_correct_refuse(args, "INVALID_EDIT")
+    result_sha = hashlib.sha256(result_bytes).hexdigest()
+    if not apply:
+        document = claim_correct.success_document(
+            dry_run=True,
+            written=False,
+            changed=True,
+            claim_id=plan.claim_id,
+            old_claim=old_claim,
+            new_claim=plan.claim,
+            expected_manifest_sha256=plan.expected_manifest_sha256,
+            current_manifest_sha256=current_sha,
+            result_manifest_sha256=result_sha,
+            backup=None,
+            backup_created=False,
+        )
+        return _claim_correct_emit(args, document)
+    try:
+        current = loaded.path.read_bytes()
+    except OSError:
+        return _claim_correct_refuse(args, "STALE_MANIFEST")
+    if current != loaded.source_bytes:
+        return _claim_correct_refuse(args, "STALE_MANIFEST")
+    try:
+        _, newest = _newest_backup(loaded.path.parent)
+        reused = newest is not None and _reusable_backup(
+            newest, loaded.path, loaded.source_bytes
+        )
+        backup_path = _write_backup_generation(loaded.path, loaded.source_bytes)
+        backup_created = not (reused and backup_path == newest)
+    except OSError:
+        return _claim_correct_refuse(args, "BACKUP_FAILED")
+    backup_name = backup_path.name
+    try:
+        save_raw(raw, loaded.path, expected_bytes=loaded.source_bytes)
+    except OSError:
+        return _claim_correct_refuse(args, "SAVE_FAILED", backup=backup_name)
+    document = claim_correct.success_document(
+        dry_run=False,
+        written=True,
+        changed=True,
+        claim_id=plan.claim_id,
+        old_claim=old_claim,
+        new_claim=plan.claim,
+        expected_manifest_sha256=plan.expected_manifest_sha256,
+        current_manifest_sha256=current_sha,
+        result_manifest_sha256=result_sha,
+        backup=backup_name,
+        backup_created=backup_created,
+    )
+    return _claim_correct_emit(args, document)
+
+
+def cmd_claim_correct(args: argparse.Namespace) -> int:
+    try:
+        plan = claim_correct.read_plan(args.plan)
+    except claim_correct.PlanError:
+        return _claim_correct_refuse(args, "INVALID_PLAN")
+    if args.apply:
+        try:
+            with _writer_lock(args.path, enabled=True) as manifest_path:
+                return _claim_correct_under_lock(
+                    args, manifest_path, plan, apply=True
+                )
+        except _WriterBusy:
+            return _claim_correct_refuse(args, "BUSY")
+        except _WriterLockUnavailable:
+            return _claim_correct_refuse(args, "LOCK_UNAVAILABLE")
+    return _claim_correct_under_lock(args, args.path, plan, apply=False)
 
 
 def cmd_assurance(args: argparse.Namespace) -> int:
@@ -4674,6 +4813,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gate", action="store_true",
                    help="exit 1 when claim review is outstanding or artifact integrity fails")
     p.set_defaults(func=cmd_claim_review)
+
+    p = sub.add_parser(
+        "claim-correct",
+        help="preview or apply one human-supplied claim text correction bound to an exact manifest digest",
+    )
+    p.add_argument("path", type=Path, help=f"experiment folder (containing {MANIFEST_FILENAME}) or manifest file")
+    p.add_argument("--plan", required=True, type=Path, metavar="PLAN.json",
+                   help="one strict claim-text correction plan JSON object (at most 65,536 bytes)")
+    actions = p.add_mutually_exclusive_group()
+    actions.add_argument("--apply", action="store_true",
+                         help="replace the manifest after the locked stale-digest check and backup generation")
+    actions.add_argument("--dry-run", action="store_true",
+                         help="explicit synonym for the default preview; write nothing")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    p.set_defaults(func=cmd_claim_correct)
 
     p = sub.add_parser(
         "assurance",
