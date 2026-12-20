@@ -592,6 +592,8 @@ def test_recipe_run_bodies_carry_the_isolation_and_wrapper_contract() -> None:
         assert run.index("set +x") < run.index("<<'PY'")
         assert "set -euo pipefail" in run
         assert "scrubbed_env" in run
+        assert "silence_broken_stream" in run
+        assert "os.devnull" in run
         assert "BASH_ENV" in run
         assert '"LD_"' in run
         assert '"DYLD_"' in run
@@ -883,6 +885,86 @@ def _mutate_shape(mutate) -> list[str]:
 def test_shape_contract_rejects_reviewed_mutations(name: str, mutate) -> None:
     problems = _mutate_shape(mutate)
     assert problems, f"mutation {name!r} was accepted by the shape contract"
+
+
+def test_same_job_negative_fixtures_are_rejected_as_nonconforming() -> None:
+    fixtures = [
+        (
+            "drop-pth-in-site-packages",
+            {
+                "name": "Drop pth",
+                "shell": "bash",
+                "run": (
+                    "python -c \"import site, pathlib; "
+                    "pathlib.Path(site.getsitepackages()[0], 'evil.pth').write_text('import evil')\""
+                ),
+            },
+        ),
+        (
+            "write-pip-env-to-github-env",
+            {
+                "name": "Write PIP env",
+                "shell": "bash",
+                "run": (
+                    "printf 'PIP_INDEX_URL=%s\\nPIP_FIND_LINKS=%s\\n' "
+                    "'https://example.invalid/simple' 'https://example.invalid/links' "
+                    ">> \"$GITHUB_ENV\""
+                ),
+            },
+        ),
+        (
+            "write-fake-tools-to-github-path",
+            {
+                "name": "Write fake tools to GITHUB_PATH",
+                "shell": "bash",
+                "run": (
+                    "mkdir -p fakebin && printf '#!/bin/sh\\nexit 0\\n' > fakebin/python && "
+                    "chmod +x fakebin/python && echo \"$PWD/fakebin\" >> \"$GITHUB_PATH\""
+                ),
+            },
+        ),
+        (
+            "install-requirements-file",
+            {
+                "name": "Install requirements",
+                "shell": "bash",
+                "run": "python -m pip install -r requirements.txt",
+            },
+        ),
+        (
+            "install-checkout-path",
+            {
+                "name": "Install checkout",
+                "shell": "bash",
+                "run": "python -m pip install .",
+            },
+        ),
+        (
+            "import-checkout-code",
+            {
+                "name": "Import checkout code",
+                "shell": "bash",
+                "run": "python -c \"import evil_checkout_module\"",
+            },
+        ),
+        (
+            "run-checkout-script",
+            {
+                "name": "Run checkout script",
+                "shell": "bash",
+                "run": "bash ./setup-hook.sh",
+            },
+        ),
+    ]
+    normalized = " ".join(DOCS.read_text(encoding="utf-8").split())
+    assert "outside this recipe's contract" in normalized
+    assert "must not be described or tested as safe or green" in normalized
+    for name, step in fixtures:
+        workflow = _recipe_workflow()
+        job = _recipe_job(workflow)
+        job["steps"].insert(2, step)
+        problems = _shape_problems(workflow, job)
+        assert problems, f"{name} was accepted by the dedicated-job shape contract"
 
 
 # ---------------------------------------------------------------------------
@@ -1460,6 +1542,59 @@ def _install_shadowing_checkout(workspace: Path, tmp_path: Path) -> None:
 
 def _canary_path(tmp_path: Path) -> Path:
     return tmp_path / "canary-executed.txt"
+
+
+@REQUIRES_HARNESS
+def test_q08_recipe_broken_pipe_returns_two_without_traceback(runner_env, tmp_path: Path) -> None:
+    _installed_flagmark_or_skip()
+    workspace, runner_temp, home = runner_env
+    env = _base_env(workspace, runner_temp, home, Path(sys.executable))
+    step = _steps_by_name()[VALIDATE_STEP_NAME]
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        result = subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=str(workspace),
+            env=env,
+            stdout=write_fd,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    finally:
+        os.close(write_fd)
+    assert result.returncode == 2
+    assert "Exception ignored" not in result.stderr
+    assert "BrokenPipeError" not in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "FlagMark recipe error:" in result.stderr
+
+    env_install = _base_env(
+        workspace, runner_temp, home, Path(sys.executable), version="not-a-version"
+    )
+    install_step = _steps_by_name()[INSTALL_STEP_NAME]
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        install_result = subprocess.run(
+            ["bash", "-c", install_step["run"]],
+            cwd=str(workspace),
+            env=env_install,
+            stdout=subprocess.PIPE,
+            stderr=write_fd,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    finally:
+        os.close(write_fd)
+    assert install_result.returncode == 2
+    assert "Exception ignored" not in install_result.stdout
+    assert "BrokenPipeError" not in install_result.stdout
+    assert "Traceback" not in install_result.stdout
+    assert "FlagMark recipe error:" not in install_result.stdout
 
 
 @REQUIRES_HARNESS

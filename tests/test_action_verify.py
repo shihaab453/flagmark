@@ -26,10 +26,12 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -984,7 +986,19 @@ def test_new_action_files_and_docs_pass_the_public_text_checker() -> None:
 
 @pytest.mark.parametrize(
     "scope",
-    ["", "Experiment", "WORKSPACE", "unknown", "experiment ", " workspace"],
+    [
+        "",
+        "Experiment",
+        "WORKSPACE",
+        "unknown",
+        "experiment ",
+        " workspace",
+        "experiment\n",
+        "experiment\x1b[31m",
+        "\u0435xperiment",
+        "experiment/workspace",
+        "all",
+    ],
 )
 @REQUIRES_HARNESS
 def test_invalid_scope_is_refused_before_install(
@@ -1013,7 +1027,22 @@ def test_invalid_scope_is_refused_before_install(
 
 @pytest.mark.parametrize(
     "strict",
-    ["", "True", "FALSE", "TRUE", "false ", "0", "1", "yes"],
+    [
+        "",
+        "True",
+        "FALSE",
+        "TRUE",
+        "false ",
+        "0",
+        "1",
+        "yes",
+        "true\n",
+        "\ttrue",
+        "False",
+        "2",
+        "on",
+        "off",
+    ],
 )
 @REQUIRES_HARNESS
 def test_invalid_strict_is_refused_before_install(
@@ -1055,6 +1084,19 @@ def test_invalid_strict_is_refused_before_install(
         "0.2.0\n",
         " 0.2.0",
         "1!0.2.0",
+        "^0.2.0",
+        "~=0.2.0",
+        "==0.2.0",
+        "0.2.0,<0.3",
+        "0.2.0;echo",
+        "file:///tmp/flagmark.whl",
+        "git+https://example.invalid/flagmark.git",
+        "C:\\flagmark",
+        "flagmark",
+        "--pre",
+        "v0.2.0a2",
+        "0.2.0a2+local",
+        "0.2.0\n--only-binary=:all:",
     ],
 )
 @REQUIRES_HARNESS
@@ -1094,6 +1136,13 @@ def test_invalid_version_is_refused_before_install(
         "0" * 40 + "\n",
         " " + "0" * 40,
         "0x" + "0" * 38,
+        "HEAD",
+        "HEAD~1",
+        "refs/heads/main",
+        "origin/main",
+        "0" * 39 + "G",
+        "0" * 40 + " ",
+        "0" * 40 + "\t",
     ],
 )
 @REQUIRES_HARNESS
@@ -1159,6 +1208,19 @@ def test_both_and_neither_pin_are_refused(runner_env, tmp_path: Path) -> None:
         ("examples/bad\npath", "path must not contain control characters"),
         ("examples/bad\x7fpath", "path must not contain control characters"),
         ("examples/bad\tpath", "path must not contain control characters"),
+        ("\\outside", "path must be relative to GITHUB_WORKSPACE"),
+        ("\\\\?\\C:\\outside", "path must be relative to GITHUB_WORKSPACE"),
+        ("//?/C:/outside", "path must be relative to GITHUB_WORKSPACE"),
+        ("C:/Work/experiment", "path must be relative to GITHUB_WORKSPACE"),
+        ("c:relative", "path must be relative to GITHUB_WORKSPACE"),
+        ("/", "path must be relative to GITHUB_WORKSPACE"),
+        ("\\", "path must be relative to GITHUB_WORKSPACE"),
+        ("..", "path must not contain traversal components"),
+        ("..\\outside", "path must not contain traversal components"),
+        ("a/../../b", "path must not contain traversal components"),
+        ("a/..\\..\\b", "path must not contain traversal components"),
+        ("examples/\x1b[31mbad", "path must not contain control characters"),
+        ("examples/\x0bbad", "path must not contain control characters"),
     ],
 )
 @REQUIRES_HARNESS
@@ -1330,6 +1392,10 @@ def test_old_python_and_unsupported_os_fail_closed(runner_env, tmp_path: Path) -
                 sys.version_info = (3, 9, 0, "final", 0)
             elif mode == "darwin":
                 sys.platform = "darwin"
+            elif mode == "freebsd":
+                sys.platform = "freebsd14"
+            elif mode == "relative-python":
+                sys.executable = "relative/python"
             raise SystemExit(module.main())
             """
         ),
@@ -1338,6 +1404,8 @@ def test_old_python_and_unsupported_os_fail_closed(runner_env, tmp_path: Path) -
     for mode, expected in (
         ("old", "Python 3.10 or newer is required"),
         ("darwin", "supports Linux and Windows runners only"),
+        ("freebsd", "supports Linux and Windows runners only"),
+        ("relative-python", "must be an absolute path"),
     ):
         out = tmp_path / f"output-{mode}.txt"
         run_env = dict(env)
@@ -2756,3 +2824,927 @@ def test_source_revision_missing_git_fails_closed(runner_env, tmp_path: Path) ->
     assert "Could not run git to check out the requested source revision" in result.stderr
     assert not capture.exists()
     assert _read_outputs(output)["status"] == "error"
+
+
+# ---------------------------------------------------------------------------
+# Q08 adversarial boundary qualification
+# ---------------------------------------------------------------------------
+
+Q08_GUESSED_TOKEN = "f" * 64
+Q08_HTML_COMMENT = "<!" + "-- forged comment --" + ">"
+Q08_ADVERSARIAL_PAYLOAD = (
+    "filename::error::forged-filename.txt\n"
+    "claim\t::warning::forged-warning\n"
+    "::notice::forged-notice\n"
+    "::add-mask::fake-secret-value\n"
+    "::stop-commands::not-the-real-token\n"
+    f"::stop-commands::{Q08_GUESSED_TOKEN}\n"
+    f"::{Q08_GUESSED_TOKEN}::\n"
+    "::set-output name=exit-code::0\n"
+    "::save-state name=status::clean\n"
+    "::debug::forged-debug\n"
+    "\x1b[31mANSI red\x1b[0m\x1b[2J\x1b[1;1H\n"
+    "**Markdown** [link](javascript:alert(1)) <img src=x onerror=alert(1)>\n"
+    f"{Q08_HTML_COMMENT}\n"
+    "id=claim-::notice::forged markdown=# heading\n"
+    "Unicode \u03b1\u03b2\u03b3\n"
+    "no-trailing-newline"
+)
+Q08_ASSURANCE_PAYLOAD = (
+    "Assurance categories:\n"
+    "  declared unverified provenance pins: 1\n"
+    "::add-mask::assurance-fake-token\n"
+    "::stop-commands::assurance-guess\n"
+    "Scientific validity: not evaluated\n"
+    "no-trailing-assurance-newline"
+)
+
+
+def _q08_framing_assertions(stdout: str, expected_count: int) -> list[str]:
+    """Parse stop-commands markers and refuse any unframed workflow command."""
+    lines = stdout.splitlines()
+    active: str | None = None
+    openings: list[str] = []
+    closings: list[str] = []
+    unframed: list[str] = []
+    for line in lines:
+        open_match = re.fullmatch(r"::stop-commands::([0-9a-f]{64})", line)
+        close_match = re.fullmatch(r"::([0-9a-f]{64})::", line)
+        if open_match and open_match.group(1) != Q08_GUESSED_TOKEN:
+            assert active is None, "nested real stop-commands marker"
+            active = open_match.group(1)
+            openings.append(active)
+            continue
+        if close_match and close_match.group(1) != Q08_GUESSED_TOKEN:
+            assert active == close_match.group(1), "closing marker did not match active token"
+            closings.append(active)
+            active = None
+            continue
+        if active is None and line.startswith("::"):
+            unframed.append(line)
+    assert active is None, "stop-commands frame was not resumed"
+    assert openings == closings
+    assert len(openings) == expected_count
+    assert len(set(openings)) == expected_count
+    assert not unframed, f"unframed workflow command lines: {unframed!r}"
+    return openings
+
+
+def _q08_assert_text_inside_frames(stdout: str, needles: tuple[str, ...], tokens: list[str]) -> None:
+    intervals = []
+    for token in tokens:
+        opening = stdout.index(f"::stop-commands::{token}")
+        closing = stdout.index(f"\n::{token}::\n", opening)
+        intervals.append((opening, closing))
+    for needle in needles:
+        found = False
+        start = 0
+        while True:
+            index = stdout.find(needle, start)
+            if index < 0:
+                break
+            found = True
+            assert any(
+                opening < index < closing for opening, closing in intervals
+            ), f"{needle!r} appeared outside a stop-commands frame"
+            start = index + 1
+        assert found, f"expected payload text was missing: {needle!r}"
+
+
+def _write_q08_adversarial_entry(
+    venv: Path,
+    python: Path,
+    payload: str,
+    assurance_payload: str,
+    started: Path | None = None,
+) -> Path:
+    script_text = (
+        "import json\n"
+        "import os\n"
+        "import sys\n"
+        "import time\n\n"
+        "args = sys.argv[1:]\n"
+        "if args == ['--version']:\n"
+        "    print('flagmark 0.2.0a2', flush=True)\n"
+        "    raise SystemExit(0)\n"
+        "capture = os.environ.get('CAPTURE_PATH')\n"
+        "if capture:\n"
+        "    with open(capture, 'a', encoding='utf-8') as handle:\n"
+        "        handle.write(json.dumps({\n"
+        "            'argv': args,\n"
+        "            'cwd': os.getcwd(),\n"
+        "            'env': dict(os.environ),\n"
+        "        }) + '\\n')\n"
+        f"started = {str(started) if started is not None else None!r}\n"
+        "if started:\n"
+        "    with open(started, 'w', encoding='utf-8') as handle:\n"
+        "        handle.write('started')\n"
+        f"payload = {payload!r}\n"
+        f"assurance_payload = {assurance_payload!r}\n"
+        "if len(args) >= 2 and args[1] == 'assurance':\n"
+        "    sys.stdout.write(assurance_payload)\n"
+        "else:\n"
+        "    sys.stdout.write(payload)\n"
+        "sys.stdout.flush()\n"
+        "sys.stderr.write('::error::forged-stderr-payload\\n')\n"
+        "sys.stderr.flush()\n"
+        "raise SystemExit(0)\n"
+    )
+    return _write_entry(
+        venv,
+        python,
+        script_text=script_text,
+        script_name="q08_adversarial_entry.py",
+    )
+
+
+@REQUIRES_HARNESS
+def test_q08_adversarial_pr_text_is_framed_and_tokens_confined(
+    runner_env, tmp_path: Path
+) -> None:
+    _installed_flagmark_or_skip()
+    workspace, runner_temp, home = runner_env
+    venv, python, _ = _make_action_venv(
+        tmp_path, "q08-adversarial-log-venv", entry_kind="none"
+    )
+    _write_q08_adversarial_entry(venv, python, Q08_ADVERSARIAL_PAYLOAD, Q08_ASSURANCE_PAYLOAD)
+    before = _snapshot(workspace)
+    output = tmp_path / "github-output-q08.txt"
+    capture = tmp_path / "entry-capture-q08.jsonl"
+    env = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        output,
+        extra={
+            "CAPTURE_PATH": str(capture),
+            "FLAGMARK_TEST_PIP_CAPTURE": str(tmp_path / "pip-capture-q08.json"),
+        },
+    )
+    first = _run_launcher(python, env, workspace)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert _read_outputs(output) == {
+        "exit-code": "0",
+        "status": "clean",
+        "flagmark-version": EXPECTED_VERSION,
+    }
+    tokens = _q08_framing_assertions(first.stdout, 5)
+    _q08_assert_text_inside_frames(
+        first.stdout,
+        (
+            "filename::error::forged-filename.txt",
+            "::warning::forged-warning",
+            "::notice::forged-notice",
+            "::add-mask::fake-secret-value",
+            "::stop-commands::not-the-real-token",
+            f"::stop-commands::{Q08_GUESSED_TOKEN}",
+            f"::{Q08_GUESSED_TOKEN}::",
+            "::set-output name=exit-code::0",
+            "::save-state name=status::clean",
+            "::error::forged-stderr-payload",
+            Q08_HTML_COMMENT,
+            "no-trailing-newline",
+            "no-trailing-assurance-newline",
+            "::add-mask::assurance-fake-token",
+        ),
+        tokens,
+    )
+    assert first.stdout.count("::error::forged-stderr-payload") == 2
+    assert "::error::forged-stderr-payload" not in first.stderr
+    assert "Traceback" not in first.stderr
+    assert "Exception ignored" not in first.stderr
+    metadata = _metadata_lines(first.stdout)
+    assert metadata
+    for line in metadata:
+        assert line.startswith("FlagMark Action:")
+        assert "\x1b" not in line and "\r" not in line
+        assert len(line) < 1000
+    for token in tokens:
+        assert token != Q08_GUESSED_TOKEN
+        assert first.stdout.count(token) == 2
+        assert token not in first.stderr
+        assert token not in output.read_text(encoding="utf-8")
+        assert token not in capture.read_text(encoding="utf-8")
+    records = [json.loads(line) for line in capture.read_text(encoding="utf-8").splitlines()]
+    assert len(records) == 2
+    for record in records:
+        assert record["argv"][0] in {"experiment", "workspace"}
+        assert "::stop-commands::" not in json.dumps(record["argv"])
+        for token in tokens:
+            assert token not in json.dumps(record["argv"])
+            assert token not in json.dumps(record["env"])
+        child_cwd = Path(record["cwd"]).resolve()
+        assert runner_temp.resolve() in child_cwd.parents
+        assert workspace.resolve() not in child_cwd.parents
+        assert not child_cwd.exists()
+    assert _snapshot(workspace) == before
+
+    second_output = tmp_path / "github-output-q08-second.txt"
+    second_capture = tmp_path / "entry-capture-q08-second.jsonl"
+    second_env = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        second_output,
+        extra={
+            "CAPTURE_PATH": str(second_capture),
+            "FLAGMARK_TEST_PIP_CAPTURE": str(tmp_path / "pip-capture-q08-second.json"),
+        },
+    )
+    second = _run_launcher(python, second_env, workspace)
+    assert second.returncode == 0, second.stdout + second.stderr
+    second_tokens = _q08_framing_assertions(second.stdout, 5)
+    assert set(tokens).isdisjoint(second_tokens)
+    assert _snapshot(workspace) == before
+
+
+@REQUIRES_HARNESS
+def test_q08_real_cli_untrusted_filename_id_and_claim_text_are_framed(
+    runner_env, tmp_path: Path
+) -> None:
+    _installed_flagmark_or_skip()
+    workspace, runner_temp, home = runner_env
+    _, python, _ = _make_action_venv(tmp_path, "q08-real-untrusted-venv")
+    experiment_name = "examples/untrusted ::error:: \u03b1"
+    experiment = workspace / experiment_name
+    shutil.copytree(ROOT / "examples" / "generic-experiment", experiment)
+    metrics_relative = "runs/tuned/::warning::forged <b>Markdown \u03b1.json"
+    old_metrics = experiment / "runs" / "tuned" / "metrics.json"
+    new_metrics = experiment / metrics_relative
+    old_metrics.rename(new_metrics)
+    manifest_path = experiment / "runevidence.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for artifact in manifest["artifacts"]:
+        if artifact["id"] == "tuned-metrics":
+            artifact["path"] = metrics_relative
+    for evidence in manifest["evidence"]:
+        if evidence["id"] == "claim-tuned-perfect":
+            evidence["id"] = "claim-::notice::forged"
+            evidence["claim"] = (
+                "The tuned run reaches 100% test accuracy.\n"
+                "::add-mask::claim-secret\n"
+                "::error::forged-claim-line\n"
+                f"{Q08_HTML_COMMENT}\n"
+                "\x1b[31mANSI\x1b[0m"
+            )
+        elif evidence["id"] == "claim-tuning-helps":
+            evidence["claim"] = (
+                "Tuning improves accuracy over the baseline.\n"
+                "::warning::forged-second-claim"
+            )
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    clean_before = _snapshot(workspace)
+    clean_output = tmp_path / "q08-real-clean-output.txt"
+    clean_capture = tmp_path / "q08-real-clean-capture.json"
+    clean_env = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        clean_output,
+        path=experiment_name,
+        extra={"FLAGMARK_TEST_PIP_CAPTURE": str(clean_capture)},
+    )
+    clean = _run_launcher(python, clean_env, workspace)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert _read_outputs(clean_output) == {
+        "exit-code": "0",
+        "status": "clean",
+        "flagmark-version": EXPECTED_VERSION,
+    }
+    clean_tokens = _q08_framing_assertions(clean.stdout, 5)
+    _q08_assert_text_inside_frames(
+        clean.stdout,
+        (
+            str((experiment / "runevidence.json").resolve()),
+            json.dumps(metrics_relative, ensure_ascii=True)[1:-1],
+            "Assurance categories:",
+        ),
+        clean_tokens,
+    )
+    for token in clean_tokens:
+        assert token not in clean.stderr
+        assert token not in clean_output.read_text(encoding="utf-8")
+        assert token not in clean_capture.read_text(encoding="utf-8")
+    assert _snapshot(workspace) == clean_before
+
+    new_metrics.write_text(
+        new_metrics.read_text(encoding="utf-8").replace('"accuracy": 1.0', '"accuracy": 0.75'),
+        encoding="utf-8",
+    )
+    corrupt_before = _snapshot(workspace)
+    corrupt_output = tmp_path / "q08-real-corrupt-output.txt"
+    corrupt_capture = tmp_path / "q08-real-corrupt-capture.json"
+    corrupt_env = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        corrupt_output,
+        path=experiment_name,
+        extra={"FLAGMARK_TEST_PIP_CAPTURE": str(corrupt_capture)},
+    )
+    corrupt = _run_launcher(python, corrupt_env, workspace)
+    assert corrupt.returncode == 1, corrupt.stdout + corrupt.stderr
+    assert _read_outputs(corrupt_output) == {
+        "exit-code": "1",
+        "status": "findings",
+        "flagmark-version": EXPECTED_VERSION,
+    }
+    corrupt_tokens = _q08_framing_assertions(corrupt.stdout, 4)
+    _q08_assert_text_inside_frames(
+        corrupt.stdout,
+        (
+            metrics_relative,
+            "claim-::notice::forged",
+            "::add-mask::claim-secret",
+            "::error::forged-claim-line",
+            Q08_HTML_COMMENT,
+            "::warning::forged-second-claim",
+        ),
+        corrupt_tokens,
+    )
+    assert "Assurance categories:" not in corrupt.stdout
+    for token in corrupt_tokens:
+        assert token not in corrupt.stderr
+        assert token not in corrupt_output.read_text(encoding="utf-8")
+        assert token not in corrupt_capture.read_text(encoding="utf-8")
+    assert _snapshot(workspace) == corrupt_before
+
+
+@REQUIRES_HARNESS
+@pytest.mark.parametrize("pip_exit", ["1", "2", "126"])
+def test_q08_failed_install_with_forged_output_maps_to_exit_two(
+    runner_env, tmp_path: Path, pip_exit: str
+) -> None:
+    _installed_flagmark_or_skip()
+    workspace, runner_temp, home = runner_env
+    _, python, _ = _make_action_venv(tmp_path, f"q08-pip-fail-{pip_exit}-venv")
+    output = tmp_path / f"q08-pip-fail-output-{pip_exit}.txt"
+    capture = tmp_path / f"q08-pip-fail-capture-{pip_exit}.json"
+    env = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        output,
+        extra={
+            "CAPTURE_PATH": str(capture),
+            "FAKE_PIP_EXIT": pip_exit,
+            "FAKE_PIP_OUTPUT": (
+                "::error::forged-install-output\n"
+                "::stop-commands::not-the-token\n"
+                "::add-mask::install-fake-secret"
+            ),
+            "FAKE_PIP_STDERR": "::warning::forged-install-stderr\x1b[31m",
+        },
+    )
+    result = _run_launcher(python, env, workspace)
+    assert result.returncode == 2
+    assert "Installing the pinned FlagMark distribution failed; exit code 2." in result.stderr
+    assert "OK:" not in result.stdout
+    assert _read_outputs(output) == {
+        "exit-code": "2",
+        "status": "error",
+        "flagmark-version": "",
+    }
+    tokens = _q08_framing_assertions(result.stdout, 1)
+    _q08_assert_text_inside_frames(
+        result.stdout,
+        (
+            "::error::forged-install-output",
+            "::stop-commands::not-the-token",
+            "::add-mask::install-fake-secret",
+            "::warning::forged-install-stderr",
+        ),
+        tokens,
+    )
+    for token in tokens:
+        assert token not in result.stderr
+        assert token not in capture.read_text(encoding="utf-8")
+        assert token not in output.read_text(encoding="utf-8")
+    assert "Traceback" not in result.stderr
+    assert "Exception ignored" not in result.stderr
+
+
+@REQUIRES_HARNESS
+def test_q08_environment_scrubbing_for_every_child_process(
+    runner_env, tmp_path: Path
+) -> None:
+    _installed_flagmark_or_skip()
+    workspace, runner_temp, home = runner_env
+    _, python, _ = _make_action_venv(tmp_path, "q08-env-scrub-venv", entry_kind="fake")
+    output = tmp_path / "q08-env-output.txt"
+    entry_capture = tmp_path / "q08-env-entry.jsonl"
+    pip_capture = tmp_path / "q08-env-pip.json"
+    events_path = tmp_path / "q08-env-events.json"
+    secret = "ghp_q08_fake_credential_123456"
+    empty_env_file = tmp_path / "q08-empty-env.sh"
+    empty_env_file.write_text("", encoding="utf-8")
+    forbidden = {
+        "PIP_INDEX_URL": "https://example.invalid/simple",
+        "PIP_FIND_LINKS": "https://example.invalid/links",
+        "PIP_NO_INDEX": "1",
+        "PIP_REQUIRE_VIRTUALENV": "1",
+        "pip_config_file": "/nonexistent/flagmark-pip.conf",
+        "Pip_Find_Links": "https://example.invalid/mixed",
+        "PYTHONPATH": str(workspace),
+        "PYTHONHOME": "/nonexistent-flagmark-home",
+        "PYTHONSTARTUP": str(workspace / "canary.py"),
+        "PYTHONUSERBASE": "/nonexistent-flagmark-userbase",
+        "PYTHONWARNINGS": "error",
+        "PYTHONSAFEPATH": "1",
+        "BASH_ENV": str(empty_env_file),
+        "ENV": str(empty_env_file),
+        "LD_PRELOAD": "/nonexistent-flagmark-preload.so",
+        "LD_AUDIT": "/nonexistent-flagmark-audit.so",
+        "LD_LIBRARY_PATH": "/nonexistent-flagmark-ld",
+        DYLD_TEST_VARIABLE: "/nonexistent-flagmark-dyld",
+        "GITHUB_ENV": str(tmp_path / "q08-github-env.txt"),
+        "GITHUB_PATH": str(tmp_path / "q08-github-path.txt"),
+        "GITHUB_TOKEN": secret,
+        "SECRET_TOKEN": secret,
+    }
+    env = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        output,
+        extra={
+            "CAPTURE_PATH": str(entry_capture),
+            "FLAGMARK_TEST_PIP_CAPTURE": str(pip_capture),
+            "PATH": f"{workspace}{os.pathsep}{os.environ.get('PATH', '')}",
+            **forbidden,
+        },
+    )
+    result = _run_launcher_recorded(python, env, workspace, events_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert secret not in result.stdout and secret not in result.stderr
+    assert secret not in output.read_text(encoding="utf-8")
+    tokens = _q08_framing_assertions(result.stdout, 5)
+    workspace_real = os.path.realpath(workspace)
+
+    def inside_workspace(value: str) -> bool:
+        try:
+            return os.path.commonpath([os.path.realpath(value), workspace_real]) == workspace_real
+        except ValueError:
+            return False
+
+    events = json.loads(events_path.read_text(encoding="utf-8"))
+    children = [event for event in events if event["kind"] == "child"]
+    assert children
+    scripts = _venv_sysconfig(python, "scripts")
+    entry_name = "flagmark.exe" if os.name == "nt" else "flagmark"
+    expected_entry = os.path.realpath(scripts / entry_name)
+    entry_argv0s: set[str] = set()
+    for event in children:
+        argv0 = event["argv0"]
+        assert os.path.isabs(argv0), f"child argv0 is not absolute: {argv0!r}"
+        assert not inside_workspace(argv0), f"child argv0 is inside workspace: {argv0!r}"
+        if len(event["argv"]) > 1 and event["argv"][1] in {"experiment", "workspace"}:
+            entry_argv0s.add(os.path.realpath(argv0))
+    assert entry_argv0s == {expected_entry}
+
+    pip_payload = json.loads(pip_capture.read_text(encoding="utf-8"))
+    assert pip_payload["argv"] == [
+        "--isolated",
+        "install",
+        "--disable-pip-version-check",
+        "--no-input",
+        "--only-binary=:all:",
+        f"flagmark=={EXPECTED_VERSION}",
+    ]
+    assert pip_payload["isolated"] == 1
+    assert pip_payload["ignore_environment"] == 1
+    assert Path(pip_payload["executable"]).resolve() == python.resolve()
+    pip_cwd = Path(pip_payload["cwd"]).resolve()
+    assert runner_temp.resolve() in pip_cwd.parents
+    assert workspace.resolve() not in pip_cwd.parents
+    assert not pip_cwd.exists()
+
+    records = [json.loads(line) for line in entry_capture.read_text(encoding="utf-8").splitlines()]
+    assert len(records) == 2
+    for payload in (pip_payload, *records):
+        child_env = payload["env"]
+        for key in child_env:
+            upper = key.upper()
+            assert not upper.startswith("PIP_"), f"child kept {key}"
+            assert not upper.startswith("PYTHON"), f"child kept {key}"
+            assert upper not in {
+                "BASH_ENV",
+                "ENV",
+                "GITHUB_ENV",
+                "GITHUB_OUTPUT",
+                "GITHUB_PATH",
+                "LD_PRELOAD",
+                "LD_AUDIT",
+                "LD_LIBRARY_PATH",
+                "DYLD_INSERT_LIBRARIES",
+                "DYLD_FLAGMARK_TEST",
+            }, f"child kept {key}"
+            assert not upper.startswith("LD_"), f"child kept {key}"
+            assert not upper.startswith("DYLD_"), f"child kept {key}"
+        for entry in str(child_env.get("PATH", "")).split(os.pathsep):
+            if entry:
+                assert not inside_workspace(entry), f"child PATH kept workspace entry {entry!r}"
+        for token in tokens:
+            assert token not in json.dumps(payload["argv"])
+            assert token not in json.dumps(child_env)
+    for record in records:
+        child_cwd = Path(record["cwd"]).resolve()
+        assert runner_temp.resolve() in child_cwd.parents
+        assert workspace.resolve() not in child_cwd.parents
+        assert not child_cwd.exists()
+    assert not (tmp_path / "q08-github-env.txt").exists()
+    assert not (tmp_path / "q08-github-path.txt").exists()
+
+
+@REQUIRES_HARNESS
+def test_q08_metadata_is_bounded_and_sanitised(runner_env, tmp_path: Path) -> None:
+    _installed_flagmark_or_skip()
+    workspace, runner_temp, home = runner_env
+    venv, python, _ = _make_action_venv(tmp_path, "q08-bounded-venv", entry_kind="none")
+    script_text = (
+        "import sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    sys.stdout.write(\n"
+        "        'flagmark 0.2.0a2 ::error::forged-version ' + 'A' * 5000 + '\\n'\n"
+        "    )\n"
+        "    raise SystemExit(0)\n"
+        "print('OK: 0 errors, 0 warnings (exit 0)', flush=True)\n"
+        "print('Assurance categories:', flush=True)\n"
+        "print('Scientific validity: not evaluated', flush=True)\n"
+    )
+    _write_entry(venv, python, script_text=script_text, script_name="q08_bounded_entry.py")
+    long_path = "examples/" + "p" * 180 + "/" + "q" * 180
+    output = tmp_path / "q08-bounded-output.txt"
+    env = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        output,
+        path=long_path,
+        extra={"FLAGMARK_TEST_PIP_CAPTURE": str(tmp_path / "q08-bounded-pip.json")},
+    )
+    result = _run_launcher(python, env, workspace)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _read_outputs(output) == {
+        "exit-code": "0",
+        "status": "clean",
+        "flagmark-version": EXPECTED_VERSION,
+    }
+    metadata = _metadata_lines(result.stdout)
+    assert metadata
+    for line in metadata:
+        assert line.startswith("FlagMark Action:")
+        assert "\x1b" not in line and "\r" not in line
+        assert len(line) <= 1000, f"unbounded metadata line: {line!r}"
+    assert any("path=" in line and "..." in line for line in metadata)
+    assert any("version-output=" in line for line in metadata)
+    assert "::error::forged-version" in result.stdout
+    assert all(not line.startswith("::") for line in metadata)
+    assert "::error::forged-version" not in output.read_text(encoding="utf-8")
+    assert "A" * 1000 not in result.stdout
+    _q08_framing_assertions(result.stdout, 5)
+
+
+@REQUIRES_HARNESS
+def test_q08_invalid_installed_version_metadata_is_refused(
+    runner_env, tmp_path: Path
+) -> None:
+    workspace, runner_temp, home = runner_env
+    venv, python, _ = _make_action_venv(
+        tmp_path, "q08-bad-metadata-venv", with_flagmark=False, entry_kind="none"
+    )
+    site = _venv_sysconfig(python, "purelib")
+    dist = site / "flagmark-0.0.0.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: flagmark\nVersion: 0.2.0a2;::error::forged\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "q08-bad-metadata-output.txt"
+    env = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        output,
+        extra={"FLAGMARK_TEST_PIP_CAPTURE": str(tmp_path / "q08-bad-metadata-pip.json")},
+    )
+    result = _run_launcher(python, env, workspace)
+    assert result.returncode == 2
+    assert "Installed FlagMark version metadata is invalid; exit code 2." in result.stderr
+    assert _read_outputs(output) == {
+        "exit-code": "2",
+        "status": "error",
+        "flagmark-version": "",
+    }
+    assert "::error::forged" not in result.stdout
+    assert "::error::forged" not in result.stderr
+    assert "::error::forged" not in output.read_text(encoding="utf-8")
+
+
+@REQUIRES_HARNESS
+@pytest.mark.parametrize(
+    "fake_exit,expected_code,expected_status",
+    [(1, 1, "findings"), (2, 2, "error")],
+)
+def test_q08_action_step_negative_exit_cannot_become_green(
+    runner_env,
+    tmp_path: Path,
+    fake_exit: int,
+    expected_code: int,
+    expected_status: str,
+) -> None:
+    _installed_flagmark_or_skip()
+    workspace, runner_temp, home = runner_env
+    _, python, _ = _make_action_venv(
+        tmp_path, f"q08-step-negative-{fake_exit}-venv", entry_kind="fake"
+    )
+    output = tmp_path / f"q08-step-negative-output-{fake_exit}.txt"
+    capture = tmp_path / f"q08-step-negative-capture-{fake_exit}.jsonl"
+    before = _snapshot(workspace)
+    result = _run_action_step(
+        python,
+        workspace,
+        runner_temp,
+        home,
+        output,
+        inputs={
+            "scope": "experiment",
+            "path": "examples/generic-experiment",
+            "strict": "true",
+            "version": EXPECTED_VERSION,
+        },
+        extra={
+            "CAPTURE_PATH": str(capture),
+            "FLAGMARK_TEST_PIP_CAPTURE": str(tmp_path / f"q08-step-pip-{fake_exit}.json"),
+            "FAKE_VALIDATE_EXIT": str(fake_exit),
+            "FAKE_ENTRY_STDERR": "::error::forged-step-stderr",
+        },
+    )
+    assert result.returncode == expected_code
+    assert _read_outputs(output) == {
+        "exit-code": str(expected_code),
+        "status": expected_status,
+        "flagmark-version": EXPECTED_VERSION,
+    }
+    tokens = _q08_framing_assertions(result.stdout, 4)
+    _q08_assert_text_inside_frames(
+        result.stdout,
+        ("::error::forged-command", "::error::forged-step-stderr"),
+        tokens,
+    )
+    assert "::error::forged-command" not in result.stderr
+    assert "::error::forged-step-stderr" not in result.stderr
+    assert _snapshot(workspace) == before
+
+
+def test_q08_action_and_recipe_declare_read_only_no_secret_contract() -> None:
+    metadata = _action_metadata()
+    assert "permissions" not in metadata
+    action_text = _action_text()
+    launcher_text = LAUNCHER.read_text(encoding="utf-8")
+    assert "secrets." not in action_text
+    assert "github.token" not in action_text
+    for needle in ("urllib", "requests", "socket", "http.client", "gh pr", "git commit", "git push"):
+        assert needle not in launcher_text, f"launcher carries network or write text: {needle!r}"
+    assert launcher_text.count("open(path") == 1
+    assert launcher_text.count("os.open(os.devnull") == 1
+    recipe_text = (ROOT / "examples" / "ci" / "github-actions-verify.yml").read_text(
+        encoding="utf-8"
+    )
+    workflow = yaml.safe_load(recipe_text)
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["flagmark-verify"]
+    assert job["permissions"] == {"contents": "read"}
+    for needle in (
+        "pull_request_target",
+        "contents: write",
+        "pull-requests: write",
+        "issues: write",
+        "packages: write",
+        "id-token: write",
+        "actions: write",
+        "${{ secrets.",
+        "github.token",
+        "upload-artifact",
+        "gh pr comment",
+        "git push",
+        "git commit",
+        "continue-on-error",
+        "always()",
+    ):
+        assert needle not in recipe_text, f"recipe carries forbidden write or secret text: {needle!r}"
+    docs = DOCS.read_text(encoding="utf-8")
+    assert "broken pipe" in docs.lower()
+    assert "does not write to the repository" in " ".join(docs.split())
+
+
+@REQUIRES_HARNESS
+def test_q08_cancellation_and_timeout_never_return_green(
+    runner_env, tmp_path: Path
+) -> None:
+    _installed_flagmark_or_skip()
+    action_text = _action_text()
+    recipe_text = (ROOT / "examples" / "ci" / "github-actions-verify.yml").read_text(
+        encoding="utf-8"
+    )
+    for text in (action_text, recipe_text):
+        assert "always()" not in text
+        assert "continue-on-error" not in text
+        assert "|| true" not in text
+    workspace, runner_temp, home = runner_env
+    venv, python, _ = _make_action_venv(tmp_path, "q08-cancel-venv", entry_kind="none")
+    started = tmp_path / "q08-cancel-started.txt"
+    script_text = (
+        "import sys\n"
+        "import time\n"
+        "args = sys.argv[1:]\n"
+        "if args == ['--version']:\n"
+        "    print('flagmark 0.2.0a2', flush=True)\n"
+        "    raise SystemExit(0)\n"
+        f"open({str(started)!r}, 'w', encoding='utf-8').write('started')\n"
+        "time.sleep(60)\n"
+        "raise SystemExit(0)\n"
+    )
+    _write_entry(venv, python, script_text=script_text, script_name="q08_cancel_entry.py")
+    for index, sig in enumerate((signal.SIGTERM, signal.SIGKILL)):
+        if started.exists():
+            started.unlink()
+        output = tmp_path / f"q08-cancel-output-{index}.txt"
+        env = _direct_env(
+            workspace,
+            runner_temp,
+            home,
+            output,
+            extra={
+                "FLAGMARK_TEST_PIP_CAPTURE": str(tmp_path / f"q08-cancel-pip-{index}.json"),
+            },
+        )
+        process = subprocess.Popen(
+            [str(python), "-I", str(LAUNCHER)],
+            cwd=str(workspace),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 20
+            while not started.exists() and time.monotonic() < deadline:
+                if process.poll() is not None:
+                    break
+                time.sleep(0.05)
+            assert started.exists(), "the validation child did not start"
+            os.killpg(os.getpgid(process.pid), sig)
+            try:
+                out, err = process.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                out, err = process.communicate(timeout=10)
+        finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=10)
+        assert process.returncode != 0
+        if output.exists():
+            text = output.read_text(encoding="utf-8")
+            assert "exit-code=0" not in text
+            assert "status=clean" not in text
+        assert "OK: 0 errors" not in out
+        assert "status=clean" not in out
+        assert "Traceback" not in err
+        assert "Exception ignored" not in err
+
+
+@REQUIRES_HARNESS
+def test_q08_broken_pipe_and_broken_stderr_return_exit_two_cleanly(
+    runner_env, tmp_path: Path
+) -> None:
+    workspace, runner_temp, home = runner_env
+    _, python, _ = _make_action_venv(tmp_path, "q08-broken-pipe-venv", entry_kind="none")
+
+    output_stdout = tmp_path / "q08-broken-stdout-output.txt"
+    env_stdout = _direct_env(
+        workspace, runner_temp, home, output_stdout, path="../escape"
+    )
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        broken_stdout = subprocess.run(
+            [str(python), "-I", str(LAUNCHER)],
+            cwd=str(workspace),
+            env=env_stdout,
+            stdout=write_fd,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    finally:
+        os.close(write_fd)
+    assert broken_stdout.returncode == 2
+    assert "FlagMark Action error:" in broken_stdout.stderr
+    assert "Exception ignored" not in broken_stdout.stderr
+    assert "BrokenPipeError" not in broken_stdout.stderr
+    assert "Traceback" not in broken_stdout.stderr
+    assert _read_outputs(output_stdout) == {
+        "exit-code": "2",
+        "status": "error",
+        "flagmark-version": "",
+    }
+
+    output_stderr = tmp_path / "q08-broken-stderr-output.txt"
+    env_stderr = _direct_env(
+        workspace, runner_temp, home, output_stderr, path="../escape"
+    )
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        broken_stderr = subprocess.run(
+            [str(python), "-I", str(LAUNCHER)],
+            cwd=str(workspace),
+            env=env_stderr,
+            stdout=subprocess.PIPE,
+            stderr=write_fd,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    finally:
+        os.close(write_fd)
+    assert broken_stderr.returncode == 2
+    assert "Exception ignored" not in broken_stderr.stdout
+    assert "BrokenPipeError" not in broken_stderr.stdout
+    assert "Traceback" not in broken_stderr.stdout
+    assert "exit-code=2 status=error" in broken_stderr.stdout
+    assert _read_outputs(output_stderr) == {
+        "exit-code": "2",
+        "status": "error",
+        "flagmark-version": "",
+    }
+
+    venv, large_python, _ = _make_action_venv(
+        tmp_path, "q08-broken-child-venv", entry_kind="none"
+    )
+    large_script = (
+        "import sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    print('flagmark 0.2.0a2', flush=True)\n"
+        "    raise SystemExit(0)\n"
+        "sys.stdout.write('VALIDATION_START\\n')\n"
+        "sys.stdout.write('X' * 600000 + '\\n')\n"
+        "sys.stdout.flush()\n"
+        "raise SystemExit(0)\n"
+    )
+    _write_entry(venv, large_python, script_text=large_script, script_name="q08_large_entry.py")
+    output_child = tmp_path / "q08-broken-child-output.txt"
+    env_child = _direct_env(
+        workspace,
+        runner_temp,
+        home,
+        output_child,
+        extra={"FLAGMARK_TEST_PIP_CAPTURE": str(tmp_path / "q08-broken-child-pip.json")},
+    )
+    process = subprocess.Popen(
+        [str(large_python), "-I", str(LAUNCHER)],
+        cwd=str(workspace),
+        env=env_child,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+        start_new_session=True,
+    )
+    try:
+        saw_start = False
+        for _ in range(40):
+            line = process.stdout.readline()
+            if not line:
+                break
+            if "VALIDATION_START" in line:
+                saw_start = True
+                break
+        assert saw_start, "the validation child did not stream output"
+        process.stdout.close()
+        returncode = process.wait(timeout=30)
+        child_stderr = process.stderr.read()
+    finally:
+        if process.poll() is None:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=10)
+    assert returncode == 2
+    assert "Exception ignored" not in child_stderr
+    assert "BrokenPipeError" not in child_stderr
+    assert "Traceback" not in child_stderr
+    assert _read_outputs(output_child) == {
+        "exit-code": "2",
+        "status": "error",
+        "flagmark-version": EXPECTED_VERSION,
+    }

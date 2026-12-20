@@ -129,11 +129,27 @@ def _bounded_json(value: str, limit: int = MAX_METADATA_LENGTH) -> str:
     return json.dumps(text, ensure_ascii=True)
 
 
+def _detach_broken_stream(stream: object) -> None:
+    try:
+        fileno = stream.fileno()  # type: ignore[attr-defined]
+    except (AttributeError, OSError, ValueError):
+        return
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, fileno)
+        finally:
+            os.close(devnull)
+    except OSError:
+        pass
+
+
 def _log(line: str) -> None:
     try:
         sys.stdout.write(line + "\n")
         sys.stdout.flush()
-    except OSError:
+    except (OSError, ValueError):
+        _detach_broken_stream(sys.stdout)
         _failure("Could not write Action output; exit code 2.")
 
 
@@ -142,7 +158,8 @@ def _log_error(message: str) -> bool:
         sys.stderr.write("FlagMark Action error: " + message + "\n")
         sys.stderr.flush()
         return True
-    except OSError:
+    except (OSError, ValueError):
+        _detach_broken_stream(sys.stderr)
         return False
 
 
@@ -151,7 +168,8 @@ def _write_marker(text: str) -> bool:
         sys.stdout.write(text)
         sys.stdout.flush()
         return True
-    except OSError:
+    except (OSError, ValueError):
+        _detach_broken_stream(sys.stdout)
         return False
 
 
