@@ -55,7 +55,7 @@ platform bounds, F3 and B6, listed under Limitations.
   and checkouts without every adapter extra collect a different set, so the guard skips
   there and the required Ubuntu jobs enforce this block.
 
-- **Last recorded full-suite run**: 8,816 passed, 440 skipped and 7 subtests, recorded
+- **Last recorded full-suite run**: 9,004 passed, 252 skipped and 7 subtests, recorded
   from a pytest JUnit report in the POSIX reference. This is a recorded run, not a count
   derived from the tree; passed + skipped = 9,256 and must equal the selected total
   above. Refresh it after a new run with
