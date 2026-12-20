@@ -189,6 +189,9 @@ HISTORICAL_39_ROUTE_CLI_HASH = frozenset({
     "3831f364f6ffcb73a28c900ae975fd16fa9f43ffcebed6fbfb9aa4210031b0b0",  # CRLF
 })
 HISTORICAL_READER_HASHES = (
+    # Assurance policy gate route update (2026-12-20): 44-route reader
+    # assertion updated for assurance-gate; superseded by READER_HASH.
+    "1d5756b253eac8d637a4a1bb1bd78ea200d15394cb2caa0c808484b5a4e13e8f",
     # Claim-review and assurance route update (2026-12-18): 41-route reader
     # assertion updated for claim-review and assurance; superseded by READER_HASH.
     "81703927b38cb330c017881e4549666a4db2f98c8f07aefa691a93631cb6b68e",
@@ -237,8 +240,14 @@ HISTORICAL_READER_DIGEST_23 = (
 # pin is an exact byte SHA-256. Nothing is normalized during checking. Static
 # != plugin safety.
 CLI_HASH = frozenset({
-    # authoring error context and migrate grammar hint (2026-12-20):
-    # 43-route surface.
+    # assurance-gate route and parser contract (2026-12-20): 44-route surface.
+    "1a740204d1e1726b6e6841ed3c0953e26f87d2dd09614ed56d22b5f3870f6350",  # LF
+    "5482c37a1f714a472ac197d0337e1fe6d4d96320d84132fa43e48ff93eb4b914",  # CRLF
+})
+# Exact reviewed 43-route CLI bytes before the assurance policy gate route:
+# durable authoring error context and migrate grammar hint surface.
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
+HISTORICAL_43_ROUTE_PRE_Q11_ASSURANCE_GATE_CLI_HASH = frozenset({
     "ca69d74bae64497b6e449c94aee792663d03aad4ebe641d7e2bca264123379aa",  # LF
     "8fb69b514d07730ebe56e8ecee30f2fe8793797d2df6eca1c62236ac41820681",  # CRLF
 })
@@ -267,12 +276,12 @@ HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH = frozenset({
 # PC3R2 corrected loader plus the PC4, Stage 2b, Stage 3d-2c1 and Stage 3d-3
 # route-set reconciliations.
 # Exactly one LF digest string: never a collection, no CRLF or historical alternative.
-READER_HASH = "1d5756b253eac8d637a4a1bb1bd78ea200d15394cb2caa0c808484b5a4e13e8f"
+READER_HASH = "f6aec49f4f805032de3471d723eb301889bf44b103a5882b9431b24ef7323412"
 # Exact registration order. Any missing, extra, duplicated or reordered route fails.
 ROUTES = ("validate", "validate-batch", "inspect", "compare", "comparability", "assess", "leaderboard", "stats", "matrix", "run", "db-export", "db-check", "db-query", "db-import", "runs", "claim",
           "lineage", "impact", "coverage", "coverage-gate", "fingerprint", "fingerprint-compare",
           "coverage-diff", "review-diff", "impact-diff", "review-gate",
-          "claim-review", "assurance", "author-batch", "result", "evidence", "artifact", "relationship",
+          "claim-review", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "relationship",
           "init", "migrate", "conditions", "capture", "rehash", "add", "schema", "adapters",
           "adapter-tags", "rescan")
 # Exact reviewed 39-route CLI bytes in LF and CRLF checkout forms: the surface
@@ -359,6 +368,7 @@ def source(path, *, source_kind):
                   | HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH
                   | HISTORICAL_43_ROUTE_PRE_Q04_ERROR_CONTEXT_CLI_HASH
                   | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
+                  | HISTORICAL_43_ROUTE_PRE_Q11_ASSURANCE_GATE_CLI_HASH
                   | {HISTORICAL_SEVEN_ROUTE_CLI_HASH, *HISTORICAL_READER_HASHES})
     assert accepted.isdisjoint(historical), "historical digest offered as a current pin"
     data = (ROOT / path).read_bytes()
@@ -391,14 +401,14 @@ def test_pinned_parser_structure():
 
 def test_current_contract_preserves_historical_baselines():
     # Constant-only: records how the current contract relates to preserved history.
-    assert len(ROUTES) == len(set(ROUTES)) == 43
+    assert len(ROUTES) == len(set(ROUTES)) == 44
     assert set(HISTORICAL_SEVEN_ROUTES) <= set(ROUTES)
     assert [r for r in HISTORICAL_24_ROUTES if r != "comparability"] == list(HISTORICAL_23_ROUTES)
     assert [r for r in HISTORICAL_24_ROUTES if r not in ("validate-batch", "comparability")] == list(HISTORICAL_22_ROUTES)
     assert [r for r in HISTORICAL_25_ROUTES if r != "migrate"] == list(HISTORICAL_24_ROUTES)
-    assert [r for r in ROUTES if r not in ("migrate", "conditions", "assess", "claim-review", "assurance", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_24_ROUTES)
+    assert [r for r in ROUTES if r not in ("migrate", "conditions", "assess", "claim-review", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_24_ROUTES)
     assert [r for r in HISTORICAL_25_ROUTES if r not in ("validate-batch", "comparability", "migrate")] == list(HISTORICAL_22_ROUTES)
-    assert [r for r in ROUTES if r not in ("conditions", "assess", "claim-review", "assurance", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_25_ROUTES)
+    assert [r for r in ROUTES if r not in ("conditions", "assess", "claim-review", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_25_ROUTES)
     assert ROUTES[ROUTES.index("validate") + 1] == "validate-batch"
     assert ROUTES[ROUTES.index("compare") + 1] == "comparability"
     assert ROUTES[ROUTES.index("init") + 1] == "migrate"
@@ -416,6 +426,7 @@ def test_current_contract_preserves_historical_baselines():
                                | HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH
                                | HISTORICAL_43_ROUTE_PRE_Q04_ERROR_CONTEXT_CLI_HASH
                                | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
+                               | HISTORICAL_43_ROUTE_PRE_Q11_ASSURANCE_GATE_CLI_HASH
                                | {HISTORICAL_SEVEN_ROUTE_CLI_HASH})
     assert type(READER_HASH) is str
     assert HISTORICAL_READER_DIGEST_23 in HISTORICAL_READER_HASHES
@@ -614,6 +625,60 @@ def test_directory_authoring_flag_is_only_on_edit_routes():
     for name, route in sub.choices.items():
         options = {option for action in route._actions for option in action.option_strings}
         assert ("--directory" in options) is (name in ("add", "rehash"))
+
+
+def test_assurance_gate_route_grammar_only():
+    # Grammar only: the handler is replaced before parsing, so nothing dispatches.
+    from runevidence import cli
+
+    path = "__r14_impossible_sentinel__/manifest.json"
+
+    def denied(*args, **kwargs):
+        raise AssertionError("parser dispatched a handler")
+
+    saved = cli.cmd_assurance_gate
+    try:
+        cli.cmd_assurance_gate = denied
+        ns = cli.build_parser().parse_args([
+            "assurance-gate", path, "--policy", "not-a-policy",
+            "--policy", "verified-results", "--run", "r1", "--run", "r2",
+            "--json",
+        ])
+        assert ns.func is denied
+        assert (ns.command, ns.path, ns.policy, ns.run, ns.result,
+                ns.artifact, ns.claim, ns.json) == (
+            "assurance-gate", Path(path),
+            ["not-a-policy", "verified-results"], ["r1", "r2"],
+            None, None, None, True,
+        )
+        # --policy validation is semantic, after parsing, so bad and empty
+        # values still parse and are rejected as fixed INVALID_POLICY errors.
+        for bad in ("", "not-a-policy", "Verified-Results"):
+            parsed = cli.build_parser().parse_args([
+                "assurance-gate", path, "--policy", bad,
+            ])
+            assert parsed.policy == [bad]
+        empty = cli.build_parser().parse_args([
+            "assurance-gate", path, "--policy", "verified-results",
+            "--result", "", "--artifact", "a", "--claim", "c",
+        ])
+        assert (empty.result, empty.artifact, empty.claim) == ([""], ["a"], ["c"])
+        # No strict/redaction/summary-only surface is registered for this route.
+        assert not hasattr(ns, "strict")
+        assert not hasattr(ns, "redact_manifest_path")
+        assert not hasattr(ns, "summary_only")
+        assert not hasattr(ns, "gate")
+        for argv in (
+            ["assurance-gate", path],
+            ["assurance-gate", "--policy", "verified-results"],
+            ["assurance-gate", path, "--policy"],
+            ["assurance-gate", path, "--policy", "verified-results", "--strict"],
+        ):
+            with pytest.raises(SystemExit) as caught:
+                cli.build_parser().parse_args(argv)
+            assert caught.value.code == 2
+    finally:
+        cli.cmd_assurance_gate = saved
 
 
 def test_conditions_route_grammar_only():
