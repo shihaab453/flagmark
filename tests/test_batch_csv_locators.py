@@ -232,6 +232,20 @@ def _run(main_fn, argv, capsys):
     return code, captured.out, captured.err
 
 
+def _normalize_root(text: str, root: Path) -> str:
+    """Replace a temporary root in both raw and JSON-escaped path forms."""
+    variants = []
+    for candidate in (root, root.resolve()):
+        raw = str(candidate)
+        if raw not in variants:
+            variants.append(raw)
+    for raw in sorted(variants, key=len, reverse=True):
+        escaped = json.dumps(raw)[1:-1]
+        text = text.replace(escaped, "<ROOT>")
+        text = text.replace(raw, "<ROOT>")
+    return text
+
+
 def _assert_routes_same(argv, capsys):
     legacy = _run(main, argv, capsys)
     wrapped = _run(flagmark_main, ["experiment", *argv], capsys)
@@ -1695,7 +1709,7 @@ def test_capped_manifest_pointer_jsonl_parity_and_csv_cap_refusal(
         code, out, err = _run(
             main, ["author-batch", str(root), "--file", path, "--json"], capsys
         )
-        normalized = out.replace(str(root), "<ROOT>")
+        normalized = _normalize_root(out, root)
         return code, normalized, err, (root / MANIFEST).read_bytes()
 
     pointer_capped = run_case("pointer-capped", pointer_batch, 1)
