@@ -3,6 +3,8 @@
 This tutorial builds a FlagMark experiment from five public Celeste-RL aggregate and report
 files, authors 7 runs, 17 results and 3 claims with one `author-batch` command, and then walks
 through an intended metric change, stale claim prose and an honest provenance assurance report.
+An optional section at the end resolves one declared provenance pin in an isolated copy and
+shows the verified-match, mismatch and source-absent outcomes.
 
 > **FlagMark 0.2.0a2.** `author-batch`, `claim-review` and `assurance` are included in the
 > published `flagmark==0.2.0a2` package. Install into a fresh environment and check the version:
@@ -257,7 +259,360 @@ After this intended change, `flagmark experiment assurance` also shows the PPO s
 declared pin stayed at the old digest), and `declared unverified provenance pins` becomes `9`.
 That is the honest distinction between declared provenance and verified present bytes.
 
-## 5. What the green result does and does not mean
+## 5. Optional: resolve one declared provenance pin
+
+The main flow leaves eight provenance pins as declarations only. This optional section shows
+how to upgrade one declared pin (the PPO evaluation plan) to a present, digest-matched
+artifact, and what a mismatch looks like. It works only on disposable copies under `/tmp`,
+never downloads a private or remote file, never changes `/tmp/celeste-rl` or the clean fixture,
+and never loads checkpoints or executes the plan. The commands use the existing `author-batch`,
+`run --edit`, `assurance --json` and `validate --strict` facilities in `flagmark==0.2.0a2`.
+
+Keep four ideas separate:
+
+- **Declaration**: the pin records the expected upstream SHA-256 in run metadata. By itself it
+  proves nothing about local bytes.
+- **Presence**: copying a file into the experiment folder makes bytes present, but until
+  `author-batch` records it as an artifact, FlagMark has no recorded digest for it and the pin
+  stays declared-only.
+- **Matched digest**: a present, byte-verified artifact whose recorded SHA-256 equals the
+  declared pin. Only then does assurance report `verified_present_bytes`. A different digest
+  is reported as `declared_mismatch`, not as verified.
+- **Scientific validity**: always `not_evaluated`. Matching bytes do not prove that the plan
+  was executed, that commit history is intact, or that a research claim is true.
+
+The optional section uses POSIX `cp`, `mkdir`, `sha256sum` and here-docs. On Windows
+PowerShell, use `Copy-Item`, `New-Item -ItemType Directory`, `Get-FileHash -Algorithm SHA256`
+and write the JSON files directly; Windows paths are not tested in this programme.
+
+Record the source-file and clean-fixture digests so you can verify they stay unchanged:
+
+```bash
+sha256sum /tmp/celeste-rl/config/campaign-mixed-self-distillation-ppo-eval.json \
+  /tmp/flagmark-celeste/experiment/runevidence.json \
+  > /tmp/flagmark-pin-source-before.sha256
+```
+
+Save a small report summarizer under `/tmp` so each outcome prints the same fields:
+
+```bash
+cat > /tmp/flagmark-pin-summary.py <<'PY'
+import json
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+summary = report["summary"]
+for key in (
+    "artifacts_byte_verified",
+    "provenance_pins_total",
+    "provenance_pins_verified_present_bytes",
+    "provenance_pins_declared_unverified",
+    "provenance_pins_mismatch",
+):
+    print(f"{key}: {summary[key]}")
+pin = next(
+    item for item in report["provenance_pins"]
+    if item["run_id"] == "ppo-control-summary" and item["name"] == "evaluation_plan"
+)
+for key in (
+    "status", "artifact_id", "declared_sha256",
+    "recorded_artifact_sha256", "assurance_level", "reason", "mismatch",
+):
+    print(f"pin {key}: {pin.get(key)}")
+print("scientific_validity:", report["scientific_validity"])
+PY
+```
+
+### 5.1 Source absent: declaration only
+
+Check the clean fixture before any local plan file is added:
+
+```bash
+flagmark experiment validate /tmp/flagmark-celeste/experiment --strict
+echo "validate exit: $?"
+flagmark experiment assurance /tmp/flagmark-celeste/experiment --json \
+  > /tmp/flagmark-celeste-assurance-base.json
+echo "assurance exit: $?"
+python /tmp/flagmark-pin-summary.py /tmp/flagmark-celeste-assurance-base.json
+```
+
+```text
+Checking /tmp/flagmark-celeste/experiment/runevidence.json
+OK: 0 errors, 0 warnings (exit 0)
+validate exit: 0
+assurance exit: 0
+artifacts_byte_verified: 5
+provenance_pins_total: 9
+provenance_pins_verified_present_bytes: 1
+provenance_pins_declared_unverified: 8
+provenance_pins_mismatch: 0
+pin status: declared_unverified
+pin artifact_id: None
+pin declared_sha256: 0e1bff42d4fa6ccb7bbe0a8356d632f436ee1f28e2267d95767b0d973cbb7408
+pin recorded_artifact_sha256: None
+pin assurance_level: declared_unverified_provenance_pin
+pin reason: no present artifact_id names the pinned source
+pin mismatch: None
+scientific_validity: not_evaluated
+```
+
+The pin records a declared digest, but no artifact is bound to it and no local bytes are
+recorded. `validate --strict` exits 0 because the manifest and the five copied artifacts are
+consistent; it does not turn a declaration into verified provenance.
+
+### 5.2 Supply a matching local plan copy
+
+Copy the clean fixture and the public plan file from the pinned Celeste-RL checkout:
+
+```bash
+cp -a /tmp/flagmark-celeste /tmp/flagmark-celeste-pin
+mkdir -p /tmp/flagmark-celeste-pin/experiment/upstream
+cp /tmp/celeste-rl/config/campaign-mixed-self-distillation-ppo-eval.json \
+  /tmp/flagmark-celeste-pin/experiment/upstream/campaign-mixed-self-distillation-ppo-eval.json
+sha256sum /tmp/flagmark-celeste-pin/experiment/upstream/campaign-mixed-self-distillation-ppo-eval.json
+```
+
+```text
+0e1bff42d4fa6ccb7bbe0a8356d632f436ee1f28e2267d95767b0d973cbb7408  /tmp/flagmark-celeste-pin/experiment/upstream/campaign-mixed-self-distillation-ppo-eval.json
+```
+
+Its digest matches the declared `evaluation_plan` pin on run `ppo-control-summary`. The file is
+present now, but the pin is still `declared_unverified`: presence alone is not a recorded
+artifact. Add it with a one-artifact batch; FlagMark reads the bytes itself and records the
+digest and size:
+
+```bash
+cat > /tmp/flagmark-celeste-pin/add-plan-artifact.json <<'EOF'
+{
+  "format": "runevidence-author-batch-v1",
+  "artifacts": [
+    {
+      "id": "ppo-evaluation-plan",
+      "path": "upstream/campaign-mixed-self-distillation-ppo-eval.json",
+      "kind": "config"
+    }
+  ]
+}
+EOF
+flagmark experiment author-batch /tmp/flagmark-celeste-pin/experiment \
+  --file /tmp/flagmark-celeste-pin/add-plan-artifact.json --json
+echo "batch exit: $?"
+```
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": true,
+  "dry_run": false,
+  "written": true,
+  "changed": {
+    "runs": 0,
+    "artifacts": 1,
+    "results": 0,
+    "evidence": 0,
+    "relationships": 0
+  },
+  "unchanged": {
+    "runs": 0,
+    "artifacts": 0,
+    "results": 0,
+    "evidence": 0,
+    "relationships": 0
+  },
+  "backup": "/tmp/flagmark-celeste-pin/experiment/runevidence.json.bak.2",
+  "exit_code": 0
+}
+```
+
+```text
+batch exit: 0
+```
+
+Now tie the recorded artifact to the declared pin. `run --edit` replaces the whole top-level
+`metadata` field, so prepare its input from the recorded metadata and change only the pin's
+`artifact_id`; the declared digest, note and every unrelated metadata key stay intact:
+
+```bash
+cat > /tmp/flagmark-bind-pin.py <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+experiment = root / "experiment"
+manifest = json.loads((experiment / "runevidence.json").read_text(encoding="utf-8"))
+run = next(item for item in manifest["runs"] if item["id"] == "ppo-control-summary")
+metadata = run["metadata"]
+pin = next(
+    item for item in metadata["provenance_pins"]
+    if item["name"] == "evaluation_plan"
+)
+assert pin["sha256"] == "0e1bff42d4fa6ccb7bbe0a8356d632f436ee1f28e2267d95767b0d973cbb7408"
+pin["artifact_id"] = "ppo-evaluation-plan"
+(root / "bind-pin.json").write_text(
+    json.dumps({"id": "ppo-control-summary", "metadata": metadata}, indent=2) + "\n",
+    encoding="utf-8",
+    newline="\n",
+)
+PY
+python /tmp/flagmark-bind-pin.py /tmp/flagmark-celeste-pin
+flagmark experiment run /tmp/flagmark-celeste-pin/experiment --edit \
+  --file /tmp/flagmark-celeste-pin/bind-pin.json
+echo "run exit: $?"
+flagmark experiment validate /tmp/flagmark-celeste-pin/experiment --strict
+echo "validate exit: $?"
+flagmark experiment assurance /tmp/flagmark-celeste-pin/experiment --json \
+  > /tmp/flagmark-celeste-pin/assurance.json
+echo "assurance exit: $?"
+python /tmp/flagmark-pin-summary.py /tmp/flagmark-celeste-pin/assurance.json
+```
+
+```text
+Wrote /tmp/flagmark-celeste-pin/experiment/runevidence.json
+Next: runevidence validate /tmp/flagmark-celeste-pin/experiment
+run exit: 0
+Checking /tmp/flagmark-celeste-pin/experiment/runevidence.json
+OK: 0 errors, 0 warnings (exit 0)
+validate exit: 0
+assurance exit: 0
+artifacts_byte_verified: 6
+provenance_pins_total: 9
+provenance_pins_verified_present_bytes: 2
+provenance_pins_declared_unverified: 7
+provenance_pins_mismatch: 0
+pin status: verified_present_bytes
+pin artifact_id: ppo-evaluation-plan
+pin declared_sha256: 0e1bff42d4fa6ccb7bbe0a8356d632f436ee1f28e2267d95767b0d973cbb7408
+pin recorded_artifact_sha256: 0e1bff42d4fa6ccb7bbe0a8356d632f436ee1f28e2267d95767b0d973cbb7408
+pin assurance_level: recorded_and_byte_verified_present_artifact
+pin reason: None
+pin mismatch: None
+scientific_validity: not_evaluated
+```
+
+The pin is now `verified_present_bytes` because the present artifact's bytes were checked and
+its recorded digest equals the declared pin. That upgrade is limited to hash agreement: it does
+not prove that the plan was used, that the commit ancestry is public, or that the claim is
+scientifically valid.
+
+### 5.3 Supply a mismatching local copy
+
+Use a second disposable copy and change one byte of the local plan copy only:
+
+```bash
+cp -a /tmp/flagmark-celeste /tmp/flagmark-celeste-pin-mismatch
+mkdir -p /tmp/flagmark-celeste-pin-mismatch/experiment/upstream
+cp /tmp/celeste-rl/config/campaign-mixed-self-distillation-ppo-eval.json \
+  /tmp/flagmark-celeste-pin-mismatch/experiment/upstream/campaign-mixed-self-distillation-ppo-eval.json
+printf '\n' >> /tmp/flagmark-celeste-pin-mismatch/experiment/upstream/campaign-mixed-self-distillation-ppo-eval.json
+sha256sum /tmp/flagmark-celeste-pin-mismatch/experiment/upstream/campaign-mixed-self-distillation-ppo-eval.json
+```
+
+```text
+dfb1c4f9678193403339374ac4d1bc4ae4756b7ffef27167ede66a6a9584e2d4  /tmp/flagmark-celeste-pin-mismatch/experiment/upstream/campaign-mixed-self-distillation-ppo-eval.json
+```
+
+This digest differs from the declared pin, and `/tmp/celeste-rl` is untouched. Reuse the batch
+file to record the local copy, bind the pin with the same helper, and inspect the result:
+
+```bash
+flagmark experiment author-batch /tmp/flagmark-celeste-pin-mismatch/experiment \
+  --file /tmp/flagmark-celeste-pin/add-plan-artifact.json --json
+echo "batch exit: $?"
+python /tmp/flagmark-bind-pin.py /tmp/flagmark-celeste-pin-mismatch
+flagmark experiment run /tmp/flagmark-celeste-pin-mismatch/experiment --edit \
+  --file /tmp/flagmark-celeste-pin-mismatch/bind-pin.json
+echo "run exit: $?"
+flagmark experiment validate /tmp/flagmark-celeste-pin-mismatch/experiment --strict
+echo "validate exit: $?"
+flagmark experiment assurance /tmp/flagmark-celeste-pin-mismatch/experiment --json \
+  > /tmp/flagmark-celeste-pin-mismatch/assurance.json
+echo "assurance exit: $?"
+python /tmp/flagmark-pin-summary.py /tmp/flagmark-celeste-pin-mismatch/assurance.json
+```
+
+The batch reports `"ok": true` with one changed artifact, `run --edit` exits 0, and
+`validate --strict` still exits 0 because the manifest and the recorded artifact bytes are
+consistent. The assurance report shows the mismatch instead of a verified pin:
+
+```text
+batch exit: 0
+run exit: 0
+validate exit: 0
+assurance exit: 0
+artifacts_byte_verified: 6
+provenance_pins_total: 9
+provenance_pins_verified_present_bytes: 1
+provenance_pins_declared_unverified: 8
+provenance_pins_mismatch: 1
+pin status: declared_mismatch
+pin artifact_id: ppo-evaluation-plan
+pin declared_sha256: 0e1bff42d4fa6ccb7bbe0a8356d632f436ee1f28e2267d95767b0d973cbb7408
+pin recorded_artifact_sha256: dfb1c4f9678193403339374ac4d1bc4ae4756b7ffef27167ede66a6a9584e2d4
+pin assurance_level: declared_unverified_provenance_pin
+pin reason: declared sha256 differs from the verified artifact sha256
+pin mismatch: True
+scientific_validity: not_evaluated
+```
+
+The mismatched pin remains unverified under `declared_unverified_provenance_pin`, with
+`provenance_pins_mismatch: 1` and no false verified claim. Do not rewrite the declared pin's
+`sha256` to match the mismatched local bytes; restore the matching copy or treat the difference
+as a separate reviewed change. `validate --strict` is not a provenance-pin policy check.
+
+FlagMark also refuses a caller-supplied digest in batch artifact input, so a reader cannot
+declare a fake match by hand. This attempt exits 2 and writes nothing:
+
+```bash
+cat > /tmp/flagmark-celeste-pin/refused-batch.json <<'EOF'
+{
+  "format": "runevidence-author-batch-v1",
+  "artifacts": [
+    {
+      "id": "ppo-evaluation-plan-copy",
+      "path": "upstream/campaign-mixed-self-distillation-ppo-eval.json",
+      "sha256": "0e1bff42d4fa6ccb7bbe0a8356d632f436ee1f28e2267d95767b0d973cbb7408"
+    }
+  ]
+}
+EOF
+flagmark experiment author-batch /tmp/flagmark-celeste-pin/experiment \
+  --file /tmp/flagmark-celeste-pin/refused-batch.json --json
+echo "batch exit: $?"
+```
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": false,
+  "error": "artifacts[0] has unknown key(s): 'sha256'",
+  "exit_code": 2
+}
+```
+
+```text
+batch exit: 2
+```
+
+Finally confirm the source files and clean fixture stayed unchanged:
+
+```bash
+sha256sum -c /tmp/flagmark-pin-source-before.sha256
+```
+
+```text
+/tmp/celeste-rl/config/campaign-mixed-self-distillation-ppo-eval.json: OK
+/tmp/flagmark-celeste/experiment/runevidence.json: OK
+```
+
+| Outcome | Local bytes and artifact | `assurance --json` pin status | Verified pins | Scientific validity |
+| --- | --- | --- | --- | --- |
+| Source absent | No local plan file; no `artifact_id` | `declared_unverified` | 1 of 9 | `not_evaluated` |
+| Present but unbound | Artifact recorded, pin has no `artifact_id` | `declared_unverified` | 1 of 9 | `not_evaluated` |
+| Mismatch | Artifact recorded, digest differs from declaration | `declared_mismatch` | 1 of 9 | `not_evaluated` |
+| Verified match | Artifact recorded, digest equals declaration | `verified_present_bytes` | 2 of 9 | `not_evaluated` |
+
+## 6. What the green result does and does not mean
 
 - FlagMark checked the copied files' bytes, the recorded values at their JSON pointers and the
   links from the three claims to their recorded results.
