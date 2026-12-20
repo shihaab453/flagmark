@@ -1,7 +1,7 @@
 # Readable GitHub Action failure and findings summary RFC
 
-Status: design proposal v1, documentation only, design-gate amendment to the
-Q05 CI verification RFC for Q09. Nothing in this document changes source,
+Status: design proposal v2, documentation only, second design-gate amendment to
+the Q05 CI verification RFC for Q09. Nothing in this document changes source,
 tests, schemas, adapters, workflows, release automation or runtime behaviour.
 It is written against `main` at
 `ac5a6c2fe98edb71920ed2fec85037403e70ad81` (FlagMark `0.2.0a2`, including the
@@ -10,10 +10,17 @@ correction). Security classification: design gate and security-adjacent,
 because the summary renders pull-request-controlled text in CI output and
 because false-green output is the main hazard. The eligible review panel is
 the same three-seat security-adjacent panel as Q05: the direct-route first
-security seat, the second security seat and the third security seat only. No
-non-security additional seat, no hosted fallback seat and no other model
-family is eligible. No implementation is authorised until that panel
-unanimously accepts this RFC.
+security seat (no fallback route), the second security seat and the third
+security seat only. No non-security additional seat, no hosted fallback seat,
+no alternate-model-family fallback seat and no other model family is eligible.
+No implementation is authorised until that panel unanimously accepts this RFC.
+Amendment history and verification are recorded in section 7.
+
+Queue order: the priority queue orders Q09 after Q08 (Action adversarial
+qualification). At this amendment Q08 is PR #364 on
+`fix/q08-action-adversarial` (head `972b2ea9`), open and not merged. Q09
+implementation waits for Q08 to be accepted and merged, or for the owner to
+record an explicit deviation; this RFC changes no Action code.
 
 ## 1. Summary and decisions
 
@@ -36,7 +43,12 @@ The proposed contract is:
 - The Action invokes the existing read-only validation command with `--json`
   once, streams the captured child output inside the existing stop-commands
   framing, and builds the summary from that same structured result. There is
-  no second validation invocation.
+  no second validation invocation. Child stdout and stderr are piped
+  separately and drained concurrently through a tee so a blocked stderr pipe
+  cannot deadlock the child; stdout is captured up to the 2097152-byte limit.
+  A failed tee write maps to error `2` and draining continues to child exit.
+  The Action log interleaving of stdout and stderr changes from today's
+  child-merged stream.
 - The canonical summary is UTF-8 Markdown with LF line endings, at most 32768
   bytes, deterministic field and row ordering, and fixed truncation markers.
 - The summary is emitted to standard output inside a fresh per-summary
@@ -52,22 +64,45 @@ The proposed contract is:
 - All strings from the validation JSON and validated input metadata are
   treated as untrusted PR data. They are NFC-normalized, control characters,
   ANSI escapes, newlines, bidi and zero-width characters are rendered as
-  visible escapes, HTML and Markdown syntax is neutralized, colon is escaped
-  so workflow-command and autolink sequences cannot form, and absolute local
-  or runner paths are redacted.
+  visible escapes, HTML and Markdown syntax is neutralized, and Markdown
+  punctuation including `:`, `@`, `[`, `]`, `*`, `_`, `~`, `#`, `!`, `|`,
+  backslash and backtick is escaped. Colon escaping blocks workflow-command
+  `::` sequences and scheme-based autolinks such as `http://` and
+  `javascript:` but does not block GFM `www.` autolinks, which need no colon.
+  The dot immediately after a case-insensitive `www` is therefore escaped as
+  `\.` so `www.example.com` and `WWW.EXAMPLE.COM` cannot form autolinks. The
+  escaping is verified with cmark-gfm, and absolute local or runner paths are
+  redacted.
 - Relative links are rendered only for paths that resolve inside the workspace
   to an existing path and pass strict relative-path checks. Absolute paths,
   schemes such as `http:`, `https:`, `javascript:` and `file:`, traversal,
-  Windows drives, UNC paths and invented source links are refused.
+  Windows drives, UNC paths and invented source links are refused. GitHub
+  rendered run pages may resolve relative hrefs against the run URL rather
+  than the repository tree, so Q09 requires a check on a hosted run; if
+  relative links are broken there, the fallback is sanitized plain relative
+  path text with no link. Trusted `blob/<commit-sha>` URLs require a separate
+  amendment and are not invented here.
 - The original CLI exit code and the Action status and exit code are shown
   separately. When they differ, for example a clean validation followed by a
   failed assurance diagnostic, the Action reports error `2` and the summary
   says it does not claim success.
 - Partial, truncated, malformed, inconsistent, unverified, cancelled or
   failed output never becomes a clean summary. Broken pipe on standard output
-  maps the Action to error `2`, updates `GITHUB_OUTPUT` to error, corrects any
-  already written step summary, and suppresses interpreter shutdown pipe noise
-  so the process exits `2` rather than a traceback or exit `120`.
+  maps the Action to error `2`, updates `GITHUB_OUTPUT` to error, appends the
+  fixed correction line to any step summary already written, and suppresses
+  interpreter shutdown pipe noise so the process exits `2` rather than a
+  traceback or exit `120`.
+- `GITHUB_OUTPUT` path safety is checked at startup before validation. An
+  invalid or unsafe path exits `2`, logs a fixed sanitized error, emits the
+  fixed error summary to stdout inside a stop-commands frame when stdout is
+  writable, and writes no step summary because runner path containment has not
+  been checked yet. Otherwise summaries are emitted first and writing the
+  three `GITHUB_OUTPUT` fields is the final write. If that write fails, the
+  outcome becomes error `2`, a fixed framed correction line is emitted on
+  stdout when writable, the same correction line is appended to any step
+  summary already written, a fixed sanitized error is logged, and the process
+  exits `2`. A clean summary is final and uncorrected only when the Action
+  exits `0` and every output and summary write succeeded.
 - The Action still exits `0` for clean, `1` for findings and `2` for every
   error or could-not-check case. Its three fixed outputs keep their existing
   values and meanings.
@@ -92,9 +127,12 @@ The launcher currently does the following:
   `version` or `source-revision` is present; `path` is non-empty, relative, no
   traversal components and no ASCII control characters. Invalid inputs fail
   with a fixed sanitized error and exit `2`.
-- Requires `GITHUB_WORKSPACE` and `RUNNER_TEMP` to be absolute paths with
-  `RUNNER_TEMP` outside the workspace. `GITHUB_OUTPUT` must be an absolute path
-  outside the workspace; otherwise the launcher exits `2`.
+- Validates `GITHUB_OUTPUT` before runtime and input checks: it must be an
+  absolute path outside the workspace. An invalid or unsafe path currently
+  logs a fixed sanitized error on standard error and exits `2` without a
+  summary. Q09 keeps the validation and adds a stdout error summary as defined
+  in section 3.1. `GITHUB_WORKSPACE` and `RUNNER_TEMP` must also be absolute
+  paths with `RUNNER_TEMP` outside the workspace.
 - Creates a fresh temporary work root under `RUNNER_TEMP` outside the
   workspace, installs FlagMark in an isolated temporary directory, resolves the
   installed console entry point from the interpreter scripts directory, checks
@@ -111,6 +149,11 @@ The launcher currently does the following:
   target]` and, for a clean experiment only, the read-only non-gating
   `[entry, "experiment", "assurance", "--", target]` diagnostic. The validation
   command currently does not pass `--json`. Workspace scope skips assurance.
+  The current launcher attaches child stderr to stdout and captures both
+  through one merged stream. Q09 deliberately separates the pipes, drains both
+  concurrently through a tee to prevent a full pipe deadlock, captures only
+  stdout up to the bounded JSON limit, and accepts that stdout/stderr
+  interleaving in the job log changes from today's child-merged stream.
 - Logs fixed bounded metadata lines for OS and Python, scope, strict flag,
   sanitized input path, requested version or source revision, installed
   version, `--version` output and the final line
@@ -118,9 +161,12 @@ The launcher currently does the following:
   Existing CLI output in the job log can contain the absolute manifest path
   under `GITHUB_WORKSPACE`; Q05 accepts that log data and forbids promoting it
   into Action outputs or a Q09 summary.
-- Writes only `exit-code`, `status` and `flagmark-version` to `GITHUB_OUTPUT`.
-  It does not read `GITHUB_STEP_SUMMARY`, does not create annotations or step
-  summaries, does not comment on pull requests and does not upload artifacts.
+- Writes only `exit-code`, `status` and `flagmark-version` to `GITHUB_OUTPUT`
+  after the current diagnostic metadata. It does not read
+  `GITHUB_STEP_SUMMARY`, does not create annotations or step summaries, does
+  not comment on pull requests and does not upload artifacts. Q09 preserves
+  the three output values and meanings, adds summaries, and defines the final
+  output and summary write ordering in section 3.1.
 - Maps validation return code `0`, `1` or `2` to status `clean`, `findings` or
   `error`; any other return code, start failure, marker failure, install
   failure, version mismatch or assurance nonzero exit maps to error `2`.
@@ -222,9 +268,10 @@ these rules, which this amendment preserves and extends:
   path from the CLI contract; Q09 must not copy it into the summary.
 - Sanitize untrusted claim IDs, result IDs, paths and messages before any
   Markdown or HTML rendering: strip or escape control characters and ANSI,
-  neutralize workflow-command lines, escape Markdown and HTML, refuse
-  untrusted `javascript:` and `http:` link targets, and make relative paths
-  safe links only inside the known workspace layout.
+  neutralize workflow-command lines, escape Markdown and HTML, escape the dot
+  after case-insensitive `www` to block GFM autolinks, refuse untrusted
+  `javascript:`, `http:` and `www.` link targets, and make relative paths safe
+  links only inside the known workspace layout.
 - Never turn partial, cancelled, unverified or failed output into a success
   summary. Show the original CLI exit code, distinguish findings `1` from
   error `2`, and cap rows and bytes.
@@ -285,25 +332,53 @@ to both surfaces:
 
 Order in the launcher is fixed:
 
-1. Log the existing fixed metadata lines and run the validation and assurance
-   children inside their stop-commands frames.
-2. Validate the structured validation result and compute the final Action
+1. Check runtime, inputs, workspace paths and the `GITHUB_OUTPUT` path at
+   startup. If `GITHUB_OUTPUT` is missing, relative, inside the workspace or
+   otherwise unsafe, log the fixed sanitized error
+   `GITHUB_OUTPUT must be an absolute path outside GITHUB_WORKSPACE; exit code 2.`,
+   emit the fixed canonical error summary to standard output inside its
+   stop-commands frame when stdout is writable, skip the step summary because
+   runner path containment has not been checked yet, and exit `2` without
+   validation or install.
+2. Log the existing fixed metadata lines and run the validation and assurance
+   children inside their stop-commands frames. Validation child stdout and
+   stderr are piped separately and drained concurrently through a tee so a
+   full stderr pipe cannot block the child; stdout is captured up to 2097152
+   bytes. A failed tee write maps the outcome to error `2` and draining
+   continues to child exit. For an experiment, if validation exits `0`, the
+   assurance diagnostic runs before the captured JSON is verified, so a
+   partial-output case honestly records that assurance completed. Workspace
+   scope skips assurance.
+3. Validate the structured validation result and compute the candidate Action
    outcome. If a clean validation result cannot be verified as complete and
-   consistent, the outcome becomes error `2` before any summary is written.
-3. Build the canonical summary for the final outcome.
-4. If `GITHUB_STEP_SUMMARY` is set, validate and append the summary. If that
-   write is refused or fails, set the outcome to error `2`, log a fixed
-   sanitized error on standard error, skip the step summary write and rebuild
-   the summary for the error outcome so the stdout summary does not claim
-   success.
-5. Emit the canonical summary to standard output inside its stop-commands
-   frame. If this write fails, set the outcome to error `2`, suppress further
-   standard output safely, and if a non-error step summary was already written
-   attempt to append the fixed correction line from section 3.5.
-6. Emit the existing final metadata line. If that write fails, apply the same
-   error outcome, safe stdout suppression and step summary correction.
-7. Write the existing three fields to `GITHUB_OUTPUT`. A write failure keeps
-   the existing error `2` behaviour. Return the final Action exit code.
+   consistent, or the captured JSON exceeds the 2097152-byte limit, the
+   candidate outcome becomes error `2` before any summary is written. The
+   capture-limit reason is fixed and distinct from malformed JSON. The
+   original CLI exit code remains recorded in metadata.
+4. Build the canonical summary for the candidate outcome.
+5. If `GITHUB_STEP_SUMMARY` is set, validate its path and size reserve and
+   append the candidate summary. If that write is refused or fails, set the
+   outcome to error `2`, log a fixed sanitized error on standard error, skip
+   the step summary write (attempting the fixed correction line only if bytes
+   might already have been written), and rebuild the summary for the error
+   outcome so the stdout summary does not claim success.
+6. Emit the canonical summary to standard output inside its fresh
+   per-summary stop-commands frame. If this write fails, set the outcome to
+   error `2`, log a fixed sanitized error, suppress and redirect standard
+   output safely, and if a non-error step summary was already written append
+   the fixed correction line from section 3.5.
+7. Emit the existing final metadata line. If that write fails, apply the same
+   error outcome, safe stdout suppression and step summary correction, and
+   write error values rather than clean values in the output step.
+8. Write the existing three fields to `GITHUB_OUTPUT` for the final outcome.
+   This is the final write. If it fails, set the outcome to error `2`, log the
+   fixed sanitized error `Could not write GITHUB_OUTPUT; exit code 2.`, emit
+   the fixed framed correction line on standard output when stdout is
+   writable, append the same correction line to any step summary already
+   written, and return `2`. No clean output is committed on a failed write.
+9. Return the final Action exit code. A clean summary is final and uncorrected,
+   and clean output values are reported, only when the Action exits `0` and
+   every `GITHUB_OUTPUT`, step-summary and stdout write succeeded.
 
 The summary is emitted for these terminal outcomes:
 
@@ -315,9 +390,12 @@ The summary is emitted for these terminal outcomes:
 | Corrupt or unreadable present workspace member manifest | `1` | `findings`, `1` | Members table with sanitized load error and affected claims; still findings, not could-not-check |
 | Assurance diagnostic nonzero exit after clean validation | `0` | `error`, `2` | Error summary with validation CLI exit `0`, assurance failure reason and no success claim |
 | Input, platform, install, version or entry-point failure | not run | `error`, `2` | Error summary with fixed failure reason and `not run`; no clean claim |
-| Malformed, truncated, missing or inconsistent validation JSON | any | `error`, `2` | Error summary naming the original CLI exit and fixed parse or consistency reason; no findings claim and no success claim |
+| Startup invalid or unsafe `GITHUB_OUTPUT` path | not run | `error`, `2` | Fixed error summary on stdout inside its stop-commands frame when writable; step summary skipped because path containment is not yet checked; no validation, no install and no clean claim |
+| Step summary path set but unsafe, unwritable or over the ceiling | unchanged | `error`, `2` | Step summary skipped, fixed sanitized error logged, stdout carries the rebuilt error summary and outputs record error `2` |
+| Malformed, truncated, missing or inconsistent validation JSON | any | `error`, `2` | Error summary naming the original CLI exit and fixed parse, capture-limit or consistency reason; no findings claim and no success claim. A CLI exit `1` becomes Action error `2` when JSON exceeds 2097152 bytes or fails consistency. |
 | Cancellation, timeout, killed launcher or killed child | non-zero or cancelled | error `2` if the launcher regains control; otherwise cancelled or failed job | Never green. No summary is guaranteed after an external kill; if the launcher handles the unexpected child return or signal it emits an error summary. A partially written summary never changes the job result to green. |
-| Broken pipe or closed stdout reader | unchanged | `error`, `2` | Outcome becomes error `2`, `GITHUB_OUTPUT` records `exit-code=2` and `status=error`, any written non-error step summary is corrected, and stdout is redirected to the null device so Python shutdown does not override the exit code. |
+| Broken pipe or closed stdout reader | unchanged | `error`, `2` | Outcome becomes error `2`, `GITHUB_OUTPUT` records `exit-code=2` and `status=error`, any written step summary is corrected with the fixed correction line, and stdout is redirected to the null device so Python shutdown does not override the exit code. |
+| `GITHUB_OUTPUT` write failure after summaries were written | unchanged | `error`, `2` | Fixed framed correction line on stdout when writable, fixed correction line appended to any previously written step summary, fixed sanitized error logged, no clean summary left uncorrected, no clean output committed, exit `2` |
 
 The Action still writes only the existing `exit-code`, `status` and
 `flagmark-version` outputs. The summary is not a new Action output, not a
@@ -337,9 +415,14 @@ writing:
   both outside `GITHUB_WORKSPACE`, using the same containment helper as
   `GITHUB_OUTPUT` and `RUNNER_TEMP`.
 - The target is not a symbolic link. If it exists it is a regular file.
-- Existing file size plus the canonical summary byte length is at most
-  1048576 bytes, the per-step summary ceiling used by this design. The
-  summary itself is already capped at 32768 bytes.
+- Existing file size plus the canonical summary byte length plus a 256-byte
+  correction reserve is at most 1048576 bytes, the per-step summary ceiling
+  used by this design. The summary itself is already capped at 32768 bytes.
+  The 256-byte reserve keeps room for the fixed 112-byte correction line
+  (including its trailing LF) so a later summary or output failure can still
+  append the correction even when the summary ends near the ceiling. Tests
+  pin the boundary: a file within the reserve passes and one byte over fails
+  closed.
 - The file is opened in append mode with UTF-8 encoding and LF newlines. On
   POSIX the open uses `O_APPEND`, `O_CREAT`, `O_WRONLY` and `O_NOFOLLOW` where
   available; on Windows the launcher checks `lstat` and regular-file state
@@ -349,9 +432,14 @@ writing:
 If `GITHUB_STEP_SUMMARY` is set but any check fails, or the append fails, the
 launcher refuses to write the file, logs a fixed sanitized error such as
 `Could not write the Action step summary; exit code 2.` on standard error,
-maps the outcome to error `2` and status `error`, skips the step summary and
-emits the stdout error summary. It never writes inside the workspace to
-recover and never silently drops a requested runner summary while reporting
+maps the outcome to error `2` and status `error`, skips the step summary,
+rebuilds the stdout error summary and writes error values to `GITHUB_OUTPUT`.
+If bytes might already have been appended before the failure, it attempts to
+append the fixed correction line; a failed correction append is logged and
+still exits `2`. This is the accepted fail-closed policy for a set-but-unsafe
+or unwritable `GITHUB_STEP_SUMMARY`: the Action does not degrade to a warning
+while keeping a clean validation result. It never writes inside the workspace
+to recover and never silently drops a requested runner summary while reporting
 clean. The runner file is a runner-provided file outside the checkout; it
 requires no GitHub token permission, no secret and no new workflow
 permission. The Action still makes no repository writes, no PR comments, no
@@ -359,18 +447,24 @@ annotations, no uploads and no API calls.
 
 If the runner path variables are invalid before a workspace root is
 available, for example an unsupported platform failure before runner path
-validation, the step summary is skipped with the same fixed error log and the
-stdout error summary is still emitted when stdout is writable. The Action
-never writes to a path whose containment could not be checked.
+validation, or a startup invalid or unsafe `GITHUB_OUTPUT` path, the step
+summary is skipped with the same fixed error log and the stdout error summary
+is still emitted when stdout is writable. The Action never writes to a path
+whose containment could not be checked.
 
 ### 3.3 Exact Markdown template and ordering
 
 The canonical summary has this fixed order: metadata lines, `## Result`,
-optional `## Failure`, optional `## Workspace members`, `## Findings`,
-`## Affected claims`, and the optional truncation marker line. There are no
-blank lines inside a table, no trailing spaces, no tabs and no CR characters.
-Every untrusted value passes through the sanitizer in section 3.4 before it
-appears in a template slot.
+optional `## Failure`, optional `## Workspace members`, optional
+`## Findings`, optional `## Affected claims`, and the optional truncation
+marker line. `## Workspace members` appears only for parsed workspace
+results. `## Findings` and `## Affected claims` appear only for parsed
+experiment or workspace validation results; they are omitted for usage
+errors, `rungraph-error` envelopes, malformed or partial JSON, startup
+failures and other validation-not-run outcomes. There are no blank lines
+inside a table, no trailing spaces, no tabs and no CR characters. Every
+untrusted value passes through the sanitizer in section 3.4 before it appears
+in a template slot.
 
 Metadata lines are fixed, one per line, in this order:
 
@@ -439,9 +533,10 @@ For parsed experiment and workspace results, `## Findings` is either
 `No findings.` or a table. Experiment columns are
 `| Severity | Code | Subject | Path | Message | Hint |`. Workspace columns add
 `Member` first:
-`| Member | Severity | Code | Subject | Path | Message | Hint |`. Findings
-keep CLI JSON order, and workspace findings keep member order then finding
-order. `Severity` is one of `error`, `warning` or `info`; `Code` is the
+`| Member | Severity | Code | Subject | Path | Message | Hint |`. Workspace
+findings normally omit `hint` in the current JSON shape and render `none` for
+that cell. Findings keep CLI JSON order, and workspace findings keep member
+order then finding order. `Severity` is one of `error`, `warning` or `info`; `Code` is the
 sanitized finding code; `Subject` is the sanitized CLI subject ID or `none`;
 `Path` is the relative path renderer; `Message` and `Hint` are sanitized,
 redacted and bounded, with `none` for a null hint. `Subject` carries the
@@ -490,9 +585,18 @@ sanitizer:
      cannot form.
    - Prefix `\`, `|`, `[`, `]`, backtick, `*`, `_`, `~`, `:`, `@`, `#` and `!`
      with a backslash. This escapes Markdown emphasis, code, links, images,
-     headings, table separators and mention syntax. Escaping colon prevents
-     both workflow-command `::` sequences and `http://` or `javascript:`
-     autolinks from forming in raw text.
+     headings, table separators and mention syntax. Escaping colon and `@`
+     blocks workflow-command `::` sequences, scheme-based autolinks such as
+     `http://`, `https://` and `javascript:`, and email-like mentions, but it
+     is not sufficient for GFM `www.` autolinks because those need no colon.
+     In addition, when the character is `.` and the three raw normalized
+     characters immediately before it are `www` in any letter case, render
+     `\.` instead of `.`. This prevents `www.example.com` and
+     `WWW.EXAMPLE.COM` from becoming autolinks while leaving ordinary
+     sentence periods readable. A cmark-gfm probe confirmed that
+     `www.example.com` autolinks, while `www\.example.com`,
+     `WWW\.example.com` and `http\://example.invalid/path` render as plain
+     text.
    - Keep printable Unicode letters, digits, spaces and ordinary punctuation.
 3. Append `...` when the raw field was truncated.
 
@@ -520,6 +624,15 @@ Path rendering is separate from text sanitization:
   fragments, spaces, parentheses and absolute spellings. Missing paths and
   refused paths render as sanitized plain text with no link. No link is ever
   built from a claim source field or from an invented source path.
+- Limitation and hosted check: GitHub rendered run pages may resolve a
+  relative Markdown href against the run page URL rather than the repository
+  tree, so a relative link that works in local Markdown preview may 404 on a
+  hosted run. Q09 must be checked on a hosted run before claiming relative
+  links work on the run page. If that check shows broken relative links, the
+  documented fallback is to render the sanitized relative path as plain text
+  with no link; no absolute, repository-relative `blob` or guessed remote URL
+  is substituted. Trusted `blob/<commit-sha>` links need a separate amendment
+  that defines the trusted commit source and are not synthesized by Q09.
 
 Absolute local and runner paths in free text are redacted before text
 escaping:
@@ -530,13 +643,16 @@ escaping:
   relevant.
 - Replace any absolute finding path value outside the workspace with
   `<redacted-path>` in messages and hints.
-- Replace path-like tokens that start with common local or system prefixes
-  such as `/home/`, `/Users/`, `/tmp/`, `/var/`, `/private/`, `/opt/`,
-  `/mnt/`, `/workspace/`, `/github/`, `/runner/`, `/builds/`, `/root/`,
-  `/etc/`, `/usr/`, `/srv/` or `/data/`, Windows drive or UNC spellings, and
-  POSIX tokens with three or more path components, with `<absolute-path>`.
-  Two-component JSON Pointer locators such as `/eval/accuracy` remain
-  readable. The finding `path` field is always handled structurally and never
+- Replace path-like tokens that start with named local or system prefixes such
+  as `/home/`, `/Users/`, `/tmp/`, `/var/`, `/private/`, `/opt/`, `/mnt/`,
+  `/workspace/`, `/github/`, `/runner/`, `/builds/`, `/root/`, `/etc/`,
+  `/usr/`, `/srv/` or `/data/`, Windows drive or UNC spellings, with
+  `<absolute-path>`. Do not redact arbitrary slash-rooted POSIX tokens merely
+  because they have three or more components: JSON Pointer locators such as
+  `/eval/accuracy` and `/metrics/test/accuracy` remain readable and useful for
+  locating the source data unless they start with one of the named local or
+  system prefixes or resolve under `GITHUB_WORKSPACE` or the runner temporary
+  roots. The finding `path` field is always handled structurally and never
   printed as an absolute path.
 - Existing CLI job logs may still show the absolute manifest path from the CLI
   contract. The summary does not copy that log text; it parses JSON and
@@ -562,32 +678,81 @@ Row and size constants:
 | Workspace member rows | 25 |
 | Affected claim rows | 25 |
 | Summary bytes | 32768 UTF-8 bytes |
-| Step summary file append ceiling | 1048576 bytes total |
+| Step summary file append ceiling | 1048576 bytes total including the 256-byte correction reserve |
+| Step summary correction reserve | 256 bytes |
 | Validation JSON capture buffer | 2097152 bytes of stdout; full output still streams to the job log |
 
-The launcher streams the validation child's stdout and stderr to the job log
-inside the stop-commands frame while keeping at most the first 2097152 bytes
-of stdout for JSON parsing. If the stdout buffer exceeds that cap, the child
-is still drained to completion so it cannot block, the log still receives the
-stream, and the parser marks the result truncated. A truncated, malformed,
-missing or inconsistent JSON result maps the Action to error `2` with a fixed
-parse or consistency reason, regardless of the CLI return code; the summary
-shows the original CLI exit code and never claims clean.
+The launcher pipes the validation child's stdout and stderr separately and
+tees both concurrently to the job log inside the stop-commands frame while
+keeping at most the first 2097152 bytes of stdout for JSON parsing.
+Concurrent drain loops read both pipes independently so neither a full stderr
+pipe nor a full stdout pipe can deadlock the child. If the stdout buffer
+exceeds the cap, both pipes are still drained to child exit and the log still
+receives the stream; the parser marks the capture limit with the fixed reason
+`Validation JSON exceeded the 2097152 byte capture limit.` That reason is
+distinct from malformed JSON (`Validation output was not complete JSON.`) and
+from shape or consistency failure (`Validation JSON was missing required
+fields, inconsistent, or had an unexpected format.`). If a tee write to the
+launcher output fails, the output failure maps the Action outcome to error
+`2`; the tee stops writing safely but keeps draining both child pipes and
+waiting for the child so a closed consumer cannot hang the Action. Because
+separate pipes are drained concurrently rather than merged by the child,
+stdout and stderr relative interleaving in the job log changes from today's
+merged stream; this is an accepted log compatibility change. A capture-limit,
+truncated, malformed, missing or inconsistent JSON result maps the Action to
+error `2` with a fixed reason, regardless of the CLI return code; the summary
+shows the original CLI exit code and never claims clean. A CLI exit `1` whose
+JSON exceeds 2097152 bytes or fails consistency deliberately becomes Action
+exit `2`.
 
 Structured validation rules are strict. For experiment scope the JSON must be
-an object with `manifest` string, `ok` boolean equal to `exit_code == 0`,
-`exit_code` equal to the child return code, `counts` with non-negative integer
-`error`, `warning` and `info` matching the finding severities, and a
-`findings` list whose entries have non-empty string `code`, severity in
-`error`, `warning` or `info`, string `message`, and string or null `subject`,
-`path` and `hint`. For workspace scope the JSON must be either
-`rungraph-validate` with `exit_code` equal to the child return code, `members`
-with `id`, `path`, `load_error`, `counts` and `findings` whose entries have
-non-empty string `code`, severity in `error`, `warning` or `info`, string
-`message`, and string or null `subject` and `path` with `hint` optional or
-absent, plus `claims` with string `id` and list of string `labels`, and an
-`impact` list, or `rungraph-error` with `exit_code: 2`, string `error` code
-and string `error` message. Any other shape is a parse failure.
+an object with string `manifest`, boolean `ok` equal to `exit_code == 0`,
+`exit_code` equal to the child return code in `0`, `1` or `2`, `counts` with
+non-negative integer `error`, `warning` and `info` equal to the finding
+severity counts, and a `findings` list whose entries have non-empty string
+`code`, severity in `error`, `warning` or `info`, string `message`, and
+string or null `subject`, `path` and `hint`. In addition:
+
+- experiment exit `0` requires `counts.error == 0`, and when `strict` is
+  true it also requires `counts.warning == 0`;
+- experiment exit `1` requires `counts.error > 0` or (`strict` is true and
+  `counts.warning > 0`);
+- experiment exit `2` keeps `ok` false and counts consistent with findings.
+
+For workspace scope the JSON must be either `rungraph-validate` or
+`rungraph-error`.
+
+- `rungraph-validate` requires `version` equal to `0.1`, `exit_code` equal to
+  the child return code in `0` or `1`, and lists `members`, `claims` and
+  `impact`.
+- Each member requires a unique non-empty string `id`, string `path`, string
+  or null `schema_version`, non-empty string or null `load_error`, `counts`
+  containing exactly non-negative integers `error` and `warning` matching the
+  member `error` and `warning` finding counts, and `findings` entries with
+  non-empty string `code`, severity in `error`, `warning` or `info`, string
+  `message`, string or null `subject` and `path`, and optional string or null
+  `hint`. Member counts cover only `error` and `warning`; an `info` finding is
+  permitted without a member count. A member with non-null `load_error` has
+  zero error and warning counts and no error or warning findings.
+- Workspace exit `0` requires no member `load_error`, total error count `0`
+  and, when `strict` is true, total warning count `0`. Workspace exit `1`
+  requires at least one of: a member error count, a member `load_error`, a
+  strict warning count, or a claim with a non-supported label. This explicitly
+  allows workspace exit `1` with zero findings when a member `load_error` or
+  unsupported claim is present, and rejects exit `1` with zero counts, no
+  load error and only supported claims.
+- Each claim requires a unique non-empty string `id`, string or null `member`,
+  string `text`, a `labels` list of unique non-empty strings drawn from
+  `unresolved`, `contradiction-recorded`, `at-risk`, `supported` and
+  `uncited`, and string `label` equal to the highest-precedence label present
+  in that order, or `uncited` when `labels` is empty.
+- Each impact item requires string `member` naming a member id, non-empty
+  string `subject`, `node` and `code`, and a `claims` list of unique strings
+  naming existing claim ids.
+- `rungraph-error` requires `exit_code: 2`, an `error` object with non-empty
+  string `code` and string `message`, and the matching child return code `2`.
+
+Any other shape is a parse failure.
 
 Row limits are applied in deterministic order. If the summary exceeds 32768
 bytes after row caps, the builder drops one trailing finding row at a time
@@ -611,35 +776,66 @@ Failure and broken-pipe discipline:
   guaranteed.
 - On stdout broken pipe or closed reader, the launcher catches the
   `OSError`/`BrokenPipeError`, sets the outcome to error `2` and status
-  `error`, writes `exit-code=2`, `status=error` to `GITHUB_OUTPUT`, and
+  `error`, writes `exit-code=2` and `status=error` to `GITHUB_OUTPUT`, and
   redirects standard output to the null device with `os.dup2` plus a new
   `sys.stdout` before returning so interpreter shutdown does not print an
   ignored `BrokenPipeError` or change the exit code to `120`. If a step
   summary was already written for a non-error outcome, the launcher appends
   the exact correction line
-  `_Correction: Action output failed while writing the summary; final Action status is error (exit 2)._`.
+  `_Correction: Action output failed while writing the summary or outputs; final Action status is error (exit 2)._`.
   If the correction append also fails, the process still exits `2` and
   `GITHUB_OUTPUT` still records error.
-- A `GITHUB_OUTPUT` write failure keeps the existing error `2` return. A
-  `GITHUB_STEP_SUMMARY` refusal or failure maps to error `2` as described in
-  section 3.2. No output failure can leave a clean Action exit or a clean
-  `status` output.
+- Startup `GITHUB_OUTPUT` validation fails closed before validation or any
+  step summary: a missing, relative, workspace-contained or otherwise unsafe
+  path logs the fixed sanitized error
+  `GITHUB_OUTPUT must be an absolute path outside GITHUB_WORKSPACE; exit code 2.`
+  and emits the canonical error summary to stdout inside its stop-commands
+  frame when stdout is writable. The step summary is skipped because runner
+  path containment has not been checked. Nothing is validated or installed,
+  `Scope`, `Path` and `Strict` are `not validated`, and the process exits `2`.
+- After the startup path check succeeds, summaries are emitted before the
+  final `GITHUB_OUTPUT` write. If the final `GITHUB_OUTPUT` write fails, the
+  outcome becomes error `2` and status `error`, the fixed sanitized error
+  `Could not write GITHUB_OUTPUT; exit code 2.` is logged, the fixed framed
+  correction line is emitted on stdout when stdout is writable, and the same
+  correction line is appended to any step summary already written. This is
+  the same correction line used for broken pipe and summary write failures.
+  If the write fails after a clean or findings summary was emitted, the
+  correction marks the final error status; no clean summary remains
+  uncorrected and no clean output is committed. Any later attempt to append
+  error output fields that also fails follows the same correction and log
+  rule and still exits `2`.
+- A `GITHUB_STEP_SUMMARY` refusal or failure maps to error `2` as described in
+  section 3.2, rebuilds the stdout error summary, and writes error output
+  fields. A failure to write final output fields after that still logs,
+  corrects any writable surface and exits `2`. A clean summary is final and
+  uncorrected only when the Action exits `0` and every `GITHUB_OUTPUT`, step
+  summary and stdout write succeeded. No output write failure can leave a
+  clean Action exit or a clean `status` output.
 
 ## 4. Design-only prototype and golden summaries
 
 A disposable prototype under the working directory, not tracked in the
 repository, parsed actual `flagmark ... validate --strict --json` output from
 disposable copies of `examples/generic-experiment` and
-`examples/workspace-study`. The changed baseline metric copy changes
-`runs/baseline/metrics.json` `accuracy` from `0.5` to `0.4`, so only
-`claim-tuning-helps` is affected and `claim-tuned-perfect` stays supported.
-The missing manifest copy removes `runevidence.json`; the corrupt workspace
-copy replaces `tuned/runevidence.json` with invalid JSON; the invalid
-workspace copy replaces `rungraph.json` with invalid JSON. A synthetic tricky
-fixture injects Markdown, HTML, ANSI, control, newline, bidi, zero-width,
-Unicode, long ID and long path strings, and a truncation fixture injects 60
-long findings. The prototype also simulated closed stdout and step summary
-path checks. No repository file was modified by the prototype.
+`examples/workspace-study`. The amended prototype includes the case-insensitive
+`www.` dot escape, named-prefix redaction that preserves generic JSON Pointer
+locators, the tightened experiment, workspace, member, claim and impact
+consistency rules, and the startup `GITHUB_OUTPUT` refusal case. The changed
+baseline metric copy changes `runs/baseline/metrics.json` `accuracy` from
+`0.5` to `0.4`, so only `claim-tuning-helps` is affected and
+`claim-tuned-perfect` stays supported. The missing manifest copy removes
+`runevidence.json`; the corrupt workspace copy replaces
+`tuned/runevidence.json` with invalid JSON; the invalid workspace copy
+replaces `rungraph.json` with invalid JSON. A synthetic tricky fixture injects
+Markdown, HTML, ANSI, control, newline, bidi, zero-width, `www.` autolink
+spellings, a multi-component JSON Pointer locator, stable BMP Unicode, long ID
+and long path strings, and a truncation fixture injects 60 long findings. The
+prototype also simulated closed stdout, startup invalid `GITHUB_OUTPUT`, a
+failed `GITHUB_OUTPUT` write after summary emission, and step summary path
+checks. No repository file was modified by the prototype. A cmark-gfm render
+probe over the tricky golden confirmed that only the intended relative link
+renders as a link and no `www.`, `http` or `javascript:` autolink forms.
 
 Observed CLI and summary records, with commands expressed relative to the
 disposable workspace:
@@ -652,17 +848,21 @@ disposable workspace:
 | Corrupt workspace member | `flagmark workspace validate --strict --json -- fixtures/corrupt-member-workspace` | `1` | `1166` | `06913d309a730a987116a3a08c625dc1b0d421afd74c4e24fba81cb9ee5b3652` |
 | Invalid workspace document | `flagmark workspace validate --strict --json -- fixtures/invalid-workspace` | `2` | `521` | `bdb8c9403df6f5c42ce166ff8ebd0a2390261bc62cf0d50f523dd13f5a697714` |
 | Action usage error | not run | not run | `442` | `0a9d0eb476038352971d067777e11848aec9d9f5a1246b04adb2e272a84296e6` |
+| Startup invalid `GITHUB_OUTPUT` path | not run | not run | `462` | `075b28968fb92f9493278399b176e20d7929902bf22c1f344a4d2ef37468fb8b` |
 | Assurance failure after clean validate | validation `0`, assurance nonzero | `0` validation, Action `2` | `525` | `6f4e925e92d508fbcd764261bd4c38229708da9fc8b6c281b9fdc5db8133f7d7` |
 | Partial validation JSON | truncated JSON after CLI `0` | `0` CLI, Action `2` | `495` | `b0057926cea1aa2278d718e9eeda2ce783aee23787c7d5914225d3a5ab8cf856` |
-| Tricky strings | synthetic JSON from existing schema | `1` | `1988` | `8584fd004bfcf1d505d4eb9bd6c04dfec5ef3643f1271bd32174da14d67f3310` |
+| Tricky strings | synthetic JSON from existing schema | `1` | `2069` | `f8dccc908f37c47e156abbce2f99bdd3864e54df70f24e4e4c29167d14037459` |
 | Truncation, long fields | 60 long findings | `1` | `32373` | `169b0c756e499d230de9efcce051d8d557416da3c8896abe85244509c02e7eef` |
 | Truncation, compact | 55 short findings | `1` | `11962` | `f23dc3f9ae3f9da6f826278db6b1670e45b3131dc9ecec96db1aefcf670bc61e` |
 | Clean workspace | `flagmark workspace validate --strict --json -- fixtures/clean-workspace` | `0` | `800` | `247edb3760d34ec2c24136122413a73f6467142ddbb5e7fdaf22252aa11b3ecd` |
 
 All golden summaries were checked to contain no `/tmp`, home, drive or UNC
-absolute path from the disposable run. The command stdout hashes for the six
-real fixture commands are recorded in the local prototype evidence record;
-they are not part of the public contract.
+absolute path from the disposable run. Golden tests use ASCII plus long-stable
+BMP Unicode (`é` and `测试`) and visible escapes for controls and invisible
+characters; they avoid emoji and newer Unicode code points whose width or
+printability could vary with the Python Unicode database version. The command
+stdout hashes for the six real fixture commands are recorded in the local
+prototype evidence record; they are not part of the public contract.
 
 ### 4.1 Clean experiment golden summary
 
@@ -878,7 +1078,11 @@ No findings.
 None.
 ```
 
-Partial JSON after CLI exit `0` maps to Action error `2`, not a clean summary:
+Partial JSON after CLI exit `0` maps to Action error `2`, not a clean summary.
+The experiment assurance diagnostic runs after validation returns `0` and
+before the captured JSON is verified, so this golden honestly shows
+`Assurance diagnostic: completed (non-gating)` even though JSON verification
+then fails the Action:
 
 ```markdown
 # FlagMark verification summary
@@ -904,9 +1108,12 @@ Validation output was not complete JSON.
 
 The tricky summary injects HTML, Markdown link syntax, ANSI escapes, a newline,
 workflow-command text, a mention, bidi and zero-width controls, a control byte,
-Unicode, emoji, a long ID, a long path and absolute path tokens. The rendered
-bytes preserve the normal Unicode text and link encoding while neutralizing
-all syntax and redacting absolute paths:
+stable BMP Unicode, a long ID, a long path, `www.` autolink spellings in two
+letter cases, a multi-component JSON Pointer locator, and absolute path
+tokens. The rendered bytes preserve the normal Unicode text and link encoding
+while neutralizing all syntax, escaping the dot after `www` as `\.`,
+preserving `/metrics/test/accuracy` as a readable locator and redacting named
+absolute paths:
 
 ```markdown
 # FlagMark verification summary
@@ -927,9 +1134,9 @@ Validation exited 1 with evidence findings or strict warnings. Changed evidence 
 
 | Severity | Code | Subject | Path | Message | Hint |
 | --- | --- | --- | --- | --- | --- |
-| error | hash-mismatch | artifact-&lt;img src=x onerror=alert(1)&gt;\|\@user\:\`x\` | [fixtures/tricky/runs/é 测试/metrics.json](fixtures/tricky/runs/%C3%A9%20%E6%B5%8B%E8%AF%95/metrics.json) | Artifact 'bad\|id' changed\: &lt;script&gt;alert(1)&lt;/script&gt; \[link\](javascript\:alert(1)) \:\:error\:\: \x1b\[31mred\x1b\[0m line1\x0aline2 \@user \`code\` \*em\* \_u\_ \~s\~ \#h | Hint with \| pipe and \[brackets\] and http\://example.invalid/path and \\ backslash |
-| error | result-value-mismatch | rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr... | fixtures/tricky/runs/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long... | Result records 1.0 but /eval/accuracy contains 0.75; absolute &lt;absolute-path&gt; and &lt;absolute-path&gt; and &lt;absolute-path&gt; | none |
-| error | claim-at-risk | claim-\u202eid-\u200b-\x07 | none | Claim 'claim-\u202eid' rests on changed evidence | Claim\: 'مرحبا 世界 😀 \| &lt;b&gt;x&lt;/b&gt; \[y\](https\://evil.invalid)' |
+| error | hash-mismatch | artifact-&lt;img src=x onerror=alert(1)&gt;\|\@user\:\`x\` | [fixtures/tricky/runs/é 测试/metrics.json](fixtures/tricky/runs/%C3%A9%20%E6%B5%8B%E8%AF%95/metrics.json) | Artifact 'bad\|id' changed\: &lt;script&gt;alert(1)&lt;/script&gt; \[link\](javascript\:alert(1)) \:\:error\:\: \x1b\[31mred\x1b\[0m line1\x0aline2 \@user \`code\` \*em\* \_u\_ \~s\~ \#h www\.example.invalid/path WWW\.EXAMPLE.INVALID | Hint with \| pipe and \[brackets\] and http\://example.invalid/path and \\ backslash |
+| error | result-value-mismatch | rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr... | fixtures/tricky/runs/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long/long... | Result records 1.0 but /eval/accuracy contains 0.75; /metrics/test/accuracy locator stays readable; absolute &lt;absolute-path&gt; and &lt;absolute-path&gt; and &lt;absolute-path&gt; | none |
+| error | claim-at-risk | claim-\u202eid-\u200b-\x07 | none | Claim 'claim-\u202eid' rests on changed evidence | Claim\: 'é 测试 \| &lt;b&gt;x&lt;/b&gt; \[y\](https\://evil.invalid)' |
 
 ## Affected claims
 
@@ -1034,19 +1241,67 @@ None.
 _Summary truncated: omitted 5 finding(s); see the job log for the complete output._
 ```
 
-### 4.10 Broken-pipe and step-summary prototype evidence
+### 4.10 Broken-pipe, output-failure and step-summary prototype evidence
 
 A disposable emitter prototype wrote the summary inside a stop-commands frame,
-appended to `GITHUB_STEP_SUMMARY` and simulated a closed stdout reader. The
-observed results were:
+appended to `GITHUB_STEP_SUMMARY`, simulated a closed stdout reader, simulated
+a startup invalid `GITHUB_OUTPUT` path, and simulated a failed final
+`GITHUB_OUTPUT` write after summaries were emitted. The observed results were:
 
 | Probe | Exit | Observed result |
 | --- | --- | --- |
+| Normal clean validation | `0` | Step summary is the exact `500` byte clean summary; stdout summary is stop-commands framed; `GITHUB_OUTPUT` records clean values |
+| Startup invalid `GITHUB_OUTPUT` path | `2` | No validation or install; stdout carries the framed `462` byte error summary; no step summary is written; fixed sanitized error is logged; no output file is written |
 | Closed stdout on clean validation | `2` | `GITHUB_OUTPUT` records `exit-code=2` and `status=error`; step summary ends with the exact correction line; no traceback and no shutdown exit `120` |
 | Closed stdout on findings validation | `2` | Same error mapping; a failed findings check never becomes green |
 | Closed stdout on missing manifest | `2` | Same error mapping; error remains error |
 | `GITHUB_STEP_SUMMARY` inside the workspace | `2` | File not created; `GITHUB_OUTPUT` error; stdout carries the error summary |
-| Normal step summary append | `1` | Step summary is the exact `1608` byte changed-metric summary; stdout summary is stop-commands framed and ends with the resume marker |
+| `GITHUB_OUTPUT` write failure after clean summary | `2` | Stdout carries the framed clean summary followed by the fixed framed correction line; step summary ends with the exact correction line; fixed sanitized error is logged; no clean output is committed |
+| Normal step summary append on changed metric | `1` | Step summary is the exact `1608` byte changed-metric summary; stdout summary is stop-commands framed and ends with the resume marker |
+
+### 4.11 Startup `GITHUB_OUTPUT` path and output-failure correction golden
+
+A startup invalid or unsafe `GITHUB_OUTPUT` path emits this exact canonical
+error summary to stdout inside its stop-commands frame when stdout is writable
+(`462` bytes, SHA-256
+`075b28968fb92f9493278399b176e20d7929902bf22c1f344a4d2ef37468fb8b`) and
+writes no step summary:
+
+```markdown
+# FlagMark verification summary
+
+- Action status: error (exit code 2)
+- Validation CLI exit code: not run
+- Scope: not validated
+- Path: not validated
+- Strict: not validated
+- FlagMark version: not installed
+- Assurance diagnostic: not run
+
+## Result
+
+The Action could not run validation (error exit 2). No clean result is claimed. Scientific validity: not evaluated.
+
+## Failure
+
+GITHUB\_OUTPUT must be an absolute path outside GITHUB\_WORKSPACE; exit code 2.
+```
+
+If the final `GITHUB_OUTPUT` write fails after a summary was emitted, the
+fixed correction line is exactly:
+
+```text
+_Correction: Action output failed while writing the summary or outputs; final Action status is error (exit 2)._
+```
+
+Its UTF-8 bytes including the trailing LF are `112` bytes with SHA-256
+`efbf171ad5ea60812cc0c513d657dcbef0d47fefa75644bb741513b1cedcd2fb`.
+The launcher emits this line inside a fresh stop-commands frame on stdout when
+stdout is writable and appends a leading LF, the line and a trailing LF to any
+step summary already written, so the step summary ends with the correction
+line. The process exits `2`, logs the fixed sanitized error
+`Could not write GITHUB_OUTPUT; exit code 2.` on standard error, and does not
+commit clean output values.
 
 ## 5. Implementation and test plan for Q09 if accepted
 
@@ -1056,46 +1311,83 @@ summary, the `--json` validation invocation, the log change, the step summary
 contract and the failure and broken-pipe rules. The Action metadata outputs
 and inputs stay unchanged; no CLI source, schema, adapter, workflow under
 `.github/workflows/`, release automation or packaging file changes. No
-implementation starts before design acceptance.
+implementation starts before design acceptance. Implementation is ordered
+after Q08: it waits until Q08 PR #364 is accepted and merged, or until the
+owner records an explicit deviation in the implementation gate record.
 
 Required implementation behaviour and tests:
 
-- Launcher parsing: invoke the existing CLI with `validate --json` once per
-  validation, stream captured child output inside the existing stop-commands
-  frame with the bounded JSON capture buffer, parse and validate the exact
-  experiment, workspace and `rungraph-error` shapes, and map malformed,
-  truncated, missing or inconsistent JSON to error `2` with fixed reasons.
-  The original CLI exit code remains visible in the summary.
+- Launcher parsing and streaming: invoke the existing CLI with `validate
+  --json` once per validation, pipe stdout and stderr separately, drain both
+  concurrently through a tee inside the existing stop-commands frame, capture
+  at most the first 2097152 bytes of stdout, and parse and validate the exact
+  experiment, workspace and `rungraph-error` shapes with the tightened
+  consistency rules in section 3.5. Map malformed, truncated, capture-limit,
+  missing or inconsistent JSON to error `2` with the distinct fixed reasons,
+  including a CLI exit `1` changed to Action error `2`; keep the original CLI
+  exit code visible in the summary. Assert a failed tee write maps to error
+  `2` while both pipes continue draining and the child cannot hang.
 - Golden summaries: exact byte tests for clean experiment, clean workspace,
   changed metric with only its affected claim, missing manifest, corrupt
-  workspace member, invalid workspace error envelope, usage error, assurance
-  failure, partial output, tricky strings and truncation. Assert the Action
-  outputs and process exit for each.
-- Tricky strings: Markdown emphasis, links, images, tables, backticks,
-  headings, HTML tags, ANSI ESC, CR, LF, tab, NUL, C1 controls, bidi controls,
-  zero-width characters, combining and ordinary Unicode, emoji, long IDs and
-  long paths. Assert visible escapes, no raw newline, no raw `::` at line
-  start, no HTML tag, no Markdown link target outside the relative path
-  renderer and no absolute local or runner path in the summary.
+  workspace member, invalid workspace error envelope, usage error, startup
+  invalid `GITHUB_OUTPUT` path, assurance failure, partial output, tricky
+  strings, truncation and the exact correction line for a failed
+  `GITHUB_OUTPUT` write after summary emission. Assert the Action outputs,
+  process exit and failure surface for each; assert `## Findings` and
+  `## Affected claims` are omitted for usage-error, `rungraph-error` and
+  partial/malformed output. Golden fixtures use ASCII and stable BMP Unicode
+  with pinned bytes, avoiding emoji and newer version-dependent Unicode.
+- Tricky strings and GFM autolinks: Markdown emphasis, links, images, tables,
+  backticks, headings, HTML tags, ANSI ESC, CR, LF, tab, NUL, C1 controls,
+  bidi controls, zero-width characters, combining and stable BMP Unicode,
+  `www.example.invalid/path`, `WWW.EXAMPLE.INVALID`, `http://...`,
+  `javascript:...`, long IDs and long paths. Assert visible escapes, `\.`
+  after case-insensitive `www`, no raw newline, no raw `::` at line start, no
+  HTML tag, no Markdown link target outside the relative path renderer, no
+  `www.`, scheme or email autolink in a cmark-gfm render, and no absolute
+  local or runner path in the summary. Assert a multi-component JSON Pointer
+  locator such as `/metrics/test/accuracy` remains readable while named
+  `/home/`, `/tmp/` and drive or UNC paths are redacted.
 - Safe links: relative existing paths inside the workspace render as encoded
   relative links; missing files render plain; traversal, absolute outside
   workspace, Windows drive, UNC, colon, backslash, control characters and
   symlink escape are refused or redacted; workspace member and finding paths
-  combine member path correctly; no claim source links are invented.
+  combine member path correctly; no claim source links are invented. Record
+  a hosted run check for relative link resolution on the GitHub run page and
+  implement the plain-text fallback if links resolve against the run URL and
+  fail; do not synthesize `blob/<commit-sha>` or other remote URLs.
 - Redaction and no-secret checks: set fake credential environment variables,
   workspace and runner temp paths, and assert none appear in the summary;
-  assert the summary contains no environment dump, no absolute workspace or
-  runner temp path, and that existing CLI log absolute manifest paths are not
-  copied. Run source hashes before and after and assert no checkout writes.
+  assert the summary contains no environment dump, no absolute workspace,
+  `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY` or runner temp path, and that
+  existing CLI log absolute manifest paths are not copied. Run source hashes
+  before and after and assert no checkout writes.
 - Bounds and truncation: more than 50 findings, more than 25 members, more
   than 25 claims, long fields and byte overflow; assert row caps, byte cap,
-  exact omission marker, deterministic order and UTF-8 validity.
+  exact omission marker, deterministic order and UTF-8 validity. Exercise the
+  1048576-byte step summary ceiling with the 256-byte correction reserve at
+  both sides of the boundary and assert the correction line can still be
+  appended at the permitted limit. Exercise stdout larger than 2097152 bytes
+  and assert the distinct capture-limit reason, continued draining and Action
+  error `2`.
+- Consistency rejection tests: experiment exit `0` with an error or strict
+  warning, experiment exit `1` with no error or strict warning, workspace
+  exit `1` with clean counts and only supported claims, workspace exit `0`
+  with a load error or strict warning, member counts with missing, negative
+  or mismatched error/warning values, member `load_error` with nonzero counts,
+  duplicate or malformed claim labels, malformed `label` precedence, impact
+  items with unknown members or claims, and wrong top-level shapes. Assert
+  each maps to fixed consistency error `2` even when the CLI exited `1`.
 - Failure-state tests: validation exit `0`/`1`/`2`, unexpected child exit and
-  signal, assurance nonzero after clean validate, install/input/platform
-  failures, malformed JSON after every exit, `GITHUB_STEP_SUMMARY` unset,
-  valid, relative, inside workspace, symlink, directory, missing parent,
-  unwritable and over the size cap. Assert partial or unverified output never
-  produces clean status or exit `0`.
+  signal, assurance nonzero after clean validate, assurance-before-JSON
+  verification order for partial output, install/input/platform failures,
+  startup invalid and unsafe `GITHUB_OUTPUT` paths, malformed JSON after every
+  exit, `GITHUB_STEP_SUMMARY` unset, valid, relative, inside workspace,
+  symlink, directory, missing parent, unwritable and over the size cap.
+  Simulate a `GITHUB_OUTPUT` write failure after summaries are emitted and
+  assert the framed stdout correction, step summary correction line, fixed
+  sanitized error log and exit `2`; assert no clean summary remains
+  uncorrected and no clean output is written.
 - Broken-pipe tests: close the stdout reader during summary emission for
   clean, findings and error outcomes; assert Action exit `2`, `GITHUB_OUTPUT`
   error status, no traceback, no shutdown exit `120`, exact correction line
@@ -1149,7 +1441,20 @@ CLI `--json` output plus the readable summary; the summary becomes the
 primary readable surface and the raw JSON remains in the log. Callers that
 grepped the Action job log for `OK: 0 errors` should read the summary, inspect
 the JSON, or run the CLI directly. This is an explicit Action log compatibility
-change owned by this amendment.
+change owned by this amendment. A second validation invocation to preserve or
+duplicate the CLI human text is rejected, as is launcher-side reimplementation
+of CLI human text formatting. The child stdout/stderr relative interleaving
+in the job log also changes because both pipes are drained concurrently
+through a tee rather than merged by the child. Two deliberate tightening
+changes make a finding CLI exit become Action error: validation JSON larger
+than 2097152 bytes fails with the distinct fixed capture-limit reason, and
+JSON that fails the tightened consistency rules fails with the fixed
+consistency reason; in both cases the original CLI exit remains visible and
+the Action exits `2` rather than emitting a clean or findings summary.
+Relative links on hosted run pages are checked before claiming they resolve
+from the run page; plain text fallback is documented if they do not, and
+trusted `blob/<commit-sha>` links remain a separate amendment. Q09
+implementation is ordered after Q08 as stated at the top.
 
 Failure discipline: if the design panel rejects this RFC, no implementation
 starts. An accepted implementation that is rejected receives at most two
@@ -1159,64 +1464,154 @@ Commits use the authorised repository identity only, with focused commits, no
 force pushes or history rewrites on shared branches, and no AI or tool
 attribution in commits, trailers or public text.
 
-## 6. Resolved decisions, open design questions and verification
+## 6. Resolved decisions, accepted answers and verification
 
 Resolved decisions:
 
 1. Single validation invocation with `--json` is the structured source for the
    summary. A second read-only invocation is rejected because evidence could
    change between runs and a green gate with a contradicting summary would be
-   false-green-sensitive.
+   false-green-sensitive. Launcher-side rendering of duplicate CLI human text
+   is also rejected because it duplicates CLI formatting and risks divergence.
 2. The summary is emitted to both stdout inside a fresh stop-commands frame
    and `GITHUB_STEP_SUMMARY` when set. The runner file path is bounded,
-   outside the workspace, non-symlink, size-capped and fail-closed on refusal.
+   outside the workspace, non-symlink, size-capped with a 256-byte correction
+   reserve and fail-closed when set but unsafe or unwritable. A startup
+   invalid or unsafe `GITHUB_OUTPUT` path emits the fixed stdout error summary
+   and skips the step summary; a failed final `GITHUB_OUTPUT` write after
+   summaries emits the fixed framed stdout correction, appends the same
+   correction line to any written step summary, logs a fixed sanitized error
+   and exits `2`.
 3. Untrusted text is rendered with visible control escapes, HTML entities and
-   Markdown backslash escaping; colon is escaped to block workflow-command and
-   autolink formation. Relative links only point to existing paths inside the
-   workspace; absolute paths are redacted.
-4. Partial, malformed, inconsistent or truncated validation JSON maps to error
-   `2` regardless of the CLI return code. Assurance failure after clean
-   validation maps to error `2`. Broken pipe maps to error `2` with corrected
-   step summary and safe stdout suppression.
+   Markdown backslash escaping; colon and `@` block workflow-command and
+   scheme autolinks, while the dot after case-insensitive `www` is escaped as
+   `\.` to block GFM `www.` autolinks, verified with cmark-gfm. Absolute path
+   redaction uses named local or system prefixes, Windows drive and UNC
+   spellings, and workspace or runner roots; generic JSON Pointer locators
+   such as `/metrics/test/accuracy` stay readable. Relative links only point
+   to existing paths inside the workspace; absolute paths are redacted, a
+   hosted run check is required and plain text is the fallback if relative
+   links resolve against the run URL; trusted `blob/<commit-sha>` links need
+   a separate amendment.
+4. Partial, malformed, inconsistent, capture-limited or truncated validation
+   JSON maps to error `2` regardless of the CLI return code, using distinct
+   fixed capture-limit, parse and consistency reasons. This deliberately turns
+   a CLI exit `1` into Action error `2` when JSON exceeds 2097152 bytes or
+   fails consistency. Assurance runs after a clean validation exit and before
+   JSON verification, so the partial-output golden honestly shows completed
+   assurance. Assurance failure after clean validation maps to error `2`.
+   Broken pipe and output write failures map to error `2` with the fixed
+   correction line and safe stdout suppression.
 5. Run IDs are not present in `validate --json` and are not inferred. The
    summary reports CLI finding subjects (claim, result and artifact IDs),
    workspace member IDs and workspace claim IDs.
+6. Structured consistency rules are strict: experiment exit `0` requires zero
+   error and zero strict warnings; experiment exit `1` requires an error or
+   strict warning; workspace exit `1` is allowed with zero findings only for a
+   member load error or non-supported claim; member counts cover only error
+   and warning; workspace member counts, load errors, claim label shapes and
+   precedence, and impact item shapes are checked.
+7. `## Findings` and `## Affected claims` appear only for parsed experiment or
+   workspace results and are omitted for usage errors, `rungraph-error`,
+   partial or malformed output and validation-not-run failures.
 
-Open design questions for the panel:
+Accepted answers to the four open design questions:
 
-1. Action log compatibility: the design changes the Action validation log from
-   CLI human text to CLI JSON plus the summary. Is that acceptable, or does
-   the panel require the Action to preserve a human text line in the log?
-   Preserving it would need either a second validation run (rejected for
-   race and double work) or launcher-side rendering of CLI text (duplicates
-   CLI formatting and risks divergence).
-2. Step summary fail-closed policy: the design maps a set-but-unsafe or
-   unwritable `GITHUB_STEP_SUMMARY` to Action error `2`. Is that preferred, or
-   should it degrade to stdout-only with a fixed warning while keeping the
-   validation result? The design chooses fail-closed because a requested
-   runner summary that cannot be written safely is an Action output failure.
-3. Bounds: the proposed constants are 50 findings, 25 workspace members, 25
-   affected claims, 32768 summary bytes, 1048576 step summary file bytes and
-   2097152 validation JSON capture bytes. The panel may request smaller or
-   larger constants without changing the template or security model.
-4. Run IDs: if the panel requires run IDs in the summary, the CLI JSON would
-   need a new structured field or the Action would need another read-only CLI
-   route. Both are outside Q09's no-schema/no-JSON-change boundary and need a
-   separate design decision.
+1. Action log compatibility is accepted as CLI JSON plus the readable summary
+   with no second validation and no duplicate CLI human text rendering. The
+   `OK: 0 errors` grep break in the Action job log is documented as an
+   explicit compatibility change; callers read the summary, inspect the JSON
+   or run the CLI directly.
+2. Step summary fail-closed policy is accepted, including set-but-unsafe and
+   unwritable paths mapping to Action error `2`, with stdout still carrying
+   the rebuilt error summary when writable. The startup invalid `GITHUB_OUTPUT`
+   path behavior is defined in sections 3.1, 3.5 and 4.11.
+3. Bounds are accepted as 50 finding rows, 25 workspace member rows, 25
+   affected claim rows, 32768 summary bytes, 1048576 step summary file bytes
+   with a 256-byte correction reserve, and 2097152 validation JSON capture
+   bytes. Oversize JSON maps to Action error `2` with the distinct capture
+   limit reason and deliberately changes CLI exit `1` to Action exit `2`.
+4. Run IDs remain omitted. No CLI JSON schema or field change is made and the
+   summary reports only IDs the CLI already provides.
 
-Verification for this documentation-only RFC:
+No open design questions remain after this amendment round.
+
+Verification for the v2 documentation-only amendment:
 
 - `python scripts/check_public_text.py docs/action-summary-rfc.md` exited `0`
   with no findings.
 - `PYTHONPATH=src python -m pytest tests/test_docs_contract.py -q` passed
-  `52` tests and skipped `1` count-collection test because not every optional
-  adapter extra is installed in the disposable checkout (exit `0`).
+  `53` tests (exit `0`).
 - `PYTHONPATH=src python -m pytest tests/test_public_text.py -q` passed
   `104` tests (exit `0`).
 - `git diff --check` exited `0` with no whitespace errors.
 - Disposable prototype CLI commands and exits: clean experiment `0`, changed
   baseline metric `1`, missing manifest `2`, corrupt workspace member `1`,
-  invalid workspace `2`, clean workspace `0`. Golden summary byte lengths and
-  SHA-256 values are recorded in section 4. Closed stdout probes exited `2`
-  with `GITHUB_OUTPUT` error status and the correction line; an inside
-  workspace step summary path was refused with exit `2` and no file created.
+  invalid workspace `2`, clean workspace `0`. Amended golden summary byte
+  lengths and SHA-256 values are recorded in section 4, including tricky
+  strings (`2069` bytes), startup invalid `GITHUB_OUTPUT` (`462` bytes) and
+  the correction line (`112` bytes including LF). Closed stdout probes exited
+  `2` with `GITHUB_OUTPUT` error status and the correction line; an inside
+  workspace step summary path was refused with exit `2` and no file created;
+  a simulated failed `GITHUB_OUTPUT` write after summaries exited `2` with
+  framed stdout correction and corrected step summary.
+- A cmark-gfm 2025.10.22 render probe confirmed `www.example.com` autolinks,
+  while `www\.example.com`, `WWW\.example.com` and
+  `http\://example.invalid/path` render as plain text; rendering the tricky
+  golden produced only the one intended relative href and no `www`, `http` or
+  `javascript` autolink.
+
+## 7. Amendment history
+
+Revision v1 was the initial design-gate proposal on PR #365 based on `main` at
+`ac5a6c2f`. The first review round produced two blocking findings and several
+non-blocking limitations. The direct-route first security seat rejected v1 on
+B1 (GFM `www.` autolinks were not blocked by colon escaping) and B2 (a
+`GITHUB_OUTPUT` write failure after summaries could leave a clean summary
+while exiting `2`). The second eligible security seat rejected v1 on B2 as
+well. The third eligible security seat remained unavailable after a rate
+limit (429). No hosted fallback, alternate-family fallback or non-security
+seat was used, and the eligible panel remains the three-seat security-adjacent
+panel only with the first seat on its direct route.
+
+Revision v2 is this amendment round. It folds every blocking and non-blocking
+finding:
+
+- B1 `www.` autolinks: the sanitizer escapes the dot after case-insensitive
+  `www` as `\.`, the tricky golden and test plan add `www.` and `WWW.` cases,
+  the claim that colon escaping prevents autolinks is narrowed, redaction is
+  changed to named prefixes so `/metrics/test/accuracy` remains useful, and
+  cmark-gfm behavior is recorded.
+- B2 `GITHUB_OUTPUT` ordering and failure: startup invalid or unsafe
+  `GITHUB_OUTPUT` paths emit the fixed error summary on stdout and skip the
+  step summary; summaries are emitted before the final `GITHUB_OUTPUT` write;
+  a failed final output write emits a fixed framed correction on stdout when
+  writable, appends the same correction line to any written step summary,
+  logs a fixed sanitized error and exits `2`. Tests and goldens cover startup
+  invalid path refusal and failed output after summary, with the invariant
+  that a clean summary is final and uncorrected only when exit is `0` and
+  every output and summary write succeeded.
+- Relative links: documents that GitHub run pages may resolve relative links
+  against the run URL, requires a hosted run check and plain-text fallback,
+  and keeps trusted `blob/<commit-sha>` URLs for a separate amendment.
+- Consistency: tightens experiment exit `0` and `1` warning and error rules,
+  allows workspace exit `1` with zero findings for load errors or unsupported
+  claims, limits member counts to error and warning, and pins member count
+  matching, load-error consistency, claim label shape and precedence, and
+  impact item shape.
+- Template optionality: makes `## Findings` and `## Affected claims` present
+  only for parsed experiment or workspace results.
+- Compatibility and streaming: documents deliberate CLI exit `1` to Action
+  exit `2` changes for oversize JSON and consistency failure, adds the
+  distinct capture-limit reason, records the Action log change and the
+  `OK: 0 errors` grep break, rejects second validation and duplicate CLI text
+  rendering, and specifies concurrent stdout/stderr tee draining to avoid
+  deadlock while continuing to drain on tee failure and accepting log
+  interleaving changes.
+- Bounds and ordering notes: adds the 256-byte step summary correction
+  reserve, pins stable BMP Unicode in golden tests instead of emoji or newer
+  Unicode, and records that assurance runs before JSON verification so the
+  partial-output golden is honest.
+- Queue order and open questions: records Q08 status (PR #364 open at head
+  `972b2ea9`) and that Q09 implementation waits for Q08 or a recorded owner
+  deviation, and records accepted answers to all four open questions.
