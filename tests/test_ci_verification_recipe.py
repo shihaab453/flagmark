@@ -73,9 +73,16 @@ VALIDATE_STEP_NAME = "Validate the recorded evidence with pinned FlagMark"
 ASSURANCE_STEP_NAME = "Report experiment assurance diagnostic"
 ASSURANCE_IF = "success() && env.FLAGMARK_SCOPE == 'experiment'"
 
+HAS_POSIX_BASH = os.name == "posix" and shutil.which("bash") is not None
 REQUIRES_HARNESS = pytest.mark.skipif(
-    os.name != "posix" or shutil.which("bash") is None,
+    not HAS_POSIX_BASH,
     reason="the local recipe harness executes the POSIX bash recipe step",
+)
+# macOS dyld acts on DYLD_INSERT_LIBRARIES before the wrapper starts and
+# refuses the missing test library, so use an inert DYLD_* name there. The
+# child environment scrub removes either name.
+DYLD_TEST_VARIABLE = (
+    "DYLD_FLAGMARK_TEST" if sys.platform == "darwin" else "DYLD_INSERT_LIBRARIES"
 )
 
 CANARY_MARKER = "fixture-executed"
@@ -709,6 +716,10 @@ def test_docs_cover_the_recipe_contract_and_limitations() -> None:
         "ubuntu-latest",
         "windows-latest",
         "POSIX-only",
+        "executes only on POSIX runners",
+        "no hosted Windows run of the recipe has been recorded",
+        "Treat Windows recipe execution as unverified",
+        "unexpected Python exception",
         "directory artifacts",
         "workspace-level assurance",
         "pull request merge commit",
@@ -741,7 +752,11 @@ def test_optional_adapter_step_from_docs_passes_and_mutations_fail() -> None:
     step = _docs_adapter_step()
     assert not _adapter_step_problems(step)
     assert '"$PYTHON_BIN" -I -' in step["run"]
-    assert subprocess.run(["bash", "-n"], input=step["run"], text=True, capture_output=True).returncode == 0
+    if HAS_POSIX_BASH:
+        syntax = subprocess.run(
+            ["bash", "-n"], input=step["run"], text=True, capture_output=True
+        )
+        assert syntax.returncode == 0, syntax.stderr
 
     mutations = [
         lambda bad: bad.update(
@@ -1137,9 +1152,10 @@ def test_install_child_environment_argv_and_nonzero_mapping(
         "BASH_ENV": str(empty_env_file),
         "ENV": str(empty_env_file),
         "LD_LIBRARY_PATH": "/nonexistent-flagmark-ld",
-        "DYLD_INSERT_LIBRARIES": "/nonexistent-flagmark-dyld",
+        DYLD_TEST_VARIABLE: "/nonexistent-flagmark-dyld",
     }
     env = _base_env(workspace, runner_temp, home, python, extra=extra)
+    assert DYLD_TEST_VARIABLE in env
     steps = _steps_by_name()
     result = _run_step(steps[INSTALL_STEP_NAME], env, workspace)
     assert capture.is_file(), result.stdout + result.stderr
@@ -1170,6 +1186,7 @@ def test_install_child_environment_argv_and_nonzero_mapping(
         assert upper not in {"BASH_ENV", "ENV"}, f"child kept {key}"
         assert not upper.startswith("LD_"), f"child kept {key}"
         assert not upper.startswith("DYLD_"), f"child kept {key}"
+    assert DYLD_TEST_VARIABLE not in child_env
     assert child_env.get("CAPTURE_PATH") == str(capture)
 
 
@@ -1193,9 +1210,10 @@ def test_validation_wrapper_isolates_child_env_argv_and_cwd(runner_env, tmp_path
         "BASH_ENV": str(empty_env_file),
         "ENV": str(empty_env_file),
         "LD_LIBRARY_PATH": "/nonexistent-flagmark-ld",
-        "DYLD_INSERT_LIBRARIES": "/nonexistent-flagmark-dyld",
+        DYLD_TEST_VARIABLE: "/nonexistent-flagmark-dyld",
     }
     env = _base_env(workspace, runner_temp, home, python, extra=extra)
+    assert DYLD_TEST_VARIABLE in env
     steps = _steps_by_name()
     result = _run_step(steps[VALIDATE_STEP_NAME], env, workspace)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -1217,6 +1235,7 @@ def test_validation_wrapper_isolates_child_env_argv_and_cwd(runner_env, tmp_path
         assert upper not in {"BASH_ENV", "ENV"}, f"child kept {key}"
         assert not upper.startswith("LD_"), f"child kept {key}"
         assert not upper.startswith("DYLD_"), f"child kept {key}"
+    assert DYLD_TEST_VARIABLE not in child_env
     assert tokens[0] not in result.stderr
     assert result.stdout.splitlines()[0] == f"::stop-commands::{tokens[0]}"
     assert result.stdout.splitlines()[-1] == f"::{tokens[0]}::"

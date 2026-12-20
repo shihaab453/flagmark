@@ -265,6 +265,11 @@ same `FLAGMARK_VERSION` pin and cleaning rules as the recipe:
     PY
 ```
 
+The example maps explicit install failures and any nonzero pip exit to
+exit `2`. It does not wrap every unexpected Python exception in one top-level
+handler, so an unexpected interpreter error there would print a traceback and
+exit nonzero instead of a fixed recipe error.
+
 Adapter transitive dependencies are fetched from the configured index without
 a hash pin, the same documented limit as a future source-revision build. A
 team that needs a fully hash-locked dependency set cannot pre-install FlagMark,
@@ -364,14 +369,19 @@ those checkout files.
 ## Linux and Windows support
 
 The example uses `ubuntu-latest` and Python `3.12`. Python 3.10 or newer is
-supported. `windows-latest` is supported for generic and workspace checks by
-changing `runs-on`: every `run:` step in the recipe sets explicit
-`shell: bash`, which uses Git Bash on `windows-latest`. There is no PowerShell
-or CMD recipe variant in this version; Windows PowerShell and CMD users are
-not covered by the workflow recipe, and Git Bash path behaviour is called out
-here rather than implied. Treat `FLAGMARK_PATH` as a repository-relative path
-using forward slashes; absolute Windows drive paths, UNC paths and `..`
-components are refused.
+supported. Linux execution is qualified by the local recipe harness and hosted
+Linux runs. The workflow syntax supports `windows-latest` as an alternative
+`runs-on` value: every `run:` step in the recipe sets explicit `shell: bash`,
+which uses Git Bash on `windows-latest`, and the shape, documentation and
+optional adapter checks are platform-neutral. However, the local recipe
+harness executes only on POSIX runners, and no hosted Windows run of the
+recipe has been recorded. Treat Windows recipe execution as unverified until
+it is qualified by a Windows CI run or a disposable Windows run. There is no
+PowerShell or CMD recipe variant in this version; Windows PowerShell and CMD
+users are not covered by the workflow recipe, and Git Bash path behaviour is
+called out here rather than implied. Treat `FLAGMARK_PATH` as a
+repository-relative path using forward slashes; absolute Windows drive paths,
+UNC paths and `..` components are refused.
 
 Platform limitations of the CLI still apply and are not hidden by the recipe:
 
@@ -382,8 +392,9 @@ Platform limitations of the CLI still apply and are not hidden by the recipe:
   workflow that needs one of them on Windows will be red under the existing
   CLI/platform contract, not silently skipped.
 - Directory artifacts are Linux/ext4 only and are not enabled by this recipe.
-- The recipe promises Linux and Windows; macOS is not qualified or promised for
-  this integration.
+- The recipe is qualified on Linux; Windows execution through `shell: bash`
+  is not yet qualified, and macOS is not qualified or promised for this
+  integration.
 
 The existing CLI may print an absolute manifest path under
 `$GITHUB_WORKSPACE` in its job log, for example in `Checking ...` and in the
