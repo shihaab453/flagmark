@@ -196,8 +196,11 @@ Read these before relying on a green `validate` for anything important.
   (advisory), durability mutations (not a required ruleset context), and the
   pull-request-only mutation proofs (advisory) and public text (advisory)
   checks. Python 3.14 with the pinned minimum
-  dependencies is not directly verified. Python 3.11 and 3.13 are not directly
-  verified either; they are not declared unsupported. macOS is verified on
+  dependencies is not directly verified. Python 3.11 and 3.13 are not in the
+  required CI matrix; a bounded Linux compatibility smoke on CPython 3.11.15
+  and 3.13.14 with the published release is recorded in the
+  [qualification page](qualification.md), and neither version is declared
+  unsupported. macOS is verified on
   Python 3.12 only. `runevidence
   schema` output is spelled slightly differently before Pydantic 2.11 (it
   omits `"additionalProperties": true` on free-form fields and `"type":
@@ -227,8 +230,9 @@ Read these before relying on a green `validate` for anything important.
   tests; the real `SIGKILL` reclaim child section is POSIX only, and a kill between two replaces
   is not exercised on any platform. The [qualification page](qualification.md) records what
   these tests do not verify.
-- Python 3.11 and 3.13 are not directly verified, and macOS is verified on Python 3.12
-  only; neither is declared unsupported.
+- Python 3.11 and 3.13 are covered by a bounded Linux compatibility smoke with the
+  published release, not by the required CI matrix, and macOS is verified on Python 3.12
+  only; neither version is declared unsupported.
 - The [platform page](platform.md) records which adapters need POSIX directory-descriptor
   reads and what to use on Windows instead.
 

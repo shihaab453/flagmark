@@ -85,8 +85,10 @@ these gaps.
   not refused. A recovery record the earlier revision wrote to
   `<tempdir>/durability-recovery-<digest>.json` is not found by this one and needs that
   original temp directory.
-- **Python 3.11 and 3.13.** They are not directly verified. macOS is verified on Python 3.12
-  only, which the platform page records. Neither version is declared unsupported.
+- **Python 3.11 and 3.13.** The required CI matrix does not run them directly;
+  the bounded Linux compatibility smoke below records green outcomes on CPython
+  3.11.15 and 3.13.14, and neither version is declared unsupported. macOS is
+  verified on Python 3.12 only, which the platform page records.
 
 <!-- counts:historical:begin -->
 - **Historical runs**: the last Python 3.10 minimum-deps run with pydantic 2.6.4 recorded
@@ -160,6 +162,27 @@ these gaps.
   two models) and `examples/dogfood-mlp-sweep` (a real preprocessing stage plus a three-job
   learning-rate sweep) are committed with their reports; `examples/tensorboard-scalars` holds
   real event bytes; `examples/workspace-study` composes two members.
+
+### Python 3.11 and 3.13 compatibility smoke
+
+A bounded compatibility smoke ran on Linux (Boat Box) in fresh virtual
+environments with CPython 3.11.15 and 3.13.14, installing the published
+`flagmark==0.2.0a2` from PyPI; `uv pip check` reported all installed packages
+compatible in both. The same checks exited 0 on both versions:
+
+- Version dispatch with `flagmark --version` and `runevidence --version`, and
+  help dispatch with `flagmark workspace --help` and `rungraph --help`.
+- `init` with the generic adapter and `migrate` to schema 0.4.
+- `author-batch` with a JSON-pointer result and a claim.
+- JSONL and CSV-cell structured locators.
+- `validate --strict` (`OK: 0 errors, 0 warnings`), `claim-review` and
+  `assurance`.
+- A final manifest at schema 0.4 with 1 run, 3 artifacts, 3 results (JSON
+  pointer, JSONL, CSV cell) and 1 claim.
+
+This was a bounded smoke, not a full-suite run on either version. Windows 3.11
+and 3.13 were not run locally, Python 3.10 and 3.14 remain the direct CI matrix
+versions, and 3.11 and 3.13 are not declared unsupported.
 
 ## False-clean probe
 
