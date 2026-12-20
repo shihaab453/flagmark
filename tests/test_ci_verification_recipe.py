@@ -300,8 +300,9 @@ def _shape_problems(workflow: object, job: object) -> list[str]:
 def _docs_adapter_step():
     text = DOCS.read_text(encoding="utf-8")
     blocks = re.findall(r"```yaml\n(.*?)```", text, re.S)
-    assert len(blocks) == 1, "docs should carry one optional adapter YAML block"
-    parsed = yaml.safe_load(blocks[0])
+    adapter_blocks = [block for block in blocks if "flagmark-mlflow=={version}" in block]
+    assert len(adapter_blocks) == 1, "docs should carry one optional adapter YAML block"
+    parsed = yaml.safe_load(adapter_blocks[0])
     assert isinstance(parsed, list) and len(parsed) == 1
     return parsed[0]
 

@@ -3,11 +3,15 @@
 The supported copy-paste recipe is
 [`examples/ci/github-actions-verify.yml`](../examples/ci/github-actions-verify.yml).
 It runs the installed FlagMark validator against one explicit experiment or
-workspace path in a read-only GitHub Actions job. No custom GitHub Action,
-hosted service, secret or write token is required. The recipe is an example
-under `examples/ci/`, not a workflow under FlagMark's own
-`.github/workflows/`, so it never runs automatically in the FlagMark
-repository and does not change FlagMark's own CI or release workflows.
+workspace path in a read-only GitHub Actions job. A reusable composite Action
+at `.github/actions/flagmark-verify/` provides the same verification contract
+as a single pinned `uses:` step. The recipe requires no custom GitHub Action,
+hosted service, secret or write token. Both the recipe example and the Action
+are opt-in: they are not referenced by FlagMark's own
+`.github/workflows/ci.yml` or `release.yml`, and the recipe is an example under
+`examples/ci/`, not a workflow under `.github/workflows/`, so neither runs
+automatically in the FlagMark repository or changes FlagMark's own CI or
+release workflows.
 
 A green check means the recorded evidence is consistent with its manifest under
 the selected checks as executed by that workflow run. It does not mean the
@@ -65,10 +69,137 @@ and containment checks for manifest-declared artifacts, workspace members and
 other nested files remain with the existing FlagMark CLI; the recipe does not
 walk or reimplement those checks.
 
+## Use the composite Action
+
+The composite Action lives at `.github/actions/flagmark-verify/` with a fixed
+Python launcher in the same directory. It is a composite Action with no
+third-party `uses:` steps and no nested action dependency. Reference it only by
+a full 40-hex commit SHA. Never use `@main`, a branch, a tag or a mutable major
+version. Do not use a local `./` Action path while verifying untrusted pull
+request code, because that would execute pull request supplied launcher code.
+
+A dedicated verification job using the Action looks like this, using the same
+pinned checkout and setup-python steps as the recipe:
+
+```yaml
+- name: Verify FlagMark evidence
+  uses: shihaab453/flagmark/.github/actions/flagmark-verify@<40-hex-commit-sha>
+  with:
+    scope: experiment
+    path: examples/generic-experiment
+    strict: "true"
+    version: "0.2.0a2"
+```
+
+Select exactly one of `version` or `source-revision`. A source revision is a
+full 40-character lowercase hexadecimal commit SHA of the FlagMark repository:
+
+```yaml
+- name: Verify FlagMark evidence
+  uses: shihaab453/flagmark/.github/actions/flagmark-verify@<40-hex-commit-sha>
+  with:
+    scope: workspace
+    path: examples/workspace-study
+    strict: "false"
+    source-revision: "<40-lowercase-hex-commit-sha>"
+```
+
+Both examples use the same dedicated verification job rule below. The Action
+runs the existing read-only CLI and does not change `validate`,
+`workspace validate`, `assurance`, schemas, finding codes or default output.
+
+### Action inputs and outputs
+
+| Input | Required | Default | Contract |
+| --- | --- | --- | --- |
+| `scope` | yes | none | Exactly `experiment` or `workspace`, case-sensitive. Any other value fails closed with `exit-code: 2` before install. |
+| `path` | yes | none | One explicit experiment folder, manifest file or workspace root relative to the repository checkout. Non-empty, not absolute (POSIX, Windows drive or UNC spelling), no `..` components, no NUL or ASCII control characters, and its resolved top-level target must stay inside `$GITHUB_WORKSPACE`. Spaces, Unicode, mixed case and leading hyphens are supported and passed as one absolute argv element after `--`. Missing paths inside the workspace are left to the CLI, which exits `2`. Only the top-level path is resolved by the Action; manifest-declared artifacts, workspace members and nested symlink containment remain with the existing CLI. |
+| `strict` | no | `"true"` | Exactly lowercase `true` or `false`, case-sensitive. `true` passes `--strict`; `false` omits it and is the weaker opt-out because warnings no longer fail. `True`, `FALSE`, empty or any other value fails closed. |
+| `version` | one of `version` or `source-revision` | none | Exact PEP 440 package version such as `0.2.0a2`, with no operator, whitespace, wildcard, URL, local path, extras or `--pre` flag. Installed with the isolated pip form and `--only-binary=:all:`. |
+| `source-revision` | one of `version` or `source-revision` | none | Exactly 40 lowercase hexadecimal characters naming a FlagMark Git commit. Uppercase hex, a branch, tag, short SHA or mutable ref is rejected with exit `2` before any network call. The Action clones the fixed FlagMark repository into a fresh temporary directory outside the checkout, verifies `git rev-parse HEAD`, and installs that checkout through the isolated pip form without `--only-binary=:all:`. |
+
+There is no `python`, `extra-packages`, `requirements`, `args`, `shell`,
+`token` or `directory-artifacts` input. Both or neither of `version` and
+`source-revision` fails closed with `exit-code: 2` and `status: error` before
+any install network call. Adapter packages can only be added as optional
+exact-pinned, index-only steps in the dedicated verification job before the
+Action, as described above; the Action never installs unpinned adapters.
+
+| Output | Values | Meaning |
+| --- | --- | --- |
+| `exit-code` | `"0"`, `"1"`, `"2"` | FlagMark semantic result: `0` clean, `1` evidence findings or strict warnings, `2` could not check, including input, install, version, platform, launcher, unexpected-process or assurance failure. |
+| `status` | `"clean"`, `"findings"`, `"error"` | Mapping of `exit-code`: `clean` only for `0`, `findings` for `1`, `error` for `2`. |
+| `flagmark-version` | installed version text, for example `0.2.0a2` | Recorded after install and verified against the exact version pin. For a source revision it is the installed package version read after installing the verified commit. Empty if install failed or the version was not verified. |
+
+The Action step itself exits `0` only for `exit-code: 0`, `1` for findings and
+`2` for every error or could-not-check case. Any nonzero pip install exit,
+including pip's common exit `1`, maps to Action exit `2` with `status: error`,
+never to findings exit `1`. Installed metadata version mismatch, missing or
+unsafe entry point, a failed `--version` check, invalid input, unsupported
+platform and unexpected child exit or signal all map to `exit-code: 2`,
+`status: error`. The Action writes only the three fixed output fields to
+`GITHUB_OUTPUT` and does not write to `GITHUB_ENV` or `GITHUB_PATH`.
+
+The Action's diagnostic and failure rows match the recipe:
+
+- Clean experiment or workspace validation returns `0` and `status: clean`.
+- Changed metric or artifact bytes, or a present but corrupt, unreadable or
+  over-cap workspace member manifest, returns `1` and `status: findings`. A
+  present corrupt member manifest is a findings result with `load_error` and
+  at-risk claims, not a could-not-check error.
+- A missing experiment manifest, missing workspace document or missing member
+  manifest returns `2` and `status: error` through the existing CLI contract
+  (`manifest-not-found` or the `rungraph-error` envelope).
+- After a clean experiment validation, the Action runs the read-only
+  `flagmark experiment assurance -- <absolute target>` report as a non-gating
+  diagnostic, with categories logged. A completed report keeps `exit-code: 0`
+  and `status: clean` even when it reports declared-only provenance pins or
+  value-unverified results; those categories are not a policy gate. Any
+  nonzero assurance exit, including the documented `2` load failure and an
+  unexpected `1` from a traceback or broken pipe, maps to `exit-code: 2`,
+  `status: error` and a failed step.
+- Workspace scope runs only `workspace validate`; it skips assurance because
+  there is no workspace-level assurance diagnostic. Declared-only provenance
+  pins in workspace members are therefore not surfaced by the Action, and a
+  green workspace result is not full workspace provenance visibility.
+
+The Action's fixed launcher validates inputs before any network call, passes
+inputs only through environment mappings from `action.yml` with no expression
+interpolated into a shell or script body, runs pip and the CLI through fixed
+argument lists with `shell=False`, uses clean temporary working directories
+outside `$GITHUB_WORKSPACE`, removes every `PIP_*`, `PYTHON*`, `BASH_ENV`,
+`ENV`, `LD_*` and `DYLD_*` variable from child environments, and runs pip as
+`python -I -m pip --isolated install --disable-pip-version-check --no-input`.
+The resolved `flagmark` console entry point must be an absolute, non-symlink
+regular file from the interpreter scripts directory outside the checkout and
+is invoked directly with a scrubbed environment. The launcher never uses bare
+`flagmark` from `PATH`, `python -m flagmark`, `python -m runevidence`, shell
+interpolation or `eval`. Fixed bounded metadata lines log the runner OS,
+Python implementation and version, requested pin, installed version,
+`--version` output, scope, strict flag, sanitized path and final status without
+environment dumps, credentials or temporary paths. Child output is streamed
+between per-invocation random stop-commands markers; the token is held only in
+the launcher's memory and is never exposed to child environment or argv,
+echoed, exported, traced or written to `GITHUB_ENV`, `GITHUB_OUTPUT` or
+`GITHUB_PATH`. The launcher reads no secrets, needs no GitHub token, does not
+query the GitHub API and does not write to the repository.
+
+### Action non-goals
+
+The Action is not a policy gate for assurance categories or a workspace
+provenance report, not a manifest author, repair or rehash tool, not a PR
+commenter or artifact uploader, not a training or job launcher, not a
+credential manager, not an arbitrary shell or package runner, and not a claim
+of scientific validity. It does not execute experiment files, load model
+weights, fetch remote evidence, create annotations or step summaries, or make
+an earlier same-job step outside the dedicated verification job contract safe.
+It does not promise macOS; an unclaimed OS fails closed with `status: error`
+and exit `2`.
+
 ## Dedicated verification job rule
 
-The recipe's dedicated verification job must contain only these steps, in
-order:
+The recipe's and Action's dedicated verification job must contain only these
+steps, in order:
 
 1. The pinned `actions/checkout` step by full 40-hex commit SHA with
    `persist-credentials: false`.
@@ -76,7 +207,7 @@ order:
    Python 3.10 or newer. The example uses Python 3.12. The workflow reads the
    setup-python `python-path` output as the absolute interpreter path.
 3. Optional exact-pinned, index-only adapter install steps described below.
-4. The fixed FlagMark recipe steps.
+4. The fixed FlagMark recipe steps, or the pinned composite Action.
 
 Do not add any other step before, between or after them. In particular, no
 earlier same-job step may install from a requirements file or from the
@@ -341,7 +472,8 @@ not pass `--directory-artifacts`.
 Under `pull_request`, GitHub runs the workflow definition from the pull request
 merge commit. The pull request author therefore controls the workflow file,
 `FLAGMARK_VERSION`, `FLAGMARK_SCOPE`, `FLAGMARK_PATH`, the `uses:` action
-SHAs and `--strict`, and can change evidence bytes and rehash the manifest so
+SHAs, including the pinned composite Action SHA, and `--strict`, and can change
+evidence bytes and rehash the manifest so
 that validation stays green. This check catches accidental or unreviewed
 evidence drift, not a pull request author who edits the workflow or rehashes
 the manifest. Its integrity depends on base-branch governance: a required
@@ -350,6 +482,24 @@ status check, code-owner review or protected workflow paths for
 `rungraph.json` diffs. Reviewers also verify that the workflow satisfies the
 dedicated verification job rule and has no earlier same-job step outside the
 named pinned steps.
+
+The composite Action adds no third-party `uses:` steps and no nested action
+dependency. Its pin policy is the same as the recipe: FlagMark itself is pinned
+by exact version or exact lowercase 40-hex source commit, with no mutable
+latest fallback. Version mode installs binary wheels only with
+`--only-binary=:all:` and fetches no build backend. Source-revision mode builds
+from a verified fresh checkout and fetches the declared build-backend
+requirement from the configured index without a hash pin; adapter transitive
+dependencies are also fetched from the configured index without a hash pin.
+The source-revision build imports the unpinned build-backend requirement from
+the configured index; version mode avoids that fetch.
+Teams that need a fully hash-locked dependency set cannot pre-install FlagMark,
+a requirements file or checkout code in the verification job; that would
+violate the dedicated-job rule and needs a separate design. The Action cannot
+detect or neutralize an earlier same-job step that installs from requirements
+or the checkout, imports or runs checkout content, drops a `.pth` into
+site-packages, writes `PIP_*` to `GITHUB_ENV` or writes a directory to
+`GITHUB_PATH`.
 
 The workflow grants only `contents: read` at workflow and job level, uses
 `persist-credentials: false`, contains no secret expressions or write tokens,
@@ -382,6 +532,16 @@ users are not covered by the workflow recipe, and Git Bash path behaviour is
 called out here rather than implied. Treat `FLAGMARK_PATH` as a
 repository-relative path using forward slashes; absolute Windows drive paths,
 UNC paths and `..` components are refused.
+
+The composite Action also promises Linux and Windows on Python 3.10 or newer,
+uses the interpreter established by the pinned `actions/setup-python` step and
+resolves `flagmark.exe` in the interpreter scripts directory on Windows. Its
+local launcher and workflow-equivalent harness run on Linux only, and no hosted
+Windows Action run has been recorded yet. Treat Windows Action execution as
+unverified until it is qualified by a Windows CI run or a disposable Windows
+run, and use `FLAGMARK_PATH` style forward-slash relative `path` inputs.
+macOS is not promised for the Action; it fails closed with `status: error` and
+exit `2`.
 
 Platform limitations of the CLI still apply and are not hidden by the recipe:
 
