@@ -172,13 +172,19 @@ outside `$GITHUB_WORKSPACE`, removes every `PIP_*`, `PYTHON*`, `BASH_ENV`,
 `python -I -m pip --isolated install --disable-pip-version-check --no-input`.
 Before starting any child process the launcher changes its own working
 directory into the clean temporary run directory outside `$GITHUB_WORKSPACE`,
-gives every child an explicit clean `cwd` outside the checkout, and removes
-`PATH` entries that resolve inside `$GITHUB_WORKSPACE`, so a checkout-supplied
-`git`, `git.exe`, `git.com`, `pip` or `flagmark` shim cannot be found through
-the parent working directory or `PATH` lookup, including on Windows. In
-source-revision mode the git child environment also drops inherited `GIT_*`
-repository-location, object-store, exec-path and configuration-injection
-overrides, keeps the trusted runner `GIT_CONFIG_GLOBAL` and
+gives every child an explicit clean `cwd` outside the checkout, removes
+`PATH` entries that resolve inside `$GITHUB_WORKSPACE` from child environments
+and from its own `PATH`, and resolves `git` once with `shutil.which` against
+that scrubbed `PATH` while its working directory is the clean run directory.
+The resolved `git` path must be an absolute regular file outside
+`$GITHUB_WORKSPACE` after symlink resolution, and every git command invokes
+that absolute path directly as `argv[0]`, so a checkout-supplied `git`,
+`git.exe`, `git.com`, `pip` or `flagmark` shim cannot be selected through the
+workspace `PATH` entry, the parent working directory or Windows executable
+lookup. In source-revision mode the git child environment also drops inherited
+`GIT_*` repository-location, object-store, exec-path, command and
+configuration-injection overrides (including `GIT_SSH_COMMAND` and
+`GIT_PROXY_COMMAND`), keeps the trusted runner `GIT_CONFIG_GLOBAL` and
 `GIT_CONFIG_NOSYSTEM` settings, and sets `GIT_TERMINAL_PROMPT=0`. Before
 removing the temporary working directory on every exit path, the launcher
 changes its own working directory to `$RUNNER_TEMP`, outside both the removed

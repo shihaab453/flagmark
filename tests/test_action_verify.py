@@ -70,7 +70,6 @@ FORBIDDEN_LAUNCHER_TEXT = (
     "eval(",
     "exec(",
     "os.system(",
-    "shutil.which",
     "python -m flagmark",
     '"-m", "flagmark',
     '"-m", "runevidence',
@@ -520,10 +519,16 @@ def _run_launcher_recorded(
 
             def recording_run(*args, **kwargs):
                 argv = args[0] if args else kwargs.get("argv")
+                argv_list = (
+                    [str(part) for part in argv]
+                    if argv is not None and not isinstance(argv, str)
+                    else ([argv] if argv is not None else [])
+                )
                 events.append(
                     {
                         "kind": "child",
-                        "argv0": str(argv[0]) if argv else "",
+                        "argv0": argv_list[0] if argv_list else "",
+                        "argv": argv_list,
                         "launcher_cwd": os.getcwd(),
                         "child_cwd": kwargs.get("cwd"),
                         "capture": bool(kwargs.get("capture_output", False)),
@@ -880,11 +885,16 @@ def test_launcher_source_carries_the_security_contract() -> None:
         "_enter_clean_cwd",
         "_leave_work_root",
         "GIT_ENV_DROP",
+        "GIT_SSH_COMMAND",
+        "GIT_PROXY_COMMAND",
+        "_resolve_git",
+        "shutil.which(\"git\", path=",
         "stderr=subprocess.STDOUT",
     ):
         assert needle in text, f"launcher is missing {needle!r}"
     for needle in FORBIDDEN_LAUNCHER_TEXT:
         assert needle not in text, f"launcher contains forbidden text: {needle!r}"
+    assert text.count("shutil.which") == 1
     assert "secrets." not in text.replace("secrets.token_hex(32)", "")
     assert text.count("shell=") == 0
     assert text.count("GITHUB_ENV") == 1
@@ -2418,6 +2428,103 @@ def test_no_secret_values_are_logged_or_written_to_outputs(
 # ---------------------------------------------------------------------------
 
 
+def test_checkout_git_resolution_is_absolute_and_workspace_safe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    spec = importlib.util.spec_from_file_location("flagmark_action_git_launcher", LAUNCHER)
+    assert spec is not None and spec.loader is not None
+    launcher = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "flagmark_action_git_launcher", launcher)
+    spec.loader.exec_module(launcher)
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+    work_root = runner_temp / "work"
+    work_root.mkdir()
+    run_dir = work_root / "run"
+    run_dir.mkdir()
+    outside_bin = tmp_path / "outside-bin"
+    outside_bin.mkdir()
+    for name in ("git", "git.exe", "git.com"):
+        outside_git = outside_bin / name
+        outside_git.write_text("outside-git\n", encoding="utf-8")
+        outside_git.chmod(0o755)
+        workspace_git = workspace / name
+        workspace_git.write_text("workspace-git\n", encoding="utf-8")
+        workspace_git.chmod(0o755)
+
+    monkeypatch.chdir(run_dir)
+    monkeypatch.setenv("PATH", os.pathsep.join((str(workspace), str(outside_bin))))
+    workspace_real = os.path.realpath(workspace)
+    env = launcher._scrubbed_env(workspace_real)
+    path_key = next(key for key in env if key.upper() == "PATH")
+    path_entries = env[path_key].split(os.pathsep)
+    assert str(outside_bin) in path_entries
+    assert not any(
+        launcher._inside(entry, workspace_real) for entry in path_entries if entry
+    )
+
+    revision = "a" * 40
+    events: list[dict[str, object]] = []
+
+    def fake_run_child(argv, *, cwd, env, capture=False):
+        events.append({"argv": list(argv), "cwd": cwd, "env": dict(env), "capture": capture})
+        stdout = revision + "\n" if "rev-parse" in argv else ""
+        return launcher.ChildResult(0, stdout, "", False, False)
+
+    monkeypatch.setattr(launcher, "_run_child", fake_run_child)
+    source_dir = launcher._checkout_source(
+        revision, str(work_root), str(run_dir), env, workspace_real
+    )
+    assert source_dir == os.path.join(str(work_root), "source")
+    assert len(events) == 3
+    assert "clone" in events[0]["argv"]
+    assert "checkout" in events[1]["argv"]
+    assert "rev-parse" in events[2]["argv"]
+    git_argv0s = {str(event["argv"][0]) for event in events}
+    assert len(git_argv0s) == 1
+    git_path = Path(next(iter(git_argv0s)))
+    assert git_path.is_absolute()
+    resolved_git = git_path.resolve()
+    workspace_resolved = workspace.resolve()
+    assert workspace_resolved != resolved_git
+    assert workspace_resolved not in resolved_git.parents
+    assert resolved_git.parent == outside_bin.resolve()
+    assert resolved_git.read_text(encoding="utf-8") == "outside-git\n"
+    assert all(event["cwd"] == str(run_dir) for event in events)
+    assert all(event["env"]["GIT_TERMINAL_PROMPT"] == "0" for event in events)
+
+    missing_bin = tmp_path / "missing-bin"
+    missing_bin.mkdir()
+    with pytest.raises(launcher.ActionFailure, match="Could not run git"):
+        launcher._resolve_git({"PATH": str(missing_bin)}, workspace_real)
+    with pytest.raises(launcher.ActionFailure, match="outside GITHUB_WORKSPACE"):
+        launcher._resolve_git({"PATH": str(workspace)}, workspace_real)
+
+    non_regular_bin = tmp_path / "non-regular-bin"
+    non_regular_bin.mkdir()
+    non_regular = non_regular_bin / "git"
+    non_regular.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(launcher.shutil, "which", lambda *args, **kwargs: str(non_regular))
+        with pytest.raises(launcher.ActionFailure, match="regular file"):
+            launcher._resolve_git({"PATH": str(non_regular_bin)}, workspace_real)
+
+    link_bin = tmp_path / "link-bin"
+    link_bin.mkdir()
+    try:
+        for name in ("git", "git.exe", "git.com"):
+            (link_bin / name).symlink_to(workspace / name)
+    except (OSError, NotImplementedError):
+        pass
+    else:
+        with pytest.raises(launcher.ActionFailure, match="outside GITHUB_WORKSPACE"):
+            launcher._resolve_git({"PATH": str(link_bin)}, workspace_real)
+
+
 @REQUIRES_HARNESS
 def test_source_revision_success_checks_out_exact_commit_and_uses_isolated_pip(
     runner_env, tmp_path: Path
@@ -2506,9 +2613,20 @@ def test_source_revision_success_checks_out_exact_commit_and_uses_isolated_pip(
     events = json.loads(events_path.read_text(encoding="utf-8"))
     children = [event for event in events if event["kind"] == "child"]
     assert children
-    assert any(event["argv0"] == "git" for event in children)
+    git_children = [
+        event
+        for event in children
+        if any(part in {"clone", "checkout", "rev-parse"} for part in event["argv"][1:])
+    ]
+    assert len(git_children) == 3
     workspace_real = workspace.resolve()
     runner_temp_real = runner_temp.resolve()
+    git_argv0s = {event["argv0"] for event in git_children}
+    assert len(git_argv0s) == 1
+    git_path = Path(next(iter(git_argv0s)))
+    assert git_path.is_absolute()
+    assert workspace_real != git_path.resolve()
+    assert workspace_real not in git_path.resolve().parents
     for event in children:
         launcher_cwd = Path(event["launcher_cwd"]).resolve()
         assert runner_temp_real in launcher_cwd.parents

@@ -57,6 +57,8 @@ GIT_ENV_DROP = frozenset(
         "GIT_CONFIG_PARAMETERS",
         "GIT_CONFIG_SYSTEM",
         "GIT_ASKPASS",
+        "GIT_SSH_COMMAND",
+        "GIT_PROXY_COMMAND",
     }
 )
 GIT_ENV_DROP_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
@@ -384,6 +386,27 @@ def _leave_work_root(runner_temp: str, workspace_real: str) -> None:
         pass
 
 
+def _resolve_git(env: dict[str, str], workspace_real: str) -> str:
+    git = shutil.which("git", path=env.get("PATH", ""))
+    if not git:
+        _failure("Could not run git to check out the requested source revision; exit code 2.")
+    try:
+        resolved = os.path.realpath(os.path.abspath(git))
+    except OSError:
+        _failure("Could not run git to check out the requested source revision; exit code 2.")
+    if not os.path.isabs(resolved) or _inside(resolved, workspace_real):
+        _failure(
+            "The git executable must be an absolute path outside GITHUB_WORKSPACE; exit code 2."
+        )
+    try:
+        git_stat = os.lstat(resolved)
+    except OSError:
+        _failure("Could not run git to check out the requested source revision; exit code 2.")
+    if not stat.S_ISREG(git_stat.st_mode):
+        _failure("The git executable must be a regular file; exit code 2.")
+    return resolved
+
+
 def _checkout_source(
     revision: str,
     work_root: str,
@@ -394,11 +417,12 @@ def _checkout_source(
     source_dir = os.path.join(work_root, "source")
     if _inside(source_dir, workspace_real):
         _failure("The source checkout directory must be outside GITHUB_WORKSPACE; exit code 2.")
+    git = _resolve_git(env, workspace_real)
     git_env = dict(env)
     git_env["GIT_TERMINAL_PROMPT"] = "0"
 
     clone = _run_child(
-        ["git", "clone", "--quiet", "--no-checkout", REPO_URL, source_dir],
+        [git, "clone", "--quiet", "--no-checkout", REPO_URL, source_dir],
         cwd=run_dir,
         env=git_env,
         capture=False,
@@ -411,7 +435,7 @@ def _checkout_source(
         _failure("Could not check out the requested source revision; exit code 2.")
 
     checkout = _run_child(
-        ["git", "-C", source_dir, "checkout", "--quiet", "--detach", revision],
+        [git, "-C", source_dir, "checkout", "--quiet", "--detach", revision],
         cwd=run_dir,
         env=git_env,
         capture=False,
@@ -424,7 +448,7 @@ def _checkout_source(
         _failure("Could not check out the requested source revision; exit code 2.")
 
     verify = _run_child(
-        ["git", "-C", source_dir, "rev-parse", "HEAD"],
+        [git, "-C", source_dir, "rev-parse", "HEAD"],
         cwd=run_dir,
         env=git_env,
         capture=True,
@@ -633,6 +657,9 @@ def _run_action(
         run_dir = _make_clean_dir(work_root, "run", workspace_real)
         _enter_clean_cwd(run_dir, workspace_real)
         env = _scrubbed_env(workspace_real)
+        for key in env:
+            if key.upper() == "PATH":
+                os.environ[key] = env[key]
 
         source_dir: str | None = None
         if inputs.source_revision is not None:
