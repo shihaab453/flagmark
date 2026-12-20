@@ -1395,6 +1395,9 @@ def test_old_python_and_unsupported_os_fail_closed(runner_env, tmp_path: Path) -
             elif mode == "freebsd":
                 sys.platform = "freebsd14"
             elif mode == "relative-python":
+                # Keep the platform check passing so macOS also reaches the
+                # absolute-interpreter check instead of failing as darwin.
+                sys.platform = "linux"
                 sys.executable = "relative/python"
             raise SystemExit(module.main())
             """
