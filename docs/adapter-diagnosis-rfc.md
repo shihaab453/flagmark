@@ -1,6 +1,6 @@
 # Adapter diagnosis RFC (Q22)
 
-Status: design proposal for the Q22 design gate, amendment 1, documentation
+Status: design proposal for the Q22 design gate, amendment 2, documentation
 only. It approves nothing and changes no source, tests, fixtures, schemas,
 adapters, workflows, release files or runtime behaviour. Q23 is a separate
 implementation PR and needs this RFC accepted first. Design acceptance is not
@@ -32,8 +32,21 @@ Amendment history:
   stdout/stderr around plugin import in diagnose mode only, defines fixed text
   and JSON errors for every exit-2 error code, adds metadata access guards and
   Q23 fixtures, documents metadata and scoped-query limits, and updates the
-  text example, error labels and test plan. The RFC still needs a fresh
-  unanimous eligible panel review before Q23 starts.
+  text example, error labels and test plan.
+- Amendment 2 (20 December 2026): folds the final design-gate findings. One
+  eligible seat returned ACCEPT WITH LIMITATIONS with non-blocking
+  clarifications, one returned REJECT solely on the section 4.4 example
+  summary arithmetic and the section 4.5 column wording, and the third
+  eligible seat remained unavailable (HTTP 429). This amendment corrects the
+  text example summary to `healthy=2 problems=1 absent=0 total=3`, renames the
+  section 4.5 writes column to filesystem writes and records every exit code
+  as writing no files with output described separately, scopes the load-time
+  Python-level stdout/stderr redirection and records its residual limits,
+  documents registry parity exclusions and the `SystemExit` trust boundary,
+  and decides and adds Q23 tests for error precedence, the 256-record cap
+  under `--adapter`, `finally` stream restoration and unsafe-name query
+  refusal. The RFC still needs a fresh unanimous eligible panel review before
+  Q23 starts.
 
 ## 1. Summary and decision
 
@@ -291,9 +304,10 @@ diagnostic is not a sandbox, signature verifier, package provenance check or
 security scanner. An installed plugin already has the user's process
 permissions and can read, write, spawn processes, mutate the environment, print
 or use the network during import; redaction of the diagnostic's own fields and
-Python-level stream redirection in diagnose mode cannot stop a malicious plugin
-from writing directly to file descriptors, calling `os._exit`, or performing
-side effects. Only install trusted adapter distributions.
+Python-level stream redirection during load in diagnose mode cannot stop a
+malicious plugin from writing directly to file descriptors, producing output
+after load, calling `os._exit`, or performing side effects. Only install
+trusted adapter distributions.
 
 Diagnosis itself does not read a manifest or experiment folder, create a
 writer lock, write a backup or manifest, open a SQLite cache, call `discover`,
@@ -316,17 +330,25 @@ capabilities. It imports entry points only.
   warnings, monkeypatch core modules or leave files behind. Diagnosis neither
   rolls these effects back nor isolates them. In diagnose mode only, the
   duration of each `ep.load()` call redirects Python-level `sys.stdout` and
-  `sys.stderr` to a bounded discard sink so ordinary `print()` calls, warnings
-  or uncaught import messages do not corrupt the JSON or text envelope or leak
-  canary text; captured text is never echoed. This redirection covers neither
-  direct writes to file descriptors 1 or 2 (`os.write`, native extension
-  output), writes through saved stream references such as `sys.__stdout__` or
-  `sys.__stderr__`, nor `os._exit()`, which bypasses Python exception handling
-  and stream redirection. Those are accepted residual limits: a hostile plugin
-  can still write arbitrary bytes, truncate the document or terminate the
-  process. The stable envelope is guaranteed for the command's own fields when
-  plugin imports do not use those bypasses. Normal `available_adapters()`
-  behaviour is unchanged and adds no redirection.
+  `sys.stderr` to a bounded discard sink and restores both streams in a
+  `finally` block immediately after the call, so ordinary `print()` calls,
+  warnings or uncaught import messages during load do not corrupt the JSON or
+  text envelope or leak canary text; captured text is never echoed. This
+  redirection covers Python-level writes to the current stream objects during
+  `ep.load()` only. It does not cover output after load such as `atexit`
+  handlers, background threads or object finalizers, tracebacks from propagated
+  `KeyboardInterrupt` or custom `BaseException` subclasses that the interpreter
+  prints after the redirection is restored, direct writes to file descriptors
+  1 or 2 (`os.write`, native extension output), writes through saved stream
+  references such as `sys.__stdout__` or `sys.__stderr__`, or `os._exit()`,
+  which bypasses Python exception handling and stream redirection. Those are
+  accepted residual limits: a hostile or careless plugin can still write
+  arbitrary bytes, truncate the document, emit a traceback or terminate the
+  process. The stable envelope is therefore guaranteed for the command's own
+  fields only when plugin imports make no writes through those channels during
+  or after load and raise no propagated `BaseException` whose traceback
+  reaches the terminal. Normal `available_adapters()` behaviour is unchanged
+  and adds no redirection.
 - A failed import can leave partially initialised modules or submodules in
   `sys.modules` and can leave other side effects. Later entries in the same
   invocation see that partial state. For a full diagnosis the diagnostic
@@ -348,8 +370,20 @@ capabilities. It imports entry points only.
   empty JSON document, or leaking a `SystemExit` message to stderr.
   `KeyboardInterrupt` and other `BaseException` subclasses still propagate;
   the diagnostic never catches `BaseException` wholesale and does not swallow a
-  user interrupt. Normal `available_adapters()` stays unchanged and continues
-  to catch only `Exception`.
+  user interrupt. A traceback printed for a propagated `KeyboardInterrupt` or
+  custom `BaseException` is outside the load-time stream redirection and
+  remains a residual limit. This guarded behaviour is a deliberate difference
+  from normal discovery within the same plugin trust boundary: normal
+  `available_adapters()` stays unchanged and continues to catch only
+  `Exception`, so a `SystemExit` propagates there and stops discovery before
+  later entry points. Diagnosis instead classifies that entry as
+  `import-failed` and may continue importing later entries that normal
+  discovery would not reach. Likewise, if normal discovery's unwrapped
+  `isinstance`/`issubclass` check raises, that exception propagates, while
+  diagnosis reports `invalid-adapter` and may continue. Both paths execute the
+  same trusted installed plugin code, so the additional later imports create
+  no new trust boundary, only different reachable import side effects and
+  statuses in the same process.
 - The entry point value shape check accepts exactly what the standard library
   `EntryPoint.pattern` accepts, including Unicode word characters in module and
   dotted attribute names, whitespace allowed by the pattern, and `[extras]`
@@ -398,8 +432,10 @@ Every diagnostic output is built from a closed vocabulary and safe labels:
   being echoed; a path-like, overlong or otherwise unsafe requested name is
   refused with a fixed error and no echo.
 - Output is bounded to at most 256 entry point records plus the built-in
-  record, with fixed-length labels. Exceeding the record cap fails closed with
-  exit 2 before any plugin import.
+  record, with fixed-length labels. The cap counts every entry point returned
+  by the group enumeration before any `--adapter` filtering, so a scoped query
+  in an over-cap environment also fails closed. Exceeding the record cap fails
+  with exit 2 before any plugin import.
 - JSON is serialized with ASCII escaping, fixed key order and no NaN or
   infinity values. Text output puts each record on one line and escapes any
   value through the same safe-label step.
@@ -443,7 +479,9 @@ runevidence adapters --diagnose [--json] [--adapter NAME]
   the existing code path and remain byte-identical with unchanged exit and
   timing. `--adapter` without `--diagnose` returns fixed error
   `diagnose-required` with exit 2, using the fixed text line or, when `--json`
-  is present, the fixed JSON error envelope described below.
+  is present, the fixed JSON error envelope described below. This check runs
+  before requested-name validation, so an unsafe `--adapter` value without
+  `--diagnose` reports `diagnose-required`, not `invalid-adapter-name`.
 - Both command scopes are the same shared handler, so `flagmark experiment`
   and legacy `runevidence` produce identical output and exits for the same
   interpreter, installed distributions and options.
@@ -467,12 +505,15 @@ changed. No new dependency is added.
 
 ### 4.2 Enumerated records and status classification
 
-Enumerate `entry_points(group="runevidence.adapters")` once. If there are more
-than 256 entry point records, return exit 2 with the fixed error
-`too-many-entry-points` before loading any plugin. Otherwise process entries in
-the order returned by `importlib.metadata`, mirroring the normal registry's
-skip rules. Pre-load skips are limited to cases where normal discovery would
-also end with no active adapter from that entry point:
+Enumerate `entry_points(group="runevidence.adapters")` once. Count all entry
+points returned by that group enumeration before any `--adapter` filtering: if
+there are more than 256 entry point records, return exit 2 with the fixed error
+`too-many-entry-points` before loading any plugin. The cap is independent of
+`--adapter`, so a scoped query in an over-cap environment still returns
+`too-many-entry-points`. Otherwise process entries in the order returned by
+`importlib.metadata`, mirroring the normal registry's skip rules. Pre-load
+skips are limited to cases where normal discovery would also end with no
+active adapter from that entry point:
 
 1. Built-in `generic`: include one record with `kind: "built-in"`,
    `status: "healthy"`, null distribution and null version.
@@ -501,13 +542,18 @@ also end with no active adapter from that entry point:
    odd string name is loaded and classified exactly as the registry would
    classify it, whether healthy or broken; only its emitted name is redacted.
 5. In diagnose mode only, call `ep.load()` while redirecting Python-level
-   `sys.stdout` and `sys.stderr` to a bounded discard sink, inside
-   `except ModuleNotFoundError`, `except SystemExit` and `except Exception`:
+   `sys.stdout` and `sys.stderr` to a bounded discard sink for the duration of
+   that call, restoring both streams in a `finally` block even when load raises
+   `Exception`, `SystemExit` or a propagated `BaseException` (section 3.2
+   records the post-load, `BaseException` traceback, file-descriptor and
+   `os._exit` residual limits). Classify inside `except ModuleNotFoundError`,
+   `except SystemExit` and `except Exception`:
    `ModuleNotFoundError` is `missing-dependency` (best-effort guess, since the
    plugin's own module or submodule may be the missing module);
    `SystemExit` is `import-failed` with no code or message printed; any other
    `Exception` is `import-failed`. `KeyboardInterrupt` and other
-   `BaseException` subclasses propagate. Only after a successful load, guard
+   `BaseException` subclasses propagate; the `finally` block still restores
+   the streams. Only after a successful load, guard
    `isinstance(cls, type) and issubclass(cls, Adapter)` in a `try`: a false
    result or an exception raised by the class check is `invalid-adapter`. A
    successful adapter class is `healthy` and reserves its raw name for later
@@ -525,15 +571,21 @@ also end with no active adapter from that entry point:
 With `--adapter NAME`, validate the requested name as a safe adapter name
 before enumeration; an unsafe, path-like or overlong name returns exit 2 with
 fixed error `invalid-adapter-name` and no echo, using the fixed text line or,
-when `--json` is present, the fixed JSON error envelope. Restrict enumeration
+when `--json` is present, the fixed JSON error envelope. Because the requested
+name itself must match the safe adapter name pattern, an installed plugin whose
+raw entry point name is unsafe cannot be selected with `--adapter`: passing
+that raw name is refused as `invalid-adapter-name` before enumeration, while a
+full diagnosis still loads that entry point and reports its record with the
+emitted name null or `<invalid-name>`. After validation, restrict processing
 to entries with that exact raw name (plus the built-in record if `NAME` is
 `generic`) before any load, and process matching entries in metadata order with
-the same skip rules. Unrelated entries are not loaded; because those imports
-are skipped, plugin import order and side effects may differ from a full
-diagnosis or normal discovery in the same environment. If neither a built-in
-nor an entry point matches, emit one record with `kind: "absent"`, status
-`absent`, null distribution and null version. Do not load unrelated entries.
-`--adapter NAME` is included in Q23, not deferred.
+the same skip rules; the 256-record cap has already been applied to all
+enumerated entry points. Unrelated entries are not loaded; because those
+imports are skipped, plugin import order and side effects may differ from a
+full diagnosis or normal discovery in the same environment. If neither a
+built-in nor an entry point matches, emit one record with `kind: "absent"`,
+status `absent`, null distribution and null version. Do not load unrelated
+entries. `--adapter NAME` is included in Q23, not deferred.
 
 Closed status table:
 
@@ -647,7 +699,7 @@ NAME  STATUS  ORIGIN
 brokenfixture  missing-dependency  package flagmark-broken-fixture 0.0.1
 generic  healthy  built-in
 healthyfixture  healthy  package flagmark-healthy-fixture 0.0.1
-Summary: healthy=1 problems=1 absent=0 total=2
+Summary: healthy=2 problems=1 absent=0 total=3
 Next steps:
 missing-dependency: Reinstall the exact-pinned adapter package and its dependencies in this Python environment; do not rely on --no-deps.
 ```
@@ -694,15 +746,25 @@ still loaded and classified as the normal registry would classify it, so its
 status is not forced to `malformed-entry-point`. Actual raw names remain in use
 for built-in conflict and duplicate-name judgments. Output is at most 257
 records; JSON and text have no traceback and no path, exception or raw metadata
-passthrough.
+passthrough from the diagnostic's own fields (section 3.2 records plugin
+output residual limits).
 
 ### 4.5 Exit codes
 
-| Exit | Meaning | Writes |
+| Exit | Meaning | Filesystem writes |
 | --- | --- | --- |
-| `0` | Diagnosis completed and every reported record is `healthy`; also the full inventory with only the built-in adapter or only healthy optional entry points. | Nothing. |
-| `1` | Diagnosis completed and at least one reported record has a problem status, or `--adapter NAME` reported `absent`. This is an adapter-registry finding, not an evidence or validation verdict. | Nothing. |
-| `2` | Diagnosis could not run: `--adapter` without `--diagnose` (`diagnose-required`), unsafe requested name (`invalid-adapter-name`), entry point enumeration raised (`entry-point-enumeration-failed`), or the 256-record cap was exceeded (`too-many-entry-points`). Fixed error line or JSON error envelope only, no traceback. | Nothing. |
+| `0` | Diagnosis completed and every reported record is `healthy`; also the full inventory with only the built-in adapter or only healthy optional entry points. | None. |
+| `1` | Diagnosis completed and at least one reported record has a problem status, or `--adapter NAME` reported `absent`. This is an adapter-registry finding, not an evidence or validation verdict. | None. |
+| `2` | Diagnosis could not run: `--adapter` without `--diagnose` (`diagnose-required`), unsafe requested name (`invalid-adapter-name`), entry point enumeration raised (`entry-point-enumeration-failed`), or the 256-record cap was exceeded (`too-many-entry-points`). No traceback. | None. |
+
+The column records the diagnostic's own filesystem writes, and every exit code
+performs none: diagnosis writes no manifest, writer lock, backup, SQLite cache,
+experiment file or log file. Plugin import side effects remain governed by
+section 3.2. Diagnostic output is described separately in sections 4.3 and
+4.4: exits 0 and 1 print the text or JSON report on stdout, exit 2 prints the
+fixed JSON error envelope on stdout when `--json` is present, and exit 2
+without `--json` prints the exact fixed single-line error on stderr with
+nothing on stdout.
 
 A full `--diagnose` with no optional adapters installed reports only `generic`
 healthy and exits 0; absent optional packages are not problems unless the
@@ -769,9 +831,12 @@ Create disposable fixture packages for:
   the canary, path, module name or exception class);
 - import-time `sys.exit()` that prints a canary to Python-level stdout/stderr
   and carries a secret `SystemExit` message, asserting `import-failed`, a
-  complete JSON/text envelope, earlier records still reported, and no canary or
-  exit message in stdout or stderr; include a KeyboardInterrupt propagation
-  check proving it is not classified or swallowed;
+  complete JSON/text envelope, earlier records still reported, no canary or
+  exit message in stdout or stderr, stream restoration after the guarded load,
+  and that a later entry point is still attempted and reported in full
+  diagnosis as section 3.2 describes; include a KeyboardInterrupt propagation
+  check proving it is not classified or swallowed and a check that stdout and
+  stderr are restored even when that `BaseException` propagates;
 - malformed entry point value and empty value (status `malformed-entry-point`,
   no raw value in output), plus positive shape cases accepted by
   `EntryPoint.pattern` (Unicode identifier module and attribute names, dotted
@@ -790,8 +855,9 @@ Create disposable fixture packages for:
   pattern (for example spaces, path/control characters or overlong length) and
   whose module imports cleanly as an `Adapter` subclass: assert default
   `adapters` still lists it as active, diagnosis loads it as `healthy`, JSON
-  `name` is null and text prints `<invalid-name>`, and its raw name still
-  reserves duplicate detection;
+  `name` is null and text prints `<invalid-name>`, its raw name still reserves
+  duplicate detection, and a `--adapter` request naming that unsafe raw name is
+  refused with fixed `invalid-adapter-name`, exit 2 and no plugin load marker;
 - unsafe-name broken adapter whose raw unsafe entry point name raises an
   import error or `SystemExit`: assert diagnosis attempts `ep.load()` (for
   example via a marker file) and reports the import problem with JSON name null
@@ -803,12 +869,16 @@ Create disposable fixture packages for:
   or traceback;
 - import-cycle pair (status `import-failed`, no traceback);
 - over-cap group with 257 entries (fixed `too-many-entry-points`, exit 2, no
-  plugin markers created);
+  plugin markers created), including a scoped `--adapter` query matching one
+  entry and one matching none, proving the cap counts all enumerated entry
+  points before `--adapter` filtering;
 - `--adapter` requests for healthy, broken, built-in, conflicting built-in,
   duplicate, missing fixture and a path-like/overlong name (exit 0/1/2 as in
-  section 4.5; no user-input echo leak), plus scoped-query assertions that
-  unrelated modules are not imported and that fixed text or JSON error envelopes
-  cover every exit-2 code including `diagnose-required`.
+  section 4.5; no user-input echo leak), including an unsafe `--adapter` value
+  without `--diagnose` proving `diagnose-required` wins over
+  `invalid-adapter-name`, plus scoped-query assertions that unrelated modules
+  are not imported and that fixed text or JSON error envelopes cover every
+  exit-2 code including `diagnose-required`.
 
 ### 6.2 Behaviour and compatibility assertions
 
@@ -832,12 +902,15 @@ Create disposable fixture packages for:
   `discover`, `extract`, `claims_summary`, `read_summary` or `_tag_inventory`.
   No writer lock, manifest, backup, SQLite file or experiment file is created
   by diagnose.
-- Registry parity: for every fixture, assert the diagnosis `healthy` raw entry
-  point names exactly match the active plugin names in default
-  `available_adapters()` after removing the built-in `generic`, including
-  unsafe raw names, duplicates, invalid classes and failed imports; assert
-  every pre-load skip corresponds to an entry point that normal discovery also
-  does not activate.
+- Registry parity: for every fixture where normal discovery returns normally,
+  assert the diagnosis `healthy` raw entry point names exactly match the active
+  plugin names in default `available_adapters()` after removing the built-in
+  `generic`, including unsafe raw names, duplicates, invalid classes and
+  failed imports; exclude fixtures where normal discovery raises `SystemExit`
+  or a subclass-check exception, because diagnosis classifies those as
+  `import-failed` or `invalid-adapter` and may continue to later entries that
+  normal discovery would not reach. Assert every pre-load skip corresponds to
+  an entry point that normal discovery also does not activate.
 - Text/JSON parity: every fixture asserts JSON keys, order, types, status,
   summary arithmetic, exit code and deterministic sorted order; text asserts
   the exact header, `NAME  STATUS  ORIGIN` column header, two-space columns,
@@ -851,12 +924,18 @@ Create disposable fixture packages for:
   fixed JSON error envelope, exit 2 and no diagnostic listing.
 - Redaction and bounds: every canary/path fixture asserts no raw exception
   text, `SystemExit` code or message, traceback marker, absolute temporary
-  path, user input or control character in stdout or stderr; plugin Python-level
-  stdout/stderr writes during `ep.load()` are suppressed in diagnose mode and
-  never interleave with the envelope. Over-cap and enumeration-error tests
-  assert each fixed error code's exact text line and JSON error envelope, exit
-  2 and no plugin import marker; metadata-access-raise fixtures assert null
-  fields and no uncaught exception or traceback.
+  path, user input or control character in stdout or stderr. Tests assert
+  suppression for plugin Python-level stdout/stderr writes during `ep.load()`
+  only, never interleaved with the envelope, and assert both streams are
+  restored after healthy, exception, `SystemExit` and propagated
+  `BaseException` loads. The section 3.2 residual limits (outputs after load
+  from `atexit` handlers, background threads or object finalizers, tracebacks
+  from propagated `KeyboardInterrupt` or custom `BaseException`, direct
+  file-descriptor writes and `os._exit()`) are documented limits and are not
+  claimed as suppressed. Over-cap and enumeration-error tests assert each fixed
+  error code's exact text line and JSON error envelope, exit 2 and no plugin
+  import marker; metadata-access-raise fixtures assert null fields and no
+  uncaught exception or traceback.
 - Platform smoke: run the focused fixture matrix on Linux and Windows CI;
   ensure tests use no POSIX-only symlinks/locks and use path construction
   portable to Windows. On a Windows runner, importable fake adapters named like
@@ -867,15 +946,19 @@ Create disposable fixture packages for:
   `--diagnose` and `--adapter` and their exit/JSON semantics; update
   `docs/adapters.md` with a short "Diagnosing adapter discovery" section
   covering the status table, fixed remediation, trust boundary, no auto-fix,
-  the `missing-dependency` best-effort guess, scoped-query import differences
-  and POSIX-only platform note; update `docs/limits-and-platform.md` if it
-  lists read-only/diagnostic commands; add or extend docs-contract assertions
-  that the new flags are documented. Q23 must update the reviewed current
-  `CLI_HASH` pin in `tests/test_experimental_cli_parser_contract.py` for its
-  reviewed CLI bytes while preserving historical pins, and update any route
-  snapshot only if its current expectation changes; no route is added and
-  release workflow expectations stay unchanged. No schema, migration,
-  workspace or persisted format docs change.
+  the `missing-dependency` best-effort guess, scoped-query import differences,
+  the `SystemExit` continuation difference, the load-time-only Python-level
+  stdout/stderr redirection and its residual limits (outputs after load,
+  propagated `BaseException` tracebacks, direct file-descriptor writes and
+  `os._exit()`) and the POSIX-only platform note; update
+  `docs/limits-and-platform.md` if it lists read-only/diagnostic commands; add
+  or extend docs-contract assertions that the new flags are documented. Q23
+  must update the reviewed current `CLI_HASH` pin in
+  `tests/test_experimental_cli_parser_contract.py` for its reviewed CLI bytes
+  while preserving historical pins, and update any route snapshot only if its
+  current expectation changes; no route is added and release workflow
+  expectations stay unchanged. No schema, migration, workspace or persisted
+  format docs change.
 
 ### 6.3 Out of scope
 
@@ -928,3 +1011,15 @@ Resolved in amendment 1:
 - The optional `--adapter NAME` query is included in Q23; it is not deferred.
 - Q23 has no raw detail mode. Any future detail mode would require its own
   design gate with its own redaction and canary contract.
+
+Resolved in amendment 2:
+
+- `diagnose-required` is checked before requested-name validation, so an
+  unsafe `--adapter` value without `--diagnose` reports `diagnose-required`.
+- The 256 entry point record cap counts all entry points returned by the group
+  enumeration before `--adapter` filtering.
+- The Python-level stdout/stderr redirection is restored in a `finally` block
+  after each guarded `ep.load()` call.
+- An installed plugin with an unsafe raw entry point name cannot be queried
+  with `--adapter`: the raw name is refused as `invalid-adapter-name`, while a
+  full diagnosis still loads it and reports it with a redacted name.
