@@ -1,14 +1,18 @@
 # Authoring error context RFC (Q04)
 
-Status: proposed design gate, amended after review round 1. Not implemented.
-Design acceptance is not implementation acceptance.
+Status: accepted design gate, amended after review round 1. Implementation in
+progress on the Q04 implementation branch. Design acceptance is not
+implementation acceptance.
 
 Amendment history: the first revision added the four Q03 observed cases. Review
 round 1 asked for two additional batch validation leak paths to be covered,
 bounded ID rendering in the claim reference refusal, a full schema allowlist
 built from the existing constants, route-neutral wording, the validation
 fallback diagnostics trade-off, and a wider test plan. This amended revision
-folds those changes in.
+folds those changes in. The implementation revision folds the design-gate
+limitations: it records the remaining out-of-scope ID echoes, corrects the
+size-bound wording, labels regression guards in the test plan, and states the
+locator-hint precedence rule.
 
 The code and test inventory is written against `main` at
 `33625ebcf7c6cc7498f8a610e7307869eebd8574`.
@@ -635,6 +639,10 @@ strings, pydantic types or pydantic URLs. The fallback fixed message is used
 for any other manifest validation failure in this authoring path so raw
 pydantic text cannot leak through the same catch block.
 
+The locator hint takes precedence whenever a recognized structured locator
+shape is present, even if another field is also invalid; after migrating, the
+remaining field error receives the generic fallback message.
+
 Before text, observed JSONL-on-0.1 case:
 
 ```text
@@ -826,8 +834,9 @@ string such as `a/b/Q04-CANARY` would otherwise match the pattern and be
 repeated. This is presentation only: it does not change ID validation, stored
 IDs, ordering or refusal conditions. A valid manifest ID containing `/` is
 accepted as before, but this one message displays the placeholder for it. The
-maximum text refusal with two 64-character safe IDs is 290 bytes; the
-placeholder form is 188 bytes, so the refusal stays bounded.
+maximum text refusal with two 64-character safe IDs is 290 bytes for
+`supports` and 293 bytes for `contradicts`; the placeholder form is 188 bytes,
+so the refusal stays well under 512 bytes.
 
 Before text (valid IDs, unchanged rendering plus the new fixed remediation):
 
@@ -899,7 +908,8 @@ the safe rule; long IDs, whitespace or control characters, leading `/` or `.`,
 interior `/`, and all other non-matching values become `'<redacted-id>'`. For
 the review repro with a 5,000-character `supports` target, the after line is
 the placeholder form above; the 5,000 characters do not appear, and the text
-is 188 bytes (at most 290 bytes when both IDs are safe 64-character IDs).
+is 188 bytes (290 bytes for `supports` and 293 bytes for `contradicts` when
+both IDs are safe 64-character IDs, well under 512 bytes).
 
 How a researcher fixes it: add the missing run, artifact, result or claim
 entry to the same batch file so the target exists in the final manifest, or add
@@ -1109,8 +1119,11 @@ the eligible panel and a separate implementation PR is opened.
 
 ### 5.1 Failing-before and passing-after tests
 
-Each test below must fail on base `33625ebcf7c6cc7498f8a610e7307869eebd8574`
-and pass after implementation.
+Tests for new refusal text and sanitized diagnostics below must fail on base
+`33625ebcf7c6cc7498f8a610e7307869eebd8574` and pass after implementation.
+Regression guards (preservation, duplicate-ID, missing-locator, accepted
+locator and existing refusal tests) are labelled as such and are expected to
+pass both before and after.
 
 1. `tests/test_cli_migrate.py`:
    - New `test_migrate_grammar_text_names_to_form_and_stays_sanitized`:
@@ -1124,11 +1137,13 @@ and pass after implementation.
    - Extend or add a JSON assertion: closed `runevidence-migrate-error-v1`
      document is byte-identical to the pre-change closed document with keys
      `format`, `ok`, `exit_code`, `error` and `error == {"code":
-     "INVALID_ARGUMENTS"}`.
+     "INVALID_ARGUMENTS"}`. This is a preservation guard and passes before and
+     after.
    - Add a wrapper parity test (here or in `tests/test_flagmark_cli.py`) that
      compares `runevidence.cli.main` and `flagmark_cli.main(["experiment", ...])`
      output bytes, exit code and folder tree state for the grammar refusal and
-     a successful migration.
+     a successful migration. This is a route-parity regression guard and passes
+     before and after.
 2. `tests/test_authoring.py`:
    - New `test_result_add_object_locator_schema_hint_is_sanitized`: for schema
      0.1 and 0.2 manifests with a `jsonl` locator object, assert exit 2, exact
@@ -1146,9 +1161,10 @@ and pass after implementation.
      result add case that gets the 0.1 hint.
    - Add an other-locator-kind case such as a `tensorboard` object on a schema
      0.4 manifest, asserting the generic fallback and no locator-specific hint.
-   - New `test_result_add_accepts_eligible_structured_locators`: schema 0.3
-     accepts a `jsonl` object and schema 0.4 accepts both `jsonl` and `csv-cell`
-     objects, exit 0, and the written manifest retains the expected locator.
+   - New `test_result_add_accepts_eligible_structured_locators` (regression
+     guard, passes before and after): schema 0.3 accepts a `jsonl` object and
+     schema 0.4 accepts both `jsonl` and `csv-cell` objects, exit 0, and the
+     written manifest retains the expected locator.
    - New `test_authoring_invalid_manifest_fallback_is_sanitized`: force
      invalid manifest edits (for example an unknown result key containing a
      canary value, a `metric_definition` missing `definition_id`, and a
@@ -1195,8 +1211,9 @@ and pass after implementation.
      no canary, no `pydantic.dev`, no `input_value`, no URLs, no path, unchanged
      manifest bytes, no backup and no temp files. Repeat with `--json` and
      legacy/wrapper parity; keep a valid-ID artifact case proving success is
-     unaffected.
-   - New regression coverage for duplicate IDs and missing locator cases:
+     unaffected (regression guard, passes before and after).
+   - New regression coverage (regression guards, pass before and after) for
+     duplicate IDs and missing locator cases:
      batch duplicate ID across entries and across sections still refuses with
      exit 2, `duplicate ID` text, no write and no backup; a result with a
      locator and no `artifact_id` still refuses with `has a locator but no
@@ -1344,6 +1361,12 @@ exit status is 2. For the batch leak fixtures, assert the output has no
   validation wrapper at `src/runevidence/capture.py:74`. These are not part of
   the Q03 observed cases or the two batch catch sites in this RFC and may need
   a separate security follow-up if the panel wants them covered.
+- Bounding or redacting other user-controlled ID echoes listed as follow-up:
+  single-entry `authoring.evidence add/edit` `_check_refs` at
+  `src/runevidence/authoring.py:104` (unbounded echo at line 114, including
+  non-string target reprs), and the batch relationship source/target and
+  duplicate-ID messages at `src/runevidence/batch_authoring.py`. These are left
+  unchanged here and are recorded for a separate follow-up.
 - Changing `flagmark_cli.py` dispatch, legacy `runevidence` routes,
   `rungraph` workspace authoring, workspace JSON formats, SQLite behavior or
   schema files.

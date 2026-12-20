@@ -237,8 +237,15 @@ HISTORICAL_READER_DIGEST_23 = (
 # pin is an exact byte SHA-256. Nothing is normalized during checking. Static
 # != plugin safety.
 CLI_HASH = frozenset({
-    # runs JSON large-string streaming opt-in (2026-12-19):
+    # authoring error context and migrate grammar hint (2026-12-20):
     # 43-route surface.
+    "ca69d74bae64497b6e449c94aee792663d03aad4ebe641d7e2bca264123379aa",  # LF
+    "8fb69b514d07730ebe56e8ecee30f2fe8793797d2df6eca1c62236ac41820681",  # CRLF
+})
+# Exact reviewed 43-route CLI bytes before the authoring error context RFC:
+# runs JSON large-string streaming opt-in surface. HISTORICAL RECORD for that
+# snapshot only; never accepted as the current pin.
+HISTORICAL_43_ROUTE_PRE_Q04_ERROR_CONTEXT_CLI_HASH = frozenset({
     "d621ca036a048a3983b9f8c64ccd451c3f4dbb7891b834c5d15fde4c87a25cb7",  # LF
     "f7f7327c50803fba1805b67da579f5eb8c5c93c6f8713a95b564b3fe54dd4c68",  # CRLF
 })
@@ -350,6 +357,7 @@ def source(path, *, source_kind):
                   | HISTORICAL_40_ROUTE_PRE_EXPORT_TARGET_CLI_HASH
                   | HISTORICAL_40_ROUTE_PRE_RESCAN_RECOVERY_CLI_HASH
                   | HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH
+                  | HISTORICAL_43_ROUTE_PRE_Q04_ERROR_CONTEXT_CLI_HASH
                   | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
                   | {HISTORICAL_SEVEN_ROUTE_CLI_HASH, *HISTORICAL_READER_HASHES})
     assert accepted.isdisjoint(historical), "historical digest offered as a current pin"
@@ -406,6 +414,7 @@ def test_current_contract_preserves_historical_baselines():
                                | HISTORICAL_40_ROUTE_PRE_EXPORT_TARGET_CLI_HASH
                                | HISTORICAL_40_ROUTE_PRE_RESCAN_RECOVERY_CLI_HASH
                                | HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH
+                               | HISTORICAL_43_ROUTE_PRE_Q04_ERROR_CONTEXT_CLI_HASH
                                | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
                                | {HISTORICAL_SEVEN_ROUTE_CLI_HASH})
     assert type(READER_HASH) is str

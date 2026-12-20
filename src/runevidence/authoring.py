@@ -11,6 +11,35 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .manifest import LoadedManifest, validate_manifest
+from .models import (
+    SCHEMA_VERSION,
+    SCHEMA_VERSION_0_2,
+    SCHEMA_VERSION_0_3,
+    SCHEMA_VERSION_0_4,
+    SCHEMA_VERSION_0_5,
+    SCHEMA_VERSION_0_6,
+    SCHEMA_VERSION_0_7,
+    SCHEMA_VERSION_0_8,
+    SCHEMA_VERSION_0_9,
+    SCHEMA_VERSION_0_10,
+    SCHEMA_VERSION_0_11,
+)
+
+_KNOWN_SCHEMA_VERSIONS = (
+    SCHEMA_VERSION,
+    SCHEMA_VERSION_0_2,
+    SCHEMA_VERSION_0_3,
+    SCHEMA_VERSION_0_4,
+    SCHEMA_VERSION_0_5,
+    SCHEMA_VERSION_0_6,
+    SCHEMA_VERSION_0_7,
+    SCHEMA_VERSION_0_8,
+    SCHEMA_VERSION_0_9,
+    SCHEMA_VERSION_0_10,
+    SCHEMA_VERSION_0_11,
+)
+
+_GENERIC_INVALID_MANIFEST = "the edited manifest is not valid"
 
 
 class AuthoringError(ValueError):
@@ -86,11 +115,48 @@ def _check_link_types(manifest) -> None:
             )
 
 
+def _manifest_validation_hint(raw: object) -> str | None:
+    if not isinstance(raw, dict):
+        return None
+    if "schema_version" in raw:
+        version = raw["schema_version"]
+        if not isinstance(version, str) or version not in _KNOWN_SCHEMA_VERSIONS:
+            return None
+    else:
+        version = SCHEMA_VERSION
+    results = raw.get("results", ())
+    if not isinstance(results, list):
+        return None
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        locator = result.get("locator")
+        if not isinstance(locator, dict):
+            continue
+        kind = locator.get("kind")
+        if kind == "jsonl" and version in (SCHEMA_VERSION, SCHEMA_VERSION_0_2):
+            return (
+                "a jsonl locator object requires schema_version 0.3 or later; "
+                f"this manifest declares schema {version}. "
+                "Run 'migrate PATH --to 0.3' and retry."
+            )
+        if kind == "csv-cell" and version in (
+            SCHEMA_VERSION, SCHEMA_VERSION_0_2, SCHEMA_VERSION_0_3
+        ):
+            return (
+                "a csv-cell locator object requires schema_version 0.4 or later; "
+                f"this manifest declares schema {version}. "
+                "Run 'migrate PATH --to 0.4' and retry."
+            )
+    return None
+
+
 def _validate(raw: dict) -> None:
     try:
         manifest = validate_manifest(raw)
-    except Exception as exc:
-        raise AuthoringError(f"the edited manifest is not valid: {exc}") from None
+    except Exception:
+        hint = _manifest_validation_hint(raw)
+        raise AuthoringError(hint or _GENERIC_INVALID_MANIFEST) from None
     _check_link_types(manifest)
 
 

@@ -30,7 +30,13 @@ omitted fields are preserved.
 
 `locator` is a JSON Pointer string for a `.json` artifact, or an object such as
 `{"kind": "jsonl", "line": 1, "pointer": "/accuracy"}` (schema 0.3+) or
-`{"kind": "csv-cell", "row": 2, "column": 1, "header": "accuracy"}` (schema 0.4+). From
+`{"kind": "csv-cell", "row": 2, "column": 1, "header": "accuracy"}` (schema 0.4+). A
+structured locator object requires the matching schema version. On an older manifest, the
+refusal names the route-neutral migration command to run, for example `migrate PATH --to 0.3`
+for `jsonl` or `migrate PATH --to 0.4` for `csv-cell`, and repeats no raw validation text,
+manifest content, paths or IDs. When a recognized structured locator object is present, that
+schema hint takes precedence even if another field is also invalid; after migrating, the
+remaining invalid field receives the generic `the edited manifest is not valid` refusal. From
 schema 0.3 onward a locator needs `artifact_id`; 0.1/0.2 accept the legacy string form without
 one. A targeted artifact without a recorded digest is a warning in 0.1/0.2 and a
 `locator-no-digest` error from 0.3 onward. `remove --id ID` refuses while another result,
@@ -373,7 +379,10 @@ document:
 ```
 
 A refusal before the replacement emits `{"format": "runevidence-author-batch-v1", "ok": false,
-"error": "...", "exit_code": 2}` and writes nothing. If the staged replacement itself fails after
+"error": "...", "exit_code": 2}` and writes nothing. The batch validation catches (artifact
+construction and final manifest validation) and the structured locator refusal use fixed
+messages and repeat no raw validation text, pydantic details, manifest content, paths or
+candidate IDs. If the staged replacement itself fails after
 the backup generation was written, the manifest is unchanged and the failure object adds
 `"backup": "PATH"` naming the saved previous manifest; the text form says the manifest was not
 replaced and names the backup. The text form on success prints one proposed line per new entity,
