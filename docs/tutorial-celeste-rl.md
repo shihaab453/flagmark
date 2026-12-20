@@ -185,14 +185,67 @@ Claim "claim-mixed-copy-retention": needs human text review [["dependency_change
   heuristic literal check: result "clone-retained-share-median" old_value=0.7772 literal_in_claim_text=True, new_value=0.7773 literal_in_claim_text=False
 ```
 
-`claim-review` never rewrites prose. Update the claim by hand with `flagmark experiment evidence
-edit` (or restore the original metric), then rerun `validate --strict`. The `--before` report is a
-diff against that saved snapshot: it continues to list a claim whose recorded values and prose
-changed relative to the old snapshot, even after the prose is updated. To check the current
-manifest, run `flagmark experiment claim-review PATH` without `--before`; `--gate` there exits `1`
-only while a current-context review candidate or integrity failure remains. In a change-review
-job, compare the new manifest against the old snapshot with `--before ... --gate` while the
-change awaits human review, then refresh the saved baseline once the prose edit is accepted.
+`claim-review` never rewrites prose. A human decides whether and how to update the claim text
+and whether the recorded value is justified. The existing manual route remains valid: update the
+claim by hand with `flagmark experiment evidence edit` (or restore the original metric), then
+rerun `validate --strict`. The `--before` report is a diff against that saved snapshot: it
+continues to list a claim whose recorded values and prose changed relative to the old snapshot,
+even after the prose is updated. To check the current manifest, run
+`flagmark experiment claim-review PATH` without `--before`; `--gate` there exits `1` only while a
+current-context review candidate or integrity failure remains. In a change-review job, compare
+the new manifest against the old snapshot with `--before ... --gate` while the change awaits
+human review, then refresh the saved baseline once the prose edit is accepted.
+
+Optionally, the same human-supplied wording change can be bound to the exact reviewed manifest
+bytes with `claim-correct`. The numeric change below is only an illustrative human-supplied
+wording edit for an already rehashed recorded value (`0.7772` to `0.7773`); it is not a scientific
+correction, a finding that the old value was scientifically wrong, or an assessment that the new
+value is justified. `claim-correct` never generates prose, substitutes numbers, changes recorded
+results or clears review candidates, and its output reports
+`human_review: "human_supplied_claim_text"`, `evidence_verification: "not_performed"` and
+`scientific_validity: "not_evaluated"`. `claim-correct` is newer than the published `0.2.0a2`
+alpha; run this optional section from a source checkout that includes it or a later release.
+
+Compute the exact current manifest digest and write the four-key plan:
+
+```bash
+MANIFEST_SHA=$(sha256sum /tmp/flagmark-celeste-variation/experiment/runevidence.json | awk '{print $1}')
+cat > /tmp/flagmark-celeste-variation/claim-correct-plan.json <<EOF
+{
+  "format": "runevidence-claim-text-correction-plan-v1",
+  "claim_id": "claim-mixed-copy-retention",
+  "expected_manifest_sha256": "$MANIFEST_SHA",
+  "claim": "The mixed self-distillation copy stage recorded per-lineage Room 1 retained shares of 0.8078, 0.7726, 0.7819 and 0.7232, with a median retained share of 0.7773."
+}
+EOF
+flagmark experiment claim-correct /tmp/flagmark-celeste-variation/experiment \
+  --plan /tmp/flagmark-celeste-variation/claim-correct-plan.json --dry-run --json
+```
+
+Preview takes no lock, writes nothing and creates no backup. `--json` emits one
+`runevidence-claim-correct-v1` document with `dry_run: true`, `written: false`, `changed: true`,
+`backup: null`, `backup_created: false`, the current and prospective manifest digests, and
+`human_review: "human_supplied_claim_text"`, `evidence_verification: "not_performed"`,
+`scientific_validity: "not_evaluated"`. To apply the exact same reviewed plan, run with
+`--apply` instead of `--dry-run`:
+
+```bash
+flagmark experiment claim-correct /tmp/flagmark-celeste-variation/experiment \
+  --plan /tmp/flagmark-celeste-variation/claim-correct-plan.json --apply --json
+```
+
+`--apply` takes the folder admission lock where supported, verifies the current manifest bytes
+still match the plan digest, validates the edit with the existing evidence-edit rules, creates or
+reuses the next backup generation (here `runevidence.json.bak.2`, with `backup_created: true`),
+and atomically replaces the manifest. The manifest now contains the supplied claim text while all
+other claim fields, results, artifacts, relationships and source files remain unchanged. A plan
+whose expected digest does not match current bytes refuses `STALE_MANIFEST` with exit `2`, no
+write and no backup, including after any intervening edit or after reusing an already-applied
+plan without refreshing the digest. `validate --strict` is green again, while
+`claim-review --before /tmp/flagmark-celeste-variation/before.json --gate` still lists the changed
+claim until the saved baseline is refreshed. To verify the updated current text, run
+`claim-review` without `--before`; it reports the new claim prose and `Scientific validity: not
+evaluated`, not a scientific verdict.
 
 Some human-readable write, check and footer messages still print legacy `runevidence` command
 names next to a `flagmark` invocation (for example `Next: runevidence validate` or a
