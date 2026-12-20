@@ -204,7 +204,12 @@ def test_batch_value_mismatch_and_unsupported_locator_are_refused(tmp_path: Path
     assert (root / MANIFEST).read_bytes() == before
 
     batch = base_batch()
-    batch["results"][0]["locator"] = {"kind": "jsonl", "line": 1, "pointer": "/metrics/accuracy"}
+    batch["results"][0]["locator"] = {
+        "kind": "tensorboard",
+        "tag": "accuracy",
+        "step": 1,
+        "occurrence": 0,
+    }
     assert main(["author-batch", str(root), "--file", write_batch(root, batch)]) == 2
     assert "unsupported locator kind" in capsys.readouterr().out
     assert (root / MANIFEST).read_bytes() == before
@@ -856,11 +861,9 @@ def test_batch_structured_locator_refusal_names_locator_and_remediation(
     })
     batch_path = write_batch(root, batch)
     message = (
-        "results[2].locator uses an unsupported locator kind; batch authoring "
-        "accepts only a JSON-pointer string locator or null. Use a JSON-pointer "
-        "string locator, or add this result separately with 'result add' after "
-        "migrating to the schema version that supports the locator kind (0.3 for "
-        "jsonl, 0.4 for csv-cell)."
+        "results[2].locator requires schema_version 0.3 or later for a jsonl "
+        "locator object; this manifest declares schema 0.1. Run 'migrate PATH "
+        "--to 0.3' and retry."
     )
 
     _assert_batch_refusal(

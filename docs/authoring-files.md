@@ -346,15 +346,30 @@ against the existing manifest.
   directories, and files over the 50 MiB reader limit. Caller-supplied digest and size fields are
   not accepted; they are not in the allowed key set.
 - `results` accepts `id`, `run_id`, `name`, optional `value`, `artifact_id`, `locator`, `metadata`
-  and `metric_definition`. A non-null locator must be a JSON Pointer string (empty or starting
-  with `/`) naming a `.json` artifact, and `artifact_id` is required with it. Batch authoring
-  refuses structured locator objects (`jsonl`, `csv-cell`, TensorBoard and other future kinds).
+  and `metric_definition`. A non-null locator may be a JSON Pointer string (empty or starting
+  with `/`) naming a `.json` artifact, or an exact existing `jsonl` locator object
+  `{"kind": "jsonl", "line": 1, "pointer": "/val"}` on manifest schema 0.3 through 0.11.
+  `csv-cell`, TensorBoard and every other structured locator object are still refused with a
+  fixed unsupported-kind message; `jsonl` on schema 0.1 or 0.2 is refused with the fixed
+  `migrate PATH --to 0.3` hint. Extra or missing locator fields, a non-integer or out-of-range
+  `line`, and an invalid JSON Pointer receive fixed redacted messages with no submitted payload.
+  A `jsonl` result value must be a JSON scalar (`null`, boolean, integer, finite number or
+  string). An omitted value behaves like `null` during verification (it matches only a selected
+  null) and stays omitted when written. `artifact_id` is required with a non-null locator.
   The pointer must resolve to a single scalar equal to the recorded `value` (using FlagMark's
-  normal value comparator) before anything is written. When the artifact has a `run_id`, the
-  result's `run_id` must match it. Results on existing artifacts also verify that the artifact's
-  current bytes still match its recorded digest unless it is volatile; a missing file is refused
-  even without a locator, and a locator on an existing artifact with no recorded digest is
-  refused.
+  normal value comparator) before anything is written. A `jsonl` locator is verified against a
+  `.jsonl` source through the existing strict JSONL profile (BOM and CRLF accepted, bare CR,
+  NUL, invalid UTF-8, malformed selected lines and cap violations refused), one protected read
+  and one reader per artifact, and the shared checker comparator and selection rules. When the
+  artifact has a `run_id`, the result's `run_id` must match it. Existing artifacts re-verify
+  that current bytes still match their recorded digest; a `jsonl` locator on a missing,
+  directory, volatile or digestless existing artifact is refused, as is an extension mismatch
+  or a source profile, selection or value mismatch. Refusals use fixed messages with safe IDs
+  and a bounded locator display and echo no source line content. New artifacts are read once
+  and their digest and size come from that protected snapshot; JSON-pointer locator validation
+  and messages are unchanged. Results on existing artifacts also verify that their current
+  bytes still match the recorded digest unless volatile; a missing file is refused even
+  without a locator, and a pointer on an existing artifact with no recorded digest is refused.
 - `evidence` accepts the existing claim shape (`id`, `claim`, optional `supports`, `contradicts`,
   `source`, `metadata`). Every support/contradicts ID must exist in the final manifest after the
   batch is applied, and the existing link-kind rules are enforced.
@@ -406,9 +421,10 @@ document:
 
 A refusal before the replacement emits `{"format": "runevidence-author-batch-v1", "ok": false,
 "error": "...", "exit_code": 2}` and writes nothing. The batch validation catches (artifact
-construction and final manifest validation) and the structured locator refusal use fixed
-messages and repeat no raw validation text, pydantic details, manifest content, paths or
-candidate IDs. If the staged replacement itself fails after
+construction and final manifest validation) and the structured locator refusals (unsupported
+kind, schema version, shape, source state, profile, selection and value comparison) use fixed
+messages and repeat no raw validation text, pydantic details, manifest content, paths, source
+line content or candidate IDs. If the staged replacement itself fails after
 the backup generation was written, the manifest is unchanged and the failure object adds
 `"backup": "PATH"` naming the saved previous manifest; the text form says the manifest was not
 replaced and names the backup. The text form on success prints one proposed line per new entity,

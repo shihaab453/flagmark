@@ -21,12 +21,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from pydantic import ValidationError
+
 from . import authoring
 from .checks.files import _is_absolute, _read_snapshot_parts, _targeted_parts
-from .checks.results import MAX_JSON_BYTES, _MISSING, resolve_pointer, values_match
-from .locator_profiles import ProfileError, parse_json_document
+from .checks.results import (
+    MAX_JSON_BYTES,
+    _MISSING,
+    _LocatorValues,
+    resolve_pointer,
+    select_jsonl_value,
+    values_match,
+)
+from .locator_profiles import (
+    ProfileError,
+    compare_values,
+    display_locator,
+    parse_json_document,
+)
 from .manifest import LoadedManifest, artifact_to_dict, dump_raw, validate_manifest
-from .models import Artifact, ID_PATTERN, is_excluded_at_discovery
+from .models import Artifact, ID_PATTERN, JsonlLocator, is_excluded_at_discovery
 
 BATCH_FORMAT = "runevidence-author-batch-v1"
 MAX_BATCH_FILE_BYTES = 4 * 1024 * 1024
@@ -74,6 +88,73 @@ def _batch_artifact_validation_message(ident: object) -> str:
 
 class BatchAuthoringError(ValueError):
     """The batch cannot be applied as asked; nothing was written."""
+
+
+def _unsupported_locator_message(where: str) -> str:
+    return (
+        f"{where}.locator uses an unsupported locator kind; batch authoring "
+        "accepts a JSON-pointer string locator, a jsonl locator object "
+        "(schema 0.3 or later), or null."
+    )
+
+
+def _jsonl_locator_shape_message(where: str, exc: ValidationError) -> str:
+    """Map pydantic locator errors to fixed safe field or shape messages."""
+    errors = exc.errors()
+    types = {error.get("type") for error in errors}
+    if "extra_forbidden" in types or "missing" in types:
+        return (
+            f"{where}.locator must be a jsonl locator object with exactly the "
+            "keys kind, line and pointer"
+        )
+    fields = {
+        error["loc"][-1]
+        for error in errors
+        if isinstance(error.get("loc"), tuple) and error["loc"]
+    }
+    if "line" in fields:
+        return f"{where}.locator.line must be an integer from 1 to 9223372036854775807"
+    if "pointer" in fields:
+        return (
+            f"{where}.locator.pointer must be a JSON Pointer string (empty or "
+            "starting with '/', with ~0/~1 escapes only)"
+        )
+    return (
+        f"{where}.locator must be a jsonl locator object with exactly the keys "
+        "kind, line and pointer"
+    )
+
+
+def _structured_jsonl_locator(entry: dict[str, Any]) -> Optional[JsonlLocator]:
+    locator = entry.get("locator")
+    if isinstance(locator, dict) and locator.get("kind") == "jsonl":
+        return JsonlLocator.model_validate(locator)
+    return None
+
+
+def _structured_source_state_error(
+    result_id: str, display: str, artifact_id: str, state: str
+) -> BatchAuthoringError:
+    return BatchAuthoringError(
+        f"result {result_id} locator {display} source artifact {artifact_id} "
+        f"could not be used ({state})"
+    )
+
+
+def _ownership_conflict_message(
+    result_id: Any, run_id: Any, artifact_id: Any, artifact_run_id: Any,
+    *, structured: bool,
+) -> str:
+    if structured:
+        return (
+            f"result {_safe_id(result_id)} run_id {_safe_id(run_id)} conflicts "
+            f"with artifact {_safe_id(artifact_id)} run_id "
+            f"{_safe_id(artifact_run_id)}"
+        )
+    return (
+        f"result {result_id!r} run_id {run_id!r} conflicts with artifact "
+        f"{artifact_id!r} run_id {artifact_run_id!r}"
+    )
 
 
 @dataclass
@@ -307,7 +388,9 @@ def _normalise_run(raw: dict[str, Any], where: str) -> dict[str, Any]:
     return entry
 
 
-def _normalise_result(raw: dict[str, Any], where: str) -> dict[str, Any]:
+def _normalise_result(
+    raw: dict[str, Any], where: str, schema_version: str
+) -> dict[str, Any]:
     _check_keys(raw, _RESULT_KEYS, where)
     _text(raw, "id", where)
     _text(raw, "run_id", where)
@@ -323,19 +406,38 @@ def _normalise_result(raw: dict[str, Any], where: str) -> dict[str, Any]:
     if "artifact_id" in entry:
         _text(entry, "artifact_id", where)
     if "locator" in entry and entry["locator"] is not None:
-        if not isinstance(entry["locator"], str):
-            raise BatchAuthoringError(
-                f"{where}.locator uses an unsupported locator kind; batch authoring "
-                "accepts only a JSON-pointer string locator or null. Use a "
-                "JSON-pointer string locator, or add this result separately with "
-                "'result add' after migrating to the schema version that supports "
-                "the locator kind (0.3 for jsonl, 0.4 for csv-cell)."
+        locator = entry["locator"]
+        if isinstance(locator, str):
+            pointer = locator
+            if pointer != "" and not pointer.startswith("/"):
+                raise BatchAuthoringError(
+                    f"{where} locator {pointer!r} is not a JSON Pointer (it must be empty or start with '/')"
+                )
+        elif isinstance(locator, dict):
+            if locator.get("kind") != "jsonl":
+                raise BatchAuthoringError(_unsupported_locator_message(where))
+            hint = authoring._locator_schema_hint(
+                "jsonl", schema_version, where=where
             )
-        pointer = entry["locator"]
-        if pointer != "" and not pointer.startswith("/"):
-            raise BatchAuthoringError(
-                f"{where} locator {pointer!r} is not a JSON Pointer (it must be empty or start with '/')"
-            )
+            if hint is not None:
+                raise BatchAuthoringError(hint)
+            try:
+                model = JsonlLocator.model_validate(locator)
+            except ValidationError as exc:
+                raise BatchAuthoringError(
+                    _jsonl_locator_shape_message(where, exc)
+                ) from None
+            entry["locator"] = _sort_nested(model.model_dump(mode="json"))
+            value = entry.get("value")
+            if value is not None and not (
+                type(value) in (str, bool, int, float)
+                and not (type(value) is float and not math.isfinite(value))
+            ):
+                raise BatchAuthoringError(
+                    f"{where}.value is not a supported scalar for this locator kind"
+                )
+        else:
+            raise BatchAuthoringError(_unsupported_locator_message(where))
     if "metadata" in entry and not isinstance(entry["metadata"], dict):
         raise BatchAuthoringError(f"{where} needs 'metadata' to be an object")
     return entry
@@ -454,14 +556,61 @@ def _validate_run_metadata(
 
 
 def _validate_locator(
-    result: dict[str, Any], artifact: dict[str, Any], artifact_bytes: bytes | bytearray,
+    result: dict[str, Any],
+    artifact: dict[str, Any],
+    artifact_bytes: bytes | bytearray,
     root: Path,
+    *,
+    structured_locator: Optional[JsonlLocator] = None,
+    structured_lines: Optional[dict[str, set[int]]] = None,
+    locator_values_cache: Optional[dict[str, _LocatorValues]] = None,
 ) -> None:
     locator = result.get("locator")
     if locator is None:
         return
     artifact_id = artifact["id"]
     path = artifact["path"]
+    if structured_locator is not None:
+        result_id = _safe_id(result["id"])
+        safe_artifact_id = _safe_id(artifact_id)
+        display = display_locator(structured_locator)
+        if not path.replace("\\", "/").lower().endswith(".jsonl"):
+            raise BatchAuthoringError(
+                f"result {result_id} locator {display} needs a .jsonl artifact "
+                f"(artifact {safe_artifact_id})"
+            )
+        assert artifact_bytes is not None
+        assert structured_lines is not None and locator_values_cache is not None
+        values = locator_values_cache.get(artifact_id)
+        if values is None:
+            values = _LocatorValues(artifact_bytes)
+            lines = structured_lines.get(artifact_id)
+            if lines:
+                values.request_lines(lines)
+            locator_values_cache[artifact_id] = values
+        actual, failure = select_jsonl_value(structured_locator, values)
+        if failure == "profile":
+            raise BatchAuthoringError(
+                f"result {result_id} locator {display} could not be read under "
+                f"the strict profile in source artifact {safe_artifact_id}"
+            )
+        if failure in ("not_selectable", "not_found"):
+            raise BatchAuthoringError(
+                f"result {result_id} locator {display} was not found in source "
+                f"artifact {safe_artifact_id}"
+            )
+        if failure == "unsupported_value":
+            raise BatchAuthoringError(
+                f"result {result_id} locator {display} selects an unsupported "
+                f"value in source artifact {safe_artifact_id}"
+            )
+        recorded = result.get("value")
+        if not compare_values(recorded, actual):
+            raise BatchAuthoringError(
+                f"result {result_id} locator {display} does not match the "
+                f"recorded value in source artifact {safe_artifact_id}"
+            )
+        return
     if not path.replace("\\", "/").lower().endswith(".json"):
         raise BatchAuthoringError(
             f"result {result['id']!r} uses a JSON-pointer locator on non-JSON artifact {path!r}"
@@ -490,12 +639,30 @@ def _validate_locator(
         )
 
 
+def _cached_existing_read(
+    artifact: dict[str, Any],
+    existing_reads: dict[str, tuple[str, Any]],
+    root: Path,
+) -> tuple[str, Any]:
+    artifact_id = artifact["id"]
+    cached = existing_reads.get(artifact_id)
+    if cached is not None:
+        return cached
+    parts, targeted_state = _targeted_parts(root, artifact["path"])
+    read = _read_snapshot_parts(root, parts, cap=MAX_JSON_BYTES)
+    loaded = (targeted_state, read)
+    existing_reads[artifact_id] = loaded
+    return loaded
+
+
 def _result_artifact_source(
     entry: dict[str, Any],
     artifact_entries: dict[str, dict[str, Any]],
     artifact_bytes: dict[str, bytes | bytearray],
     existing_artifacts: dict[str, dict[str, Any]],
     root: Path,
+    existing_reads: dict[str, tuple[str, Any]],
+    structured_locator: Optional[JsonlLocator],
 ) -> tuple[dict[str, Any], Optional[bytes | bytearray]]:
     artifact_id = entry["artifact_id"]
     locator = entry.get("locator")
@@ -503,21 +670,54 @@ def _result_artifact_source(
         artifact = artifact_entries[artifact_id]
         data = artifact_bytes.get(artifact_id) if locator is not None else None
         if locator is not None and data is None:
+            if structured_locator is not None:
+                raise BatchAuthoringError(
+                    f"result {_safe_id(entry['id'])} locator source bytes are unavailable"
+                )
             raise BatchAuthoringError(
                 f"result {entry['id']!r} locator source bytes are unavailable"
             )
         return artifact, data
     artifact = existing_artifacts[artifact_id]
+    if structured_locator is not None:
+        result_id = _safe_id(entry["id"])
+        safe_artifact_id = _safe_id(artifact_id)
+        display = display_locator(structured_locator)
+        if artifact.get("artifact_type") == "directory":
+            raise _structured_source_state_error(
+                result_id, display, safe_artifact_id, "directory"
+            )
+        if artifact.get("volatile") is True:
+            raise _structured_source_state_error(
+                result_id, display, safe_artifact_id, "volatile"
+            )
+        if locator is not None and artifact.get("sha256") is None:
+            raise BatchAuthoringError(
+                f"artifact {safe_artifact_id} has no recorded sha256; a locator "
+                "needs a recorded digest to verify its value"
+            )
+        targeted_state, read = _cached_existing_read(artifact, existing_reads, root)
+        state = targeted_state if targeted_state != "ok" else read.state
+        if (
+            state != "ok"
+            or read.snapshot is None
+            or read.snapshot.data is None
+        ):
+            raise _structured_source_state_error(
+                result_id, display, safe_artifact_id, state
+            )
+        if read.snapshot.digest != artifact["sha256"]:
+            raise BatchAuthoringError(
+                f"artifact {safe_artifact_id} bytes do not match its recorded "
+                "sha256; run rehash or restore it before adding results"
+            )
+        return artifact, read.snapshot.data
     if locator is not None and artifact.get("sha256") is None:
         raise BatchAuthoringError(
             f"artifact {artifact_id!r} has no recorded sha256; a locator needs "
             "a recorded digest to verify its value"
         )
-    read = _read_snapshot_parts(
-        root,
-        _targeted_parts(root, artifact["path"])[0],
-        cap=MAX_JSON_BYTES,
-    )
+    _targeted_state, read = _cached_existing_read(artifact, existing_reads, root)
     if read.state != "ok" or read.snapshot is None or read.snapshot.data is None:
         raise _artifact_error(artifact_id, read.state, artifact["path"])
     if artifact.get("sha256") is not None and not artifact.get("volatile"):
@@ -527,7 +727,6 @@ def _result_artifact_source(
                 "run rehash or restore it before adding results"
             )
     data = read.snapshot.data if locator is not None else None
-    del read
     return artifact, data
 
 
@@ -563,6 +762,34 @@ def _section_ids(raw: dict[str, Any]) -> dict[str, str]:
             if isinstance(entry, dict) and isinstance(entry.get("id"), str):
                 found[entry["id"]] = section
     return found
+
+
+_CSV_CELL_MANIFEST_CAP_MESSAGE = (
+    "the resulting manifest would exceed the csv-cell verification limit "
+    "(10,000 entries or 16 MiB of header metadata)"
+)
+
+
+def _candidate_manifest_cap_error(
+    manifest: Any, new_results: list[dict[str, Any]]
+) -> Optional[str]:
+    """Pre-write candidate-manifest cap check scoped to added structured kinds.
+
+    Only a batch that adds at least one new csv-cell result triggers the
+    csv-cell manifest cap refusal, so a pointer-only or jsonl-only batch on an
+    already-capped manifest keeps its existing behaviour.
+    """
+    added_kinds = {
+        entry["locator"].get("kind")
+        for entry in new_results
+        if isinstance(entry.get("locator"), dict)
+    }
+    if "csv-cell" not in added_kinds:
+        return None
+    from .checks import _csv_cell_cap
+
+    capped, _ = _csv_cell_cap(manifest)
+    return _CSV_CELL_MANIFEST_CAP_MESSAGE if capped else None
 
 
 def plan_batch(
@@ -634,7 +861,7 @@ def _plan_batch(
                     raise BatchAuthoringError(f"{where} needs 'metadata' to be an object")
                 norm = copy.deepcopy(entry)
             elif section == "results":
-                norm = _normalise_result(entry, where)
+                norm = _normalise_result(entry, where, loaded.manifest.schema_version)
             elif section == "evidence":
                 norm = _normalise_evidence(entry, where)
             else:
@@ -667,6 +894,33 @@ def _plan_batch(
         for entry in normalised["results"]
         if entry.get("locator") is not None and isinstance(entry.get("artifact_id"), str)
     }
+    structured_lines: dict[str, set[int]] = {}
+    result_artifact_uses: dict[str, int] = {}
+    for entry in normalised["results"]:
+        artifact_id = entry.get("artifact_id")
+        if isinstance(artifact_id, str):
+            result_artifact_uses[artifact_id] = (
+                result_artifact_uses.get(artifact_id, 0) + 1
+            )
+        locator = entry.get("locator")
+        if (
+            isinstance(locator, dict)
+            and locator.get("kind") == "jsonl"
+            and isinstance(artifact_id, str)
+        ):
+            structured_lines.setdefault(artifact_id, set()).add(locator["line"])
+    existing_reads: dict[str, tuple[str, Any]] = {}
+    locator_values_cache: dict[str, _LocatorValues] = {}
+
+    def release_result_source(artifact_id: Any) -> None:
+        if not isinstance(artifact_id, str) or artifact_id not in result_artifact_uses:
+            return
+        remaining = result_artifact_uses[artifact_id] - 1
+        result_artifact_uses[artifact_id] = remaining
+        if remaining <= 0:
+            artifact_bytes.pop(artifact_id, None)
+            existing_reads.pop(artifact_id, None)
+            locator_values_cache.pop(artifact_id, None)
     for entry in sorted(normalised["artifacts"], key=lambda item: item["id"]):
         ident = entry["id"]
         raw_path = entry["path"]
@@ -790,32 +1044,80 @@ def _plan_batch(
         ident = entry["id"]
         locator = entry.get("locator")
         artifact_id = entry.get("artifact_id")
+        structured_locator = _structured_jsonl_locator(entry)
         if ident in existing_ids:
             if existing_ids[ident] != "results":
                 raise BatchAuthoringError(f"ID {ident!r} is already used by {existing_ids[ident]}")
             existing = _find_existing(raw, "results", ident)
             if existing is None or not _strict_equal(existing, entry):
+                if structured_locator is not None:
+                    raise BatchAuthoringError(
+                        f"result {_safe_id(ident)} already exists with different content"
+                    )
                 raise BatchAuthoringError(
                     f"result {ident!r} already exists with different content"
                 )
             if artifact_id is not None:
                 if artifact_id not in final_artifacts:
+                    if structured_locator is not None:
+                        raise BatchAuthoringError(
+                            f"result {_safe_id(ident)} artifact_id "
+                            f"{_safe_id(artifact_id)} is not in the final manifest"
+                        )
                     raise BatchAuthoringError(
                         f"result {ident!r} artifact_id {artifact_id!r} is not in the final manifest"
                     )
                 artifact, data = _result_artifact_source(
-                    entry, artifact_entries, artifact_bytes, existing_artifacts, root
+                    entry,
+                    artifact_entries,
+                    artifact_bytes,
+                    existing_artifacts,
+                    root,
+                    existing_reads,
+                    structured_locator,
                 )
+                if (
+                    structured_locator is not None
+                    and artifact.get("run_id") is not None
+                    and artifact.get("run_id") != entry["run_id"]
+                ):
+                    raise BatchAuthoringError(
+                        _ownership_conflict_message(
+                            ident,
+                            entry["run_id"],
+                            artifact_id,
+                            artifact.get("run_id"),
+                            structured=True,
+                        )
+                    )
                 if locator is not None:
-                    _validate_locator(entry, artifact, data, root)
+                    _validate_locator(
+                        entry,
+                        artifact,
+                        data,
+                        root,
+                        structured_locator=structured_locator,
+                        structured_lines=structured_lines,
+                        locator_values_cache=locator_values_cache,
+                    )
             elif locator is not None:
+                if structured_locator is not None:
+                    raise BatchAuthoringError(
+                        f"result {_safe_id(ident)} has a locator but no artifact_id"
+                    )
                 raise BatchAuthoringError(
                     f"result {ident!r} has a locator but no artifact_id"
                 )
             unchanged_counts["results"] += 1
+            release_result_source(artifact_id)
             continue
         run_id = entry["run_id"]
         if run_id not in final_runs:
+            if structured_locator is not None:
+                raise BatchAuthoringError(
+                    f"result {_safe_id(ident)} run_id {_safe_id(run_id)} is not "
+                    "in the final manifest"
+                )
             raise BatchAuthoringError(
                 f"result {ident!r} run_id {run_id!r} is not in the final manifest"
             )
@@ -823,27 +1125,56 @@ def _plan_batch(
         data = None
         if artifact_id is not None:
             if artifact_id not in final_artifacts:
+                if structured_locator is not None:
+                    raise BatchAuthoringError(
+                        f"result {_safe_id(ident)} artifact_id "
+                        f"{_safe_id(artifact_id)} is not in the final manifest"
+                    )
                 raise BatchAuthoringError(
                     f"result {ident!r} artifact_id {artifact_id!r} is not in the final manifest"
                 )
             artifact, data = _result_artifact_source(
-                entry, artifact_entries, artifact_bytes, existing_artifacts, root
+                entry,
+                artifact_entries,
+                artifact_bytes,
+                existing_artifacts,
+                root,
+                existing_reads,
+                structured_locator,
             )
             if artifact.get("run_id") is not None and artifact["run_id"] != run_id:
                 raise BatchAuthoringError(
-                    f"result {ident!r} run_id {run_id!r} conflicts with artifact "
-                    f"{artifact_id!r} run_id {artifact['run_id']!r}"
+                    _ownership_conflict_message(
+                        ident,
+                        run_id,
+                        artifact_id,
+                        artifact["run_id"],
+                        structured=structured_locator is not None,
+                    )
                 )
         if locator is not None:
             if artifact_id is None:
+                if structured_locator is not None:
+                    raise BatchAuthoringError(
+                        f"result {_safe_id(ident)} has a locator but no artifact_id"
+                    )
                 raise BatchAuthoringError(
                     f"result {ident!r} has a locator but no artifact_id"
                 )
-            _validate_locator(entry, artifact, data, root)
+            _validate_locator(
+                entry,
+                artifact,
+                data,
+                root,
+                structured_locator=structured_locator,
+                structured_lines=structured_lines,
+                locator_values_cache=locator_values_cache,
+            )
         new_entries["results"].append(entry)
         final_results.add(ident)
         changed_counts["results"] += 1
         lines.append(f"  result {ident}")
+        release_result_source(artifact_id)
 
     for entry in sorted(normalised["evidence"], key=lambda item: item["id"]):
         ident = entry["id"]
@@ -930,6 +1261,9 @@ def _plan_batch(
         raise BatchAuthoringError(
             hint or "the batch would produce an invalid manifest"
         ) from None
+    cap_error = _candidate_manifest_cap_error(manifest, new_entries["results"])
+    if cap_error is not None:
+        raise BatchAuthoringError(cap_error)
     for entry in new_entries["runs"]:
         try:
             authoring._validate_run_selectors(working, entry["id"])

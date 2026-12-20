@@ -328,13 +328,38 @@ class _LocatorValues:
             self._jsonl.index_lines(lines)
 
 
+def select_jsonl_value(
+    locator: JsonlLocator, values: _LocatorValues
+) -> tuple[Any, str | None]:
+    """Resolve one jsonl locator through the shared strict reader.
+
+    Returns ``(value, None)`` on a selected scalar, or ``(None, failure)``
+    with a fixed failure token: ``profile``, ``not_selectable``, ``not_found``
+    or ``unsupported_value``. Validate and batch authoring share this
+    selection order so the two paths cannot drift. The caller maps the tokens
+    to its own fixed wording and compares the value.
+    """
+    try:
+        line_value = values.jsonl_line(locator.line)
+    except LocatorMismatch:
+        return None, "not_selectable"
+    except ProfileError:
+        return None, "profile"
+    actual = resolve_pointer(line_value, locator.pointer)
+    if actual is _MISSING:
+        return None, "not_found"
+    if isinstance(actual, (dict, list)):
+        return None, "unsupported_value"
+    return actual, None
+
+
 def _check_one_targeted(
     result, artifact_path: str, locator: Any, values: _LocatorValues
 ) -> tuple[list[Finding], bool]:
     """Reference/content checks for one result after a good snapshot."""
     findings: list[Finding] = []
-    try:
-        if type(locator) is str:
+    if type(locator) is str:
+        try:
             document = values.json_document()
             actual = resolve_pointer(document, locator)
             if actual is _MISSING:
@@ -345,33 +370,48 @@ def _check_one_targeted(
                     )
                 )
                 return findings, True
-        else:
-            line_value = values.jsonl_line(locator.line)
-            actual = resolve_pointer(line_value, locator.pointer)
-            if actual is _MISSING:
-                findings.append(
-                    _value_error(
-                        result, artifact_path, locator,
-                        Code.locator_mismatch, "was not found",
-                    )
+        except ProfileError:
+            findings.append(
+                _value_error(
+                    result, artifact_path, locator,
+                    Code.locator_unreadable, "could not be read under the strict profile",
                 )
-                return findings, True
-    except LocatorMismatch:
-        findings.append(
-            _value_error(
-                result, artifact_path, locator,
-                Code.locator_mismatch, "was not selectable",
             )
-        )
-        return findings, True
-    except ProfileError:
-        findings.append(
-            _value_error(
-                result, artifact_path, locator,
-                Code.locator_unreadable, "could not be read under the strict profile",
+            return findings, True
+    else:
+        actual, failure = select_jsonl_value(locator, values)
+        if failure == "profile":
+            findings.append(
+                _value_error(
+                    result, artifact_path, locator,
+                    Code.locator_unreadable, "could not be read under the strict profile",
+                )
             )
-        )
-        return findings, True
+            return findings, True
+        if failure == "not_selectable":
+            findings.append(
+                _value_error(
+                    result, artifact_path, locator,
+                    Code.locator_mismatch, "was not selectable",
+                )
+            )
+            return findings, True
+        if failure == "not_found":
+            findings.append(
+                _value_error(
+                    result, artifact_path, locator,
+                    Code.locator_mismatch, "was not found",
+                )
+            )
+            return findings, True
+        if failure == "unsupported_value":
+            findings.append(
+                _value_error(
+                    result, artifact_path, locator,
+                    Code.locator_unsupported_value, "selects an unsupported value",
+                )
+            )
+            return findings, True
 
     if isinstance(actual, (dict, list)):
         findings.append(
