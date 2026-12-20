@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from runevidence import cli
+from runevidence import flagmark_cli
 from runevidence import migrate as migrate_module
 from runevidence.models import MANIFEST_FILENAME
 
@@ -97,6 +98,13 @@ def run_cli(argv) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = cli.main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+def run_flagmark(argv) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = flagmark_cli.main(["experiment", *argv])
     return code, out.getvalue(), err.getvalue()
 
 
@@ -356,6 +364,89 @@ def test_grammar_failures_are_sanitized_invalid_arguments(tmp_path, template):
     assert "usage:" not in out and "error:" not in out.lower().replace("error (", "")
     assert disk_bytes(path) == before
     assert names(folder) == [MANIFEST]
+
+
+Q04_GRAMMAR_LINE = (
+    "ERROR (INVALID_ARGUMENTS): the migrate command line is invalid. Use: "
+    "migrate PATH --to VERSION (for example, migrate . --to 0.3). "
+    "Nothing was written."
+)
+
+
+@pytest.mark.parametrize(
+    "bad_argv",
+    [
+        ["CANARY_Q04_MIGRATE_9f"],
+        ["--CANARY_Q04_MIGRATE_9f"],
+    ],
+    ids=["positional-canary", "option-like-canary"],
+)
+def test_migrate_grammar_text_names_to_form_and_stays_sanitized(tmp_path, bad_argv):
+    folder = tmp_path / "Q04-CANARY-PATH-9f"
+    path = write_manifest(folder)
+    before = disk_bytes(path)
+    argv = ["migrate", str(folder), *bad_argv]
+
+    code, out, err = run_cli(argv)
+
+    assert (code, err) == (2, "")
+    assert out == Q04_GRAMMAR_LINE + "\n"
+    assert out.count("\n") == 1
+    assert "usage:" not in out
+    assert "error:" not in out.lower().replace("error (", "")
+    assert str(folder) not in out and str(path) not in out
+    assert "Q04-CANARY-PATH-9f" not in out
+    assert "CANARY_Q04_MIGRATE_9f" not in out
+    assert disk_bytes(path) == before
+    assert names(folder) == [MANIFEST]
+    assert temps(folder) == []
+
+    code, out, err = run_cli([*argv, "--json"])
+
+    assert (code, err) == (2, "")
+    assert out == json.dumps({
+        "format": "runevidence-migrate-error-v1",
+        "ok": False,
+        "exit_code": 2,
+        "error": {"code": "INVALID_ARGUMENTS"},
+    }, indent=2, ensure_ascii=True, allow_nan=False) + "\n"
+    assert_error(out, "INVALID_ARGUMENTS", ("CANARY_Q04_MIGRATE_9f", "Q04-CANARY-PATH-9f"))
+    assert disk_bytes(path) == before
+    assert names(folder) == [MANIFEST]
+    assert temps(folder) == []
+
+
+def test_migrate_grammar_and_success_match_across_routes(tmp_path):
+    folder = tmp_path / "Q04-CANARY-PARITY-9f"
+    path = write_manifest(folder)
+    before = disk_bytes(path)
+
+    def state():
+        return {p.name: disk_bytes(p) for p in sorted(folder.iterdir()) if p.is_file()}
+
+    for extra in ((), ("--json",)):
+        argv = ["migrate", str(folder), "CANARY_Q04_MIGRATE_9f", *extra]
+        legacy = run_cli(argv)
+        wrapped = run_flagmark(argv)
+        assert wrapped[0] == legacy[0]
+        assert wrapped[1].encode("utf-8") == legacy[1].encode("utf-8")
+        assert wrapped[2].encode("utf-8") == legacy[2].encode("utf-8")
+        assert legacy[0] == 2 and legacy[2] == ""
+        assert disk_bytes(path) == before
+        assert names(folder) == [MANIFEST]
+
+    legacy = run_cli(["migrate", str(folder), "--to", "0.2"])
+    legacy_state = state()
+    assert legacy[0] == 0 and legacy[2] == ""
+
+    for item in folder.iterdir():
+        item.unlink()
+    path.write_bytes(before)
+    wrapped = run_flagmark(["migrate", str(folder), "--to", "0.2"])
+    assert wrapped[0] == legacy[0]
+    assert wrapped[1].encode("utf-8") == legacy[1].encode("utf-8")
+    assert wrapped[2].encode("utf-8") == legacy[2].encode("utf-8")
+    assert state() == legacy_state
 
 
 @pytest.mark.parametrize(

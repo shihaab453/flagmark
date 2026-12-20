@@ -6,6 +6,7 @@ import hashlib
 import copy
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -13,6 +14,7 @@ import pytest
 
 from runevidence import batch_authoring
 from runevidence.cli import main
+from runevidence.flagmark_cli import main as flagmark_main
 from runevidence.manifest import dump_raw
 
 MANIFEST = "runevidence.json"
@@ -780,3 +782,298 @@ def test_batch_refuses_workspace_document_artifact_path(tmp_path: Path, capsys):
         out = capsys.readouterr().out
         assert "workspace document" in out
         assert (root / MANIFEST).read_bytes() == before
+
+
+def _snapshot(root: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _run_main(main_fn, argv, capsys):
+    capsys.readouterr()
+    code = main_fn(argv)
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def _assert_routes_same(argv, capsys):
+    legacy = _run_main(main, argv, capsys)
+    wrapped = _run_main(flagmark_main, ["experiment", *argv], capsys)
+    assert legacy[0] == wrapped[0]
+    assert legacy[1].encode("utf-8") == wrapped[1].encode("utf-8")
+    assert legacy[2].encode("utf-8") == wrapped[2].encode("utf-8")
+    return legacy
+
+
+def _assert_batch_refusal(argv, message, root, capsys, *, forbidden=()):
+    before = _snapshot(root)
+    outputs = {}
+    for extra in ((), ("--json",)):
+        code, out, err = _assert_routes_same([*argv, *extra], capsys)
+        assert (code, err) == (2, "")
+        outputs[extra] = out
+        for token in forbidden:
+            assert token not in out
+        assert "pydantic.dev" not in out
+        assert "pydantic" not in out.lower()
+        assert "input_value" not in out
+        assert "Traceback" not in out
+        assert _snapshot(root) == before
+    assert outputs[()] == f"ERROR: {message}\nNothing was written.\n"
+    document = json.loads(outputs[("--json",)])
+    assert set(document) == {"format", "ok", "error", "exit_code"}
+    assert document == {
+        "format": BATCH_FORMAT,
+        "ok": False,
+        "error": message,
+        "exit_code": 2,
+    }
+    assert outputs[()] == f"ERROR: {document['error']}\nNothing was written.\n"
+    return outputs
+
+
+def test_batch_structured_locator_refusal_names_locator_and_remediation(
+    tmp_path: Path, capsys
+):
+    parent = tmp_path / "Q04-CANARY-PATH-9f"
+    root = make_root(parent)
+    batch = base_batch()
+    batch["results"].append({
+        "id": "structured",
+        "run_id": "run-a",
+        "name": "structured",
+        "value": 0.75,
+        "artifact_id": "summary",
+        "locator": {
+            "kind": "jsonl",
+            "line": 1,
+            "pointer": "/metrics/accuracy",
+            "canary": "CANARY_Q04_LOCATOR_9f",
+        },
+    })
+    batch_path = write_batch(root, batch)
+    message = (
+        "results[2].locator uses an unsupported locator kind; batch authoring "
+        "accepts only a JSON-pointer string locator or null. Use a JSON-pointer "
+        "string locator, or add this result separately with 'result add' after "
+        "migrating to the schema version that supports the locator kind (0.3 for "
+        "jsonl, 0.4 for csv-cell)."
+    )
+
+    _assert_batch_refusal(
+        ["author-batch", str(root), "--file", batch_path],
+        message,
+        root,
+        capsys,
+        forbidden=(
+            str(root),
+            str(parent),
+            "Q04-CANARY-PATH-9f",
+            "CANARY_Q04_LOCATOR_9f",
+        ),
+    )
+
+
+@pytest.mark.parametrize("key", ["supports", "contradicts"])
+def test_batch_missing_claim_reference_adds_remediation(tmp_path: Path, capsys, key):
+    parent = tmp_path / "Q04-CANARY-PATH-9f"
+    root = make_root(parent)
+    evidence = {"id": "claim-a", "claim": "A claim.", "supports": [], "contradicts": []}
+    evidence[key] = ["missing-target"]
+    batch_path = write_batch(root, {"format": BATCH_FORMAT, "evidence": [evidence]})
+    message = (
+        f"claim 'claim-a' {key} names 'missing-target', which is not in the "
+        "manifest. Add the missing target in this batch or add it first, then "
+        "rerun the batch."
+    )
+
+    _assert_batch_refusal(
+        ["author-batch", str(root), "--file", batch_path],
+        message,
+        root,
+        capsys,
+        forbidden=(str(root), str(parent), "Q04-CANARY-PATH-9f"),
+    )
+
+
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
+
+
+def _display_id(value: str) -> str:
+    if (
+        isinstance(value, str)
+        and len(value) <= 64
+        and _SAFE_ID_RE.fullmatch(value) is not None
+        and "/" not in value
+    ):
+        return repr(value)
+    return "'<redacted-id>'"
+
+
+BOUNDED_ID_CASES = [
+    pytest.param("claim.v1:a_b-c", "target.v1:a_b-c", id="safe-punctuation"),
+    pytest.param("c" * 64, "d" * 64, id="max-64"),
+    pytest.param("c" * 65, "ok-target", id="claim-65"),
+    pytest.param("ok-claim", "d" * 65, id="target-65"),
+    pytest.param("c" * 5000, "ok-target", id="claim-5000"),
+    pytest.param("ok-claim", "t" * 5000, id="target-5000"),
+    pytest.param("/etc/Q04-CANARY", "../Q04-CANARY", id="path-both"),
+    pytest.param("../Q04-CANARY", "ok-target", id="path-claim"),
+    pytest.param("ok-claim", "/etc/Q04-CANARY", id="path-target"),
+    pytest.param("a/b/Q04-CANARY", "ok-target", id="slash-claim"),
+    pytest.param("ok-claim", "a/b/Q04-CANARY", id="slash-target"),
+    pytest.param("bad id\t", "bad\nid", id="whitespace-control"),
+]
+
+
+@pytest.mark.parametrize("key", ["supports", "contradicts"])
+@pytest.mark.parametrize(
+    "claim_id,target_id",
+    BOUNDED_ID_CASES,
+)
+def test_batch_claim_reference_ids_are_bounded_and_safe(
+    tmp_path: Path, capsys, key, claim_id, target_id
+):
+    parent = tmp_path / "Q04-CANARY-PATH-9f"
+    root = make_root(parent)
+    evidence = {
+        "id": claim_id,
+        "claim": "A claim.",
+        "supports": [],
+        "contradicts": [],
+    }
+    evidence[key] = [target_id]
+    batch_path = write_batch(root, {"format": BATCH_FORMAT, "evidence": [evidence]})
+    message = (
+        f"claim {_display_id(claim_id)} {key} names {_display_id(target_id)}, "
+        "which is not in the manifest. Add the missing target in this batch or "
+        "add it first, then rerun the batch."
+    )
+
+    outputs = _assert_batch_refusal(
+        ["author-batch", str(root), "--file", batch_path],
+        message,
+        root,
+        capsys,
+        forbidden=(str(root), str(parent), "Q04-CANARY-PATH-9f"),
+    )
+    for out in outputs.values():
+        assert len(out.encode("utf-8")) < 512
+        assert "Q04-CANARY" not in out
+    for value in (claim_id, target_id):
+        if _display_id(value) == "'<redacted-id>'":
+            for out in outputs.values():
+                assert value not in out
+
+
+def test_batch_result_object_value_leak_is_sanitized(tmp_path: Path, capsys):
+    parent = tmp_path / "Q04-CANARY-PATH-9f"
+    root = make_root(parent)
+    batch = {
+        "format": BATCH_FORMAT,
+        "runs": [{"id": "run-a", "name": "run"}],
+        "results": [
+            {
+                "id": "bad",
+                "run_id": "run-a",
+                "name": "bad",
+                "value": {"CANARY_BATCH_VALUE_9f": [1, 2, 3]},
+            }
+        ],
+    }
+    batch_path = write_batch(root, batch)
+
+    outputs = _assert_batch_refusal(
+        ["author-batch", str(root), "--file", batch_path],
+        "the batch would produce an invalid manifest",
+        root,
+        capsys,
+        forbidden=(
+            str(root),
+            str(parent),
+            "Q04-CANARY-PATH-9f",
+            "CANARY_BATCH_VALUE_9f",
+        ),
+    )
+    for out in outputs.values():
+        assert "http" not in out.lower()
+
+
+def test_batch_invalid_artifact_id_leak_is_sanitized(tmp_path: Path, capsys):
+    parent = tmp_path / "Q04-CANARY-PATH-9f"
+    root = make_root(parent)
+    (root / "docs" / "other.json").write_text('{"x": 1}\n', encoding="utf-8")
+    batch = {
+        "format": BATCH_FORMAT,
+        "artifacts": [{"id": "_CANARY_BATCH_ARTIFACT_9f", "path": "docs/other.json"}],
+    }
+    batch_path = write_batch(root, batch)
+    message = (
+        "the batch artifact is invalid: the artifact ID must match "
+        "'^[A-Za-z0-9][A-Za-z0-9._:/-]*$'"
+    )
+
+    outputs = _assert_batch_refusal(
+        ["author-batch", str(root), "--file", batch_path],
+        message,
+        root,
+        capsys,
+        forbidden=(
+            "_CANARY_BATCH_ARTIFACT_9f",
+            str(root),
+            str(parent),
+            "Q04-CANARY-PATH-9f",
+        ),
+    )
+    for out in outputs.values():
+        assert "http" not in out.lower()
+
+    valid_batch = {
+        "format": BATCH_FORMAT,
+        "artifacts": [{"id": "other", "path": "docs/other.json"}],
+    }
+    valid_path = write_batch(root, valid_batch, "valid.json")
+    code, out, err = _run_main(
+        main, ["author-batch", str(root), "--file", valid_path], capsys
+    )
+    assert (code, err) == (0, "")
+    assert "Added 1 entities" in out
+    manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    assert manifest["artifacts"][0]["id"] == "other"
+
+
+def test_batch_duplicate_id_and_missing_locator_refusals_are_preserved(
+    tmp_path: Path, capsys
+):
+    duplicate_entries = base_batch()
+    duplicate_entries["results"].append(copy.deepcopy(duplicate_entries["results"][0]))
+    duplicate_sections = {
+        "format": BATCH_FORMAT,
+        "runs": [{"id": "dup", "name": "dup"}],
+        "artifacts": [{"id": "dup", "path": "docs/summary.json"}],
+    }
+    missing_artifact_id = base_batch()
+    missing_artifact_id["results"][0].pop("artifact_id")
+    missing_pointer = base_batch()
+    missing_pointer["results"][0]["locator"] = "/metrics/missing"
+    cases = [
+        (duplicate_entries, "duplicate ID"),
+        (duplicate_sections, "duplicate ID"),
+        (missing_artifact_id, "has a locator but no artifact_id"),
+        (missing_pointer, "locator '/metrics/missing' was not found"),
+    ]
+
+    for index, (batch, needle) in enumerate(cases):
+        root = make_root(tmp_path / f"Q04-guard-{index}")
+        batch_path = write_batch(root, batch)
+        before = _snapshot(root)
+        code, out, err = _assert_routes_same(
+            ["author-batch", str(root), "--file", batch_path], capsys
+        )
+        assert (code, err) == (2, "")
+        assert needle in out
+        assert "Nothing was written" in out
+        assert _snapshot(root) == before

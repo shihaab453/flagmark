@@ -2897,6 +2897,7 @@ _MIGRATE_ERROR_FORMAT = "runevidence-migrate-error-v1"
 _MIGRATE_ERROR_TEXT = {
     "INVALID_ARGUMENTS": (
         "ERROR (INVALID_ARGUMENTS): the migrate command line is invalid. "
+        "Use: migrate PATH --to VERSION (for example, migrate . --to 0.3). "
         "Nothing was written."
     ),
     "UNSUPPORTED_TARGET": (

@@ -15,6 +15,7 @@ import copy
 import json
 import math
 import os
+import re
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +26,7 @@ from .checks.files import _is_absolute, _read_snapshot_parts, _targeted_parts
 from .checks.results import MAX_JSON_BYTES, _MISSING, resolve_pointer, values_match
 from .locator_profiles import ProfileError, parse_json_document
 from .manifest import LoadedManifest, artifact_to_dict, dump_raw, validate_manifest
-from .models import Artifact, is_excluded_at_discovery
+from .models import Artifact, ID_PATTERN, is_excluded_at_discovery
 
 BATCH_FORMAT = "runevidence-author-batch-v1"
 MAX_BATCH_FILE_BYTES = 4 * 1024 * 1024
@@ -47,6 +48,28 @@ _EVIDENCE_KEYS = {"id", "claim", "supports", "contradicts", "source", "metadata"
 _RELATIONSHIP_KEYS = {"source", "target", "type", "note"}
 _ANALYSIS_SUMMARY_KEYS = {"source_artifacts", "contributing_runs", "notes"}
 _PROVENANCE_PIN_KEYS = {"name", "sha256", "artifact_id", "notes"}
+_SAFE_ID_MAX_LENGTH = 64
+_REDACTED_ID = "'<redacted-id>'"
+
+
+def _safe_id(value: object) -> str:
+    if (
+        isinstance(value, str)
+        and len(value) <= _SAFE_ID_MAX_LENGTH
+        and re.fullmatch(ID_PATTERN, value) is not None
+        and "/" not in value
+    ):
+        return repr(value)
+    return _REDACTED_ID
+
+
+def _batch_artifact_validation_message(ident: object) -> str:
+    if not isinstance(ident, str) or re.fullmatch(ID_PATTERN, ident) is None:
+        return (
+            "the batch artifact is invalid: the artifact ID must match "
+            f"{ID_PATTERN!r}"
+        )
+    return "the batch artifact is invalid"
 
 
 class BatchAuthoringError(ValueError):
@@ -302,8 +325,11 @@ def _normalise_result(raw: dict[str, Any], where: str) -> dict[str, Any]:
     if "locator" in entry and entry["locator"] is not None:
         if not isinstance(entry["locator"], str):
             raise BatchAuthoringError(
-                f"{where} uses an unsupported locator kind; batch authoring accepts "
-                "only a JSON-pointer string locator or null"
+                f"{where}.locator uses an unsupported locator kind; batch authoring "
+                "accepts only a JSON-pointer string locator or null. Use a "
+                "JSON-pointer string locator, or add this result separately with "
+                "'result add' after migrating to the schema version that supports "
+                "the locator kind (0.3 for jsonl, 0.4 for csv-cell)."
             )
         pointer = entry["locator"]
         if pointer != "" and not pointer.startswith("/"):
@@ -689,8 +715,10 @@ def _plan_batch(
                 run_id=entry.get("run_id"),
                 metadata=_sort_nested(entry.get("metadata", {})),
             )
-        except Exception as exc:
-            raise BatchAuthoringError(f"artifact {ident!r} is invalid: {exc}") from None
+        except Exception:
+            raise BatchAuthoringError(
+                _batch_artifact_validation_message(ident)
+            ) from None
         generated = artifact_to_dict(artifact, schema_version=loaded.manifest.schema_version)
         artifact_entries[ident] = generated
         if ident in locator_artifact_ids:
@@ -880,7 +908,10 @@ def _plan_batch(
                     for target in entry.get(key, []) or []:
                         if target not in final_ids:
                             raise BatchAuthoringError(
-                                f"claim {ident!r} {key} names {target!r}, which is not in the manifest"
+                                f"claim {_safe_id(ident)} {key} names "
+                                f"{_safe_id(target)}, which is not in the manifest. "
+                                "Add the missing target in this batch or add it "
+                                "first, then rerun the batch."
                             )
     for rel in new_entries["relationships"]:
         for key in ("source", "target"):
@@ -894,8 +925,11 @@ def _plan_batch(
         authoring._check_link_types(manifest)
     except authoring.AuthoringError as exc:
         raise BatchAuthoringError(str(exc)) from None
-    except Exception as exc:
-        raise BatchAuthoringError(f"the batch would produce an invalid manifest: {exc}") from None
+    except Exception:
+        hint = authoring._manifest_validation_hint(working)
+        raise BatchAuthoringError(
+            hint or "the batch would produce an invalid manifest"
+        ) from None
     for entry in new_entries["runs"]:
         try:
             authoring._validate_run_selectors(working, entry["id"])
