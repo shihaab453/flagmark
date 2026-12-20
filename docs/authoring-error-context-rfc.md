@@ -1,7 +1,14 @@
 # Authoring error context RFC (Q04)
 
-Status: proposed design gate. Not implemented. Design acceptance is not
-implementation acceptance.
+Status: proposed design gate, amended after review round 1. Not implemented.
+Design acceptance is not implementation acceptance.
+
+Amendment history: the first revision added the four Q03 observed cases. Review
+round 1 asked for two additional batch validation leak paths to be covered,
+bounded ID rendering in the claim reference refusal, a full schema allowlist
+built from the existing constants, route-neutral wording, the validation
+fallback diagnostics trade-off, and a wider test plan. This amended revision
+folds those changes in.
 
 The code and test inventory is written against `main` at
 `33625ebcf7c6cc7498f8a610e7307869eebd8574`.
@@ -36,6 +43,12 @@ act on than necessary:
 4. `flagmark experiment author-batch` refused a claim whose `supports` target
    was not yet present with `claim '...' supports names '...', which is not in
    the manifest`, which names the problem but gives no remediation.
+
+Review round 1 also reproduced three related refusal problems on the same base:
+two batch validation catch sites interpolate a raw pydantic exception (an
+invalid result value and an invalid batch artifact ID), and the claim reference
+refusal repeats user-supplied claim and target IDs without a length or pattern
+bound.
 
 The goal is narrow, reproducible context and safe remediation for these cases.
 The JSON envelopes, exit codes, no-write behaviour, and ordinary human output
@@ -95,7 +108,16 @@ for successful commands stay unchanged.
   schema 0.1, 0.2 and 0.3. Its final `else` branch at line 2505 raises
   `ValueError("object locators require schema_version 0.3")` when a result
   contains a `JsonlLocator` object under a schema 0.1 or 0.2 declaration.
+  Other fixed schema-shape messages raised there include
+  `conditions requires schema_version 0.2`, `dataset_id requires schema_version
+  0.2` and `metric_definition requires schema_version 0.2`.
   `Manifest04` and later subclasses carry the 0.4 and later locator unions.
+- `src/runevidence/models.py`: the schema labels exist only as individual
+  constants: `SCHEMA_VERSION` at line 40 (`"0.1"`), and `SCHEMA_VERSION_0_2`
+  through `SCHEMA_VERSION_0_11` at lines 43 to 69. `SCHEMA_VERSIONS` at line 70
+  lists only `SCHEMA_VERSION`, `SCHEMA_VERSION_0_2` and `SCHEMA_VERSION_0_3`.
+  There is no `_KNOWN_SCHEMA_VERSIONS` tuple at this base, so the helper in
+  section 4.2 must build its full allowlist from these constants.
 - `src/runevidence/manifest.py`: `validate_manifest` at
   `src/runevidence/manifest.py:337` dispatches schema 0.4 and later to their
   version models and sends schema 0.1, 0.2 and 0.3 to `Manifest.model_validate`.
@@ -113,7 +135,28 @@ for successful commands stay unchanged.
   duplicate IDs, artifacts, locators, cross references and the final manifest.
   Its claim reference loop at line 879 rejects `supports` and `contradicts`
   targets with `claim {ident!r} {key} names {target!r}, which is not in the
-  manifest` at line 883, without a remediation sentence.
+  manifest` at line 883, without a remediation sentence. Neither `ident` nor
+  `target` has been checked against `ID_PATTERN` or a length cap at this point;
+  `_text` and `_string_list` only require non-empty strings. A 5,000-character
+  claim ID or target is interpolated in full, and path-like or invalid IDs are
+  shown verbatim with `repr`.
+- `_plan_batch` artifact construction at line 683 wraps the `Artifact(...)`
+  call in `try` and catches any `Exception` at line 692. Its refusal at line 693
+  is `f"artifact {ident!r} is invalid: {exc}"`. Batch normalisation checks that
+  `id` is a non-empty string in `_text`, but does not check `ID_PATTERN` before
+  constructing `Artifact`. An invalid ID such as `_CANARY_ART_9z` therefore
+  raises a pydantic `ValidationError` whose string contains the ID as
+  `input_value` and a pydantic.dev URL.
+- `src/runevidence/batch_authoring.py`: the final manifest validation in
+  `_plan_batch` at lines 892 to 898 calls `validate_manifest(working)` and
+  `authoring._check_link_types(manifest)`. An `AuthoringError` is re-raised
+  with its existing message at line 896, but any other `Exception` is caught at
+  line 897 and re-raised at line 898 as
+  `f"the batch would produce an invalid manifest: {exc}"`. A pydantic
+  `ValidationError` from `validate_manifest` therefore leaks `input_value`
+  fragments and pydantic.dev URLs. For example, a schema 0.1 batch result with
+  `value: {"CANARY_SECRET_9f": [1, 2, 3]}` fails the scalar union with four
+  branch errors.
 - `_plan_batch` also keeps existing refusals for duplicate IDs at line 621,
   a locator on an existing artifact with no recorded digest at line 485, a
   locator with no `artifact_id` at lines 785 and 812, and missing pointer
@@ -174,7 +217,10 @@ preserved:
   `test_result_add_edit_remove` at `tests/test_authoring.py:33` and
   `test_a_malformed_file_is_refused_without_a_traceback` at
   `tests/test_authoring.py:85` cover single-entry authoring refusal and
-  no-write behavior.
+  no-write behavior. No existing authoring or batch test pins the raw
+  `{exc}` text from the validation catch sites or the unbounded rendering of
+  claim reference IDs; they pin exit 2, no-write/no-backup, and the specific
+  refusal phrases that this RFC preserves.
 - `test_flagmark_experiment_delegates_equivalently` at
   `tests/test_flagmark_cli.py:220` pins byte-identical output and state between
   the legacy `runevidence` entry point and the `flagmark experiment` wrapper.
@@ -187,8 +233,9 @@ preserved:
 
 ## 3. Observed failures from Q03 and reproduction on the base
 
-The Q03 record documents these failures on the published 0.2.0a2 package. Each
-was reproduced on the base commit with Python 3.12 and Pydantic 2.14.3 using a
+The Q03 record documents four failures on the published 0.2.0a2 package, and
+review round 1 reproduced three additional refusal problems. Each was
+reproduced on the base commit with Python 3.12 and Pydantic 2.14.3 using a
 disposable fixture under `/tmp/opencode/q04-scratch`. The exact pydantic URL
 suffix can vary across Pydantic releases; the leak shape does not.
 
@@ -325,10 +372,119 @@ regression tests pin them explicitly:
 - A single-entry authoring result with an ID that already exists currently
   refuses with `ID 'run' is already used`, exit 2, no write.
 
+### 3.6 Batch result value pydantic leak (review round 1)
+
+Fixture: schema 0.1 manifest with a run; batch JSON:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "results": [
+    {
+      "id": "bad",
+      "run_id": "run-a",
+      "name": "bad",
+      "value": {"CANARY_SECRET_9f": [1, 2, 3]}
+    }
+  ]
+}
+```
+
+Command: `python -m runevidence author-batch . --file batch.json`. Exit 2:
+
+```text
+ERROR: the batch would produce an invalid manifest: 4 validation errors for Manifest
+results.0.value.bool
+  Input should be a valid boolean [type=bool_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/bool_type
+results.0.value.int
+  Input should be a valid integer [type=int_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/int_type
+results.0.value.float
+  Input should be a valid number [type=float_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/float_type
+results.0.value.str
+  Input should be a valid string [type=string_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_type
+Nothing was written.
+```
+
+With `--json` the same message is in the `error` field:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": false,
+  "error": "the batch would produce an invalid manifest: 4 validation errors for Manifest\nresults.0.value.bool\n  Input should be a valid boolean [type=bool_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_type\nresults.0.value.int\n  Input should be a valid integer [type=int_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_type\nresults.0.value.float\n  Input should be a valid number [type=float_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_type\nresults.0.value.str\n  Input should be a valid string [type=string_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type",
+  "exit_code": 2
+}
+```
+
+Problems: the submitted canary appears four times as `input_value`, along with
+four pydantic.dev URLs; exit 2, no write and no backup still hold.
+
+### 3.7 Batch artifact ID pydantic leak (review round 1)
+
+Fixture: schema 0.1 manifest; a new readable artifact file `docs/other.json`;
+batch JSON:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "artifacts": [{"id": "_CANARY_ART_9z", "path": "docs/other.json"}]
+}
+```
+
+Command: `python -m runevidence author-batch . --file batch.json`. Exit 2:
+
+```text
+ERROR: artifact '_CANARY_ART_9z' is invalid: 1 validation error for Artifact
+id
+  String should match pattern '^[A-Za-z0-9][A-Za-z0-9._:/-]*$' [type=string_pattern_mismatch, input_value='_CANARY_ART_9z', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_pattern_mismatch
+Nothing was written.
+```
+
+With `--json` the same message is in the `error` field:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": false,
+  "error": "artifact '_CANARY_ART_9z' is invalid: 1 validation error for Artifact\nid\n  String should match pattern '^[A-Za-z0-9][A-Za-z0-9._:/-]*$' [type=string_pattern_mismatch, input_value='_CANARY_ART_9z', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_pattern_mismatch",
+  "exit_code": 2
+}
+```
+
+Problems: the rejected ID is echoed as `input_value` and a pydantic.dev URL is
+printed. The batch refusal text does not disclose the entered ID without
+also repeating the validation error. Exit 2, no write and no backup hold.
+
+### 3.8 Unbounded claim reference ID rendering (review round 1)
+
+A batch evidence entry with `id: "claim-job1-final-val-rmse"` and a
+`supports` target of 5,000 `a` characters currently emits a 5,110-byte text
+refusal (review round 1 observed 5,087 bytes with a shorter claim id). The
+target is repeated in full. A 5,000-character claim ID similarly produces a
+5,091-byte refusal with the ID repeated. The ID pattern is not checked before
+the message at line 883.
+
+Path-like or invalid IDs are also echoed verbatim, for example a claim with
+`id: "/etc/Q04-CANARY"` and `supports: ["../Q04-CANARY"]`:
+
+```text
+ERROR: claim '/etc/Q04-CANARY' supports names '../Q04-CANARY', which is not in the manifest
+Nothing was written.
+```
+
+With `--json` the same `error` string is emitted. The IDs are user-supplied
+values, not verified identifiers at this point, so the refusal can be made
+arbitrarily long and can repeat path-like strings.
+
 ## 4. Proposed narrow changes
 
-Only the four messages below change. No parser grammar, schema model, refusal
-code, exit code, success output, backup rule or JSON field name changes.
+The messages below change. No parser grammar, schema model, refusal code, exit
+code, success output, backup rule or JSON field name changes.
 
 ### 4.1 Migrate grammar text names the required form
 
@@ -370,22 +526,60 @@ For the Q03 case: `flagmark experiment migrate . --to 0.3`.
 
 ### 4.2 Authoring manifest validation refuses with safe fixed text
 
-Change `authoring._validate` and add a small private helper that chooses a
-fixed message from the candidate manifest without interpolating the caught
-exception. The helper reads only the declared schema version (validated against
-the fixed known schema labels) and result locator kinds, and emits only fixed
-strings plus an allowlisted schema label.
+Change `authoring._validate` and add small private helpers that choose a fixed
+message from the candidate manifest and the fixed schema constants without
+interpolating the caught exception. The helper reads only the declared schema
+version (validated against the full fixed allowlist of known schema labels) and
+result locator kinds, and emits only fixed strings plus an allowlisted schema
+label.
 
-Proposed replacement behavior in `src/runevidence/authoring.py`:
+The base has no `_KNOWN_SCHEMA_VERSIONS` tuple; define one in
+`src/runevidence/authoring.py` from the existing constant values:
 
 ```python
-def _manifest_validation_message(raw: dict) -> str:
-    version = raw.get("schema_version", "0.1")
-    if not isinstance(version, str) or version not in _KNOWN_SCHEMA_VERSIONS:
-        version = "0.1"
+from .models import (
+    SCHEMA_VERSION,
+    SCHEMA_VERSION_0_2,
+    SCHEMA_VERSION_0_3,
+    SCHEMA_VERSION_0_4,
+    SCHEMA_VERSION_0_5,
+    SCHEMA_VERSION_0_6,
+    SCHEMA_VERSION_0_7,
+    SCHEMA_VERSION_0_8,
+    SCHEMA_VERSION_0_9,
+    SCHEMA_VERSION_0_10,
+    SCHEMA_VERSION_0_11,
+)
+
+_KNOWN_SCHEMA_VERSIONS = (
+    SCHEMA_VERSION,
+    SCHEMA_VERSION_0_2,
+    SCHEMA_VERSION_0_3,
+    SCHEMA_VERSION_0_4,
+    SCHEMA_VERSION_0_5,
+    SCHEMA_VERSION_0_6,
+    SCHEMA_VERSION_0_7,
+    SCHEMA_VERSION_0_8,
+    SCHEMA_VERSION_0_9,
+    SCHEMA_VERSION_0_10,
+    SCHEMA_VERSION_0_11,
+)
+
+_GENERIC_INVALID_MANIFEST = "the edited manifest is not valid"
+
+
+def _manifest_validation_hint(raw: object) -> str | None:
+    if not isinstance(raw, dict):
+        return None
+    if "schema_version" in raw:
+        version = raw["schema_version"]
+        if not isinstance(version, str) or version not in _KNOWN_SCHEMA_VERSIONS:
+            return None
+    else:
+        version = SCHEMA_VERSION
     results = raw.get("results", ())
     if not isinstance(results, list):
-        results = ()
+        return None
     for result in results:
         if not isinstance(result, dict):
             continue
@@ -393,35 +587,53 @@ def _manifest_validation_message(raw: dict) -> str:
         if not isinstance(locator, dict):
             continue
         kind = locator.get("kind")
-        if kind == "jsonl" and version in ("0.1", "0.2"):
+        if kind == "jsonl" and version in (SCHEMA_VERSION, SCHEMA_VERSION_0_2):
             return (
                 "a jsonl locator object requires schema_version 0.3 or later; "
                 f"this manifest declares schema {version}. "
-                "Run 'flagmark experiment migrate PATH --to 0.3' and retry."
+                "Run 'migrate PATH --to 0.3' and retry."
             )
-        if kind == "csv-cell" and version in ("0.1", "0.2", "0.3"):
+        if kind == "csv-cell" and version in (
+            SCHEMA_VERSION, SCHEMA_VERSION_0_2, SCHEMA_VERSION_0_3
+        ):
             return (
                 "a csv-cell locator object requires schema_version 0.4 or later; "
                 f"this manifest declares schema {version}. "
-                "Run 'flagmark experiment migrate PATH --to 0.4' and retry."
+                "Run 'migrate PATH --to 0.4' and retry."
             )
-    return "the edited manifest is not valid"
+    return None
 
 
 def _validate(raw: dict) -> None:
     try:
         manifest = validate_manifest(raw)
     except Exception:
-        raise AuthoringError(_manifest_validation_message(raw)) from None
+        hint = _manifest_validation_hint(raw)
+        raise AuthoringError(hint or _GENERIC_INVALID_MANIFEST) from None
     _check_link_types(manifest)
 ```
 
-`_KNOWN_SCHEMA_VERSIONS` is the fixed tuple of schema labels already used by
-the manifest dispatcher, `"0.1"` through `"0.11"`. The helper does not echo
-manifest contents, result IDs, paths, exception strings, pydantic types or
-pydantic URLs. The fallback fixed message is used for any other manifest
-validation failure in this authoring path so raw pydantic text cannot leak
-through the same catch block.
+Schema version details:
+
+- Omitted `schema_version` means schema 0.1, so it is treated as
+  `SCHEMA_VERSION` and receives the matching structured locator hint.
+- Unknown or non-string `schema_version` labels (for example `"1.0"`, `"0.9x"`,
+  `null` or a number) return `None` and get the generic fallback
+  `the edited manifest is not valid`. They are never reported as schema 0.1,
+  which would misstate the manifest's declared version.
+- The allowlist is built from the individual `SCHEMA_VERSION_*` constants in
+  `src/runevidence/models.py` (`0.1` through `0.11`). `SCHEMA_VERSIONS` in that
+  module covers only `0.1` to `0.3` and is not sufficient on its own.
+- The helper only recognizes the `jsonl` object on 0.1 or 0.2 and the
+  `csv-cell` object on 0.1, 0.2 or 0.3. Any other structured locator kind,
+  including TensorBoard scalar, string, histogram, image, audio, tensor and
+  TF2 kinds from schemas 0.5 through 0.11, returns `None` and gets the generic
+  fallback message.
+
+The helper does not echo manifest contents, result IDs, paths, exception
+strings, pydantic types or pydantic URLs. The fallback fixed message is used
+for any other manifest validation failure in this authoring path so raw
+pydantic text cannot leak through the same catch block.
 
 Before text, observed JSONL-on-0.1 case:
 
@@ -435,14 +647,14 @@ Nothing was written.
 After text, JSONL-on-0.1 case:
 
 ```text
-ERROR: a jsonl locator object requires schema_version 0.3 or later; this manifest declares schema 0.1. Run 'flagmark experiment migrate PATH --to 0.3' and retry.
+ERROR: a jsonl locator object requires schema_version 0.3 or later; this manifest declares schema 0.1. Run 'migrate PATH --to 0.3' and retry.
 Nothing was written.
 ```
 
 After text, CSV-cell-on-0.3 case (same shape as the 0.1 case):
 
 ```text
-ERROR: a csv-cell locator object requires schema_version 0.4 or later; this manifest declares schema 0.3. Run 'flagmark experiment migrate PATH --to 0.4' and retry.
+ERROR: a csv-cell locator object requires schema_version 0.4 or later; this manifest declares schema 0.3. Run 'migrate PATH --to 0.4' and retry.
 Nothing was written.
 ```
 
@@ -456,7 +668,7 @@ After JSON for the observed JSONL-on-0.1 case (same keys, no new fields; the
 `error` string carries the same safe message as the text prefix):
 
 ```json
-{"format": "runevidence-authoring-v1", "ok": false, "error": "a jsonl locator object requires schema_version 0.3 or later; this manifest declares schema 0.1. Run 'flagmark experiment migrate PATH --to 0.3' and retry.", "exit_code": 2}
+{"format": "runevidence-authoring-v1", "ok": false, "error": "a jsonl locator object requires schema_version 0.3 or later; this manifest declares schema 0.1. Run 'migrate PATH --to 0.3' and retry.", "exit_code": 2}
 ```
 
 After JSON fallback example for another invalid manifest edit (no new fields):
@@ -467,20 +679,46 @@ After JSON fallback example for another invalid manifest edit (no new fields):
 
 Eligibility matrix for structured locators through `result add`:
 
-| Manifest schema | `jsonl` object locator | `csv-cell` object locator |
-| --- | --- | --- |
-| 0.1 or omitted | refused with fixed hint to `migrate --to 0.3` | refused with fixed hint to `migrate --to 0.4` |
-| 0.2 | refused with fixed hint to `migrate --to 0.3` | refused with fixed hint to `migrate --to 0.4` |
-| 0.3 | accepted | refused with fixed hint to `migrate --to 0.4` |
-| 0.4 | accepted | accepted |
-| 0.5 through 0.11 | accepted | accepted |
+| Manifest schema | `jsonl` object locator | `csv-cell` object locator | Other structured locator objects on failure |
+| --- | --- | --- | --- |
+| 0.1 or omitted | refused with fixed hint to `migrate --to 0.3` | refused with fixed hint to `migrate --to 0.4` | generic fallback message, no locator-specific hint |
+| 0.2 | refused with fixed hint to `migrate --to 0.3` | refused with fixed hint to `migrate --to 0.4` | generic fallback message, no locator-specific hint |
+| 0.3 | accepted | refused with fixed hint to `migrate --to 0.4` | generic fallback message, no locator-specific hint |
+| 0.4 | accepted | accepted | generic fallback message, no locator-specific hint |
+| 0.5 through 0.11 | accepted | accepted | generic fallback message, no locator-specific hint |
+
+The "other structured locator objects" column covers TensorBoard and TF2
+kinds (for example `tensorboard`, `tensorboard-string`,
+`tensorboard-histogram`, `tensorboard-image`, `tensorboard-audio`,
+`tensorboard-tensor`, `tensorboard-tf2-image`, `tensorboard-tf2-audio` and
+`tensorboard-tf2-histogram`) and any other unrecognized locator object. When
+validation fails for one of those objects, the factor in section 4.2 emits no
+hint and the researcher receives only `the edited manifest is not valid`.
+When a schema accepts the kind, validation succeeds as before.
+
+Diagnostics trade-off: the fixed generic fallback also hides useful field
+diagnostics for other authoring validation failures. For example, adding a
+`metric_definition` that is missing `definition_id`, adding
+`metric_definition` or `conditions` to a schema 0.1 manifest (the existing
+message is `conditions requires schema_version 0.2`), or another schema field
+error now returns only `the edited manifest is not valid`. This narrow unit
+accepts that loss of detail because the previous diagnostic text was the raw
+pydantic string that leaked `input_value` fragments and URLs, and because a
+safe field diagnostic needs its own allowlisted shape (known schema field path
+plus a fixed message only, never `input_value`, user-controlled keys or URLs),
+its own threat review, and its own tests. A future follow-up can add that
+narrow safe diagnostic shape if the panel wants field-level detail. No existing
+test asserts the old raw validation detail in this path; existing refusal tests
+pin exit 2, no write and no backup, which this change preserves.
 
 How a researcher fixes it: if the result uses a `jsonl` object on schema 0.1
-or 0.2, run `flagmark experiment migrate PATH --to 0.3` (or a later supported
-version) and retry the same `flagmark experiment result add PATH --file
-RESULT.json` command. If it uses a `csv-cell` object on schema 0.3 or earlier,
-run `flagmark experiment migrate PATH --to 0.4` (or later) and retry. For the
-Q03 case, `flagmark experiment migrate . --to 0.3` was followed by individual
+or 0.2, run `flagmark experiment migrate PATH --to 0.3` (or the legacy
+`runevidence migrate PATH --to 0.3`, or a later supported version) and retry
+the same `flagmark experiment result add PATH --file RESULT.json` command. If
+it uses a `csv-cell` object on schema 0.3 or earlier, run
+`flagmark experiment migrate PATH --to 0.4` (or the legacy
+`runevidence migrate PATH --to 0.4`, or later) and retry. For the Q03 case,
+`flagmark experiment migrate . --to 0.3` was followed by individual
 `result add` commands. Alternatively keep the manifest at its current schema
 and use a JSON Pointer string locator into a `.json` artifact, or summary-only
 metadata, as appropriate.
@@ -501,7 +739,7 @@ Nothing was written.
 After text:
 
 ```text
-ERROR: results[2].locator uses an unsupported locator kind; batch authoring accepts only a JSON-pointer string locator or null. Use a JSON-pointer string locator, or add this result separately with 'flagmark experiment result add' after migrating to the schema version that supports the locator kind (0.3 for jsonl, 0.4 for csv-cell).
+ERROR: results[2].locator uses an unsupported locator kind; batch authoring accepts only a JSON-pointer string locator or null. Use a JSON-pointer string locator, or add this result separately with 'result add' after migrating to the schema version that supports the locator kind (0.3 for jsonl, 0.4 for csv-cell).
 Nothing was written.
 ```
 
@@ -523,47 +761,95 @@ message):
 {
   "format": "runevidence-author-batch-v1",
   "ok": false,
-  "error": "results[2].locator uses an unsupported locator kind; batch authoring accepts only a JSON-pointer string locator or null. Use a JSON-pointer string locator, or add this result separately with 'flagmark experiment result add' after migrating to the schema version that supports the locator kind (0.3 for jsonl, 0.4 for csv-cell).",
+  "error": "results[2].locator uses an unsupported locator kind; batch authoring accepts only a JSON-pointer string locator or null. Use a JSON-pointer string locator, or add this result separately with 'result add' after migrating to the schema version that supports the locator kind (0.3 for jsonl, 0.4 for csv-cell).",
   "exit_code": 2
 }
 ```
 
-The new context is limited to the fixed field name `.locator` and the existing
-bounded batch list index. No submitted locator value, path, ID or section
-content is added. The index comes from `enumerate` over a batch list already
-capped by `MAX_BATCH_ENTRIES` (10,000).
+The new context is limited to the fixed field name `.locator`, the existing
+bounded batch list index, and route-neutral `result add` wording. No submitted
+locator value, path, ID or section content is added. The index comes from
+`enumerate` over a batch list already capped by `MAX_BATCH_ENTRIES` (10,000).
 
 How a researcher fixes it: for a batch that stays JSON-only, replace the
 object with a JSON Pointer string such as `"/metrics/accuracy"` and include
 `artifact_id` naming the `.json` artifact, or set `locator` to `null`. To keep
 the structured object, migrate first (`flagmark experiment migrate PATH --to
-0.3` for `jsonl`, or `--to 0.4` for `csv-cell`), extract that result into a
-single result JSON file, run `flagmark experiment result add PATH --file
-RESULT.json` for each structured result, then rerun the batch for the remaining
-runs, artifacts, claims and relationships. Structure locator support in batch
-authoring remains Q14 to Q16 work and is not added by this RFC.
+0.3` for `jsonl`, or `--to 0.4` for `csv-cell`; legacy forms are `runevidence
+migrate PATH --to 0.3` and `runevidence migrate PATH --to 0.4`), extract that
+result into a single result JSON file, run
+`flagmark experiment result add PATH --file RESULT.json` (or legacy
+`runevidence result add PATH --file RESULT.json`) for each structured result,
+then rerun the batch for the remaining runs, artifacts, claims and
+relationships. Structure locator support in batch authoring remains Q14 to Q16
+work and is not added by this RFC.
 
-### 4.4 Batch missing claim reference names safe remediation
+### 4.4 Batch missing claim reference adds remediation and bounded IDs
 
 Change the error raised in `_plan_batch` at line 883 for both `supports` and
-`contradicts`. Keep the existing identifiers and the existing wording up to
-`which is not in the manifest`, then add one fixed sentence.
+`contradicts`. Keep the existing wording up to `which is not in the manifest`,
+add the remediation sentence, and render both the claim ID and the target ID
+through a bounded safe ID helper.
 
-Before text:
+Add these private constants and helper in `src/runevidence/batch_authoring.py`
+(importing `re` and `ID_PATTERN` from `.models`):
+
+```python
+_SAFE_ID_MAX_LENGTH = 64
+_REDACTED_ID = "'<redacted-id>'"
+
+
+def _safe_id(value: object) -> str:
+    if (
+        isinstance(value, str)
+        and len(value) <= _SAFE_ID_MAX_LENGTH
+        and re.fullmatch(ID_PATTERN, value) is not None
+        and "/" not in value
+    ):
+        return repr(value)
+    return _REDACTED_ID
+```
+
+The message becomes:
+
+```python
+f"claim {_safe_id(ident)} {key} names {_safe_id(target)}, "
+"which is not in the manifest. Add the missing target in this batch or "
+"add it first, then rerun the batch."
+```
+
+The safe rule echoes an ID only when it is a string of at most 64 characters
+that matches the existing `ID_PATTERN` and contains no `/`. Otherwise both
+positions use the fixed placeholder `'<redacted-id>'`. The extra no-`/` guard
+is deliberate because `ID_PATTERN` allows `/`, `:` and `.`, so a path-like
+string such as `a/b/Q04-CANARY` would otherwise match the pattern and be
+repeated. This is presentation only: it does not change ID validation, stored
+IDs, ordering or refusal conditions. A valid manifest ID containing `/` is
+accepted as before, but this one message displays the placeholder for it. The
+maximum text refusal with two 64-character safe IDs is 290 bytes; the
+placeholder form is 188 bytes, so the refusal stays bounded.
+
+Before text (valid IDs, unchanged rendering plus the new fixed remediation):
 
 ```text
 ERROR: claim 'claim-job1-final-val-rmse' supports names 'job1-final-val-rmse', which is not in the manifest
 Nothing was written.
 ```
 
-After text:
+Before text (a 5,000-character `supports` target) is the existing template with
+the entire literal repeated: `ERROR: claim 'claim-job1-final-val-rmse' supports
+names '` followed by 5,000 `a` characters and `', which is not in the
+manifest`, then the `Nothing was written.` line (5,110 bytes). The path-like
+before form is shown in section 3.8.
+
+After text (valid IDs):
 
 ```text
 ERROR: claim 'claim-job1-final-val-rmse' supports names 'job1-final-val-rmse', which is not in the manifest. Add the missing target in this batch or add it first, then rerun the batch.
 Nothing was written.
 ```
 
-Before JSON:
+Before JSON (valid IDs):
 
 ```json
 {
@@ -574,8 +860,8 @@ Before JSON:
 }
 ```
 
-After JSON (same keys and fields; the `error` string carries the same safe
-message):
+After JSON (valid IDs; same keys and fields; the `error` string carries the
+same safe message):
 
 ```json
 {
@@ -586,20 +872,203 @@ message):
 }
 ```
 
+After text for unsafe, path-like or over-long IDs (claim ID and target both
+unshown here):
+
+```text
+ERROR: claim '<redacted-id>' supports names '<redacted-id>', which is not in the manifest. Add the missing target in this batch or add it first, then rerun the batch.
+Nothing was written.
+```
+
+After JSON for the same case (the document is printed with `indent=2`; the
+`error` string is identical to the text message after stripping the
+`ERROR: ` prefix and the `Nothing was written.` line):
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": false,
+  "error": "claim '<redacted-id>' supports names '<redacted-id>', which is not in the manifest. Add the missing target in this batch or add it first, then rerun the batch.",
+  "exit_code": 2
+}
+```
+
 The appended text is fixed, bounded and contains no path or new user-controlled
-content. It reuses the existing claim ID and target ID rendering that Q03
-called clear.
+content. The only user-controlled content that can remain is an ID that passed
+the safe rule; long IDs, whitespace or control characters, leading `/` or `.`,
+interior `/`, and all other non-matching values become `'<redacted-id>'`. For
+the review repro with a 5,000-character `supports` target, the after line is
+the placeholder form above; the 5,000 characters do not appear, and the text
+is 188 bytes (at most 290 bytes when both IDs are safe 64-character IDs).
 
 How a researcher fixes it: add the missing run, artifact, result or claim
 entry to the same batch file so the target exists in the final manifest, or add
 and apply the missing entry first and then rerun the claims batch. For the Q03
 case, add both JSONL results individually with `flagmark experiment result add`
-before running the claims batch, or include all six results and two claims in
-one batch once structured locators are supported by Q14 to Q16. See also the
-remediation commands in section 4.2 for migrating a schema 0.1 manifest before
-adding JSONL locators.
+(or legacy `runevidence result add`) before running the claims batch, or
+include all six results and two claims in one batch once structured locators
+are supported by Q14 to Q16. See also the remediation commands in section 4.2
+for migrating a schema 0.1 manifest before adding JSONL locators.
 
-### 4.5 Shared contracts for all four changes
+### 4.5 Batch artifact validation refuses with safe fixed text
+
+Change the artifact construction catch at `src/runevidence/batch_authoring.py`
+lines 692 to 693. Replace exception interpolation with a pure helper that
+checks only whether the candidate artifact ID is a string matching the fixed
+`ID_PATTERN`, and returns a fixed message. No exception text, invalid ID,
+`input_value` or URL is interpolated.
+
+Add a private helper in `src/runevidence/batch_authoring.py`:
+
+```python
+def _batch_artifact_validation_message(ident: object) -> str:
+    if not isinstance(ident, str) or re.fullmatch(ID_PATTERN, ident) is None:
+        return (
+            "the batch artifact is invalid: the artifact ID must match "
+            f"{ID_PATTERN!r}"
+        )
+    return "the batch artifact is invalid"
+```
+
+Use it in the catch:
+
+```python
+except Exception:
+    raise BatchAuthoringError(
+        _batch_artifact_validation_message(ident)
+    ) from None
+```
+
+The catch and refusal conditions are unchanged: the `Artifact` model still
+performs the same validation, exit remains 2, nothing is written and no backup
+is created. Existing earlier batch artifact refusals (path, missing file,
+ownership, duplicates and the other messages in section 2.3) are unchanged.
+
+Before text (invalid artifact ID repro):
+
+```text
+ERROR: artifact '_CANARY_ART_9z' is invalid: 1 validation error for Artifact
+id
+  String should match pattern '^[A-Za-z0-9][A-Za-z0-9._:/-]*$' [type=string_pattern_mismatch, input_value='_CANARY_ART_9z', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_pattern_mismatch
+Nothing was written.
+```
+
+After text (invalid artifact ID repro):
+
+```text
+ERROR: the batch artifact is invalid: the artifact ID must match '^[A-Za-z0-9][A-Za-z0-9._:/-]*$'
+Nothing was written.
+```
+
+Before JSON:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": false,
+  "error": "artifact '_CANARY_ART_9z' is invalid: 1 validation error for Artifact\nid\n  String should match pattern '^[A-Za-z0-9][A-Za-z0-9._:/-]*$' [type=string_pattern_mismatch, input_value='_CANARY_ART_9z', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_pattern_mismatch",
+  "exit_code": 2
+}
+```
+
+After JSON:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": false,
+  "error": "the batch artifact is invalid: the artifact ID must match '^[A-Za-z0-9][A-Za-z0-9._:/-]*$'",
+  "exit_code": 2
+}
+```
+
+The message is fixed text plus the fixed `ID_PATTERN` literal. It repeats no
+candidate ID, no `input_value`, no pydantic.dev URL and no path. Any other
+`Artifact` validation failure that reaches this catch with a valid ID shape
+gets the fixed fallback `the batch artifact is invalid`.
+
+### 4.6 Batch produced-manifest validation refuses with safe fixed text
+
+Change the manifest validation catch at `src/runevidence/batch_authoring.py`
+lines 897 to 898. Reuse the same authoring hint helper from section 4.2 and
+supply a fixed batch fallback when it returns `None`:
+
+```python
+except Exception:
+    hint = authoring._manifest_validation_hint(working)
+    raise BatchAuthoringError(
+        hint or "the batch would produce an invalid manifest"
+    ) from None
+```
+
+The preceding `except authoring.AuthoringError as exc: raise
+BatchAuthoringError(str(exc)) from None` branch for `_check_link_types` stays
+unchanged. Normal batch input cannot add a structured locator object because
+section 4.3 refuses it earlier, so in practice this path yields the fixed batch
+fallback or a known locator hint only when one of the recognized shapes reaches
+it. The catch and refusal conditions are unchanged: exit 2, no write and no
+backup.
+
+Before text (batch result value dict canary repro):
+
+```text
+ERROR: the batch would produce an invalid manifest: 4 validation errors for Manifest
+results.0.value.bool
+  Input should be a valid boolean [type=bool_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/bool_type
+results.0.value.int
+  Input should be a valid integer [type=int_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/int_type
+results.0.value.float
+  Input should be a valid number [type=float_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/float_type
+results.0.value.str
+  Input should be a valid string [type=string_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_type
+Nothing was written.
+```
+
+After text (batch result value dict canary repro):
+
+```text
+ERROR: the batch would produce an invalid manifest
+Nothing was written.
+```
+
+Before JSON:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": false,
+  "error": "the batch would produce an invalid manifest: 4 validation errors for Manifest\nresults.0.value.bool\n  Input should be a valid boolean [type=bool_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/bool_type\nresults.0.value.int\n  Input should be a valid integer [type=int_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_type\nresults.0.value.float\n  Input should be a valid number [type=float_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/float_type\nresults.0.value.str\n  Input should be a valid string [type=string_type, input_value={'CANARY_SECRET_9f': [1, 2, 3]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type",
+  "exit_code": 2
+}
+```
+
+After JSON:
+
+```json
+{
+  "format": "runevidence-author-batch-v1",
+  "ok": false,
+  "error": "the batch would produce an invalid manifest",
+  "exit_code": 2
+}
+```
+
+The same diagnostics trade-off described in section 4.2 applies here: other
+node/field validation failures in a batch-manifest edit (for example a
+`conditions` block on schema 0.1 or a malformed result) receive the fixed
+`the batch would produce an invalid manifest` fallback instead of raw pydantic
+detail. That is accepted for this narrow unit because raw detail leaks
+`input_value` and URLs; a future allowlisted field-path diagnostic shape can be
+designed separately. No existing batch test asserts the raw concatenated
+exception text; existing tests assert the earlier refusal phrases and
+no-write/no-backup behavior, which remain unchanged.
+
+### 4.7 Shared contracts for all changes
 
 - Exit status remains 2 for every refusal and failure described here.
 - No manifest bytes change on refusal; no backup generation and no temporary
@@ -612,10 +1081,23 @@ adding JSONL locators.
   `ERROR: ` prefix and the `Nothing was written.` line.
 - No proposed message includes a manifest path, input file path, absolute or
   private path, traceback, raw manifest `input_value`, pydantic URL or version,
-  OS error text or submitted CLI token.
+  OS error text or submitted CLI token. The batch artifact refusal echoes no
+  artifact ID at all; the claim reference refusal displays an ID only after
+  the bounded safe rule, otherwise `'<redacted-id>'`.
 - The only dynamic values in new messages are an allowlisted schema label
-  (`0.1` through `0.11`) and an existing bounded batch result index. Existing
-  identifier rendering in the claim reference message is unchanged.
+  (`0.1` through `0.11`), an existing bounded batch result index, and a
+  claim/target ID that matches `ID_PATTERN`, contains no `/` and is at most 64
+  characters. Everything else is fixed text.
+- Route wording trade-off: emitted messages use bare subcommand tokens
+  (`migrate PATH --to VERSION`, `migrate PATH --to 0.3`, `migrate PATH --to
+  0.4` and `'result add'`) rather than a `flagmark experiment` or
+  `runevidence` prefix. This keeps `flagmark experiment ...` and legacy
+  `runevidence ...` byte-identical without adding a wrong-route product name,
+  and avoids adding new confusion beyond the existing legacy hint wording
+  tracked by Q25. The trade-off is that the emitted line omits the top-level
+  binary name, so a reader must prepend the route they invoked; the RFC and
+  docs prose show both full forms. Existing legacy `runevidence` hints in
+  other output remain unchanged by this RFC.
 - Both `flagmark experiment ...` and legacy `runevidence ...` routes execute
   the same core functions, so text and JSON outputs stay byte-identical across
   the wrapper and legacy entry points.
@@ -633,10 +1115,12 @@ and pass after implementation.
 1. `tests/test_cli_migrate.py`:
    - New `test_migrate_grammar_text_names_to_form_and_stays_sanitized`:
      invoke `migrate` with the wrong positional form such as
-     `["migrate", str(folder), "0.3"]` and with a canary option token; assert
-     exact new fixed text line, exit 2, empty stderr, no `"usage:"`, no
-     unexpected `"error:"`, no folder/path/token/canary text, unchanged manifest
-     bytes, no backup and no temp files.
+     `["migrate", str(folder), "CANARY_Q04_MIGRATE_9f"]` or with an option-like
+     canary token; use a distinct canary token, and do not assert absence of
+     `"0.3"` or dot characters because the fixed remediation text legitimately
+     contains both. Assert the exact new fixed text line, exit 2, empty stderr,
+     no `"usage:"`, no unexpected `"error:"`, no folder/path/canary token in
+     output, unchanged manifest bytes, no backup and no temp files.
    - Extend or add a JSON assertion: closed `runevidence-migrate-error-v1`
      document is byte-identical to the pre-change closed document with keys
      `format`, `ok`, `exit_code`, `error` and `error == {"code":
@@ -648,31 +1132,70 @@ and pass after implementation.
 2. `tests/test_authoring.py`:
    - New `test_result_add_object_locator_schema_hint_is_sanitized`: for schema
      0.1 and 0.2 manifests with a `jsonl` locator object, assert exit 2, exact
-     fixed text message, no manifest `input_value`, no result metadata canary,
-     no folder path, no `pydantic.dev`, no `Traceback`, unchanged manifest bytes
-     and no backup file.
+     fixed text message with the route-neutral `migrate PATH --to 0.3` hint,
+     no manifest `input_value`, no result metadata canary, no folder path, no
+     `pydantic.dev`, no `Traceback`, unchanged manifest bytes and no backup
+     file.
    - Same parametrization for `csv-cell` object locators on schema 0.1, 0.2 and
-     0.3, asserting the fixed `migrate PATH --to 0.4` hint.
+     0.3, asserting the fixed route-neutral `migrate PATH --to 0.4` hint.
+   - Add helper-level schema-labelling cases for unknown or non-string
+     `schema_version` (`"1.0"`, `"0.9x"`, `null`, a number), calling
+     `authoring._manifest_validation_hint` directly because a loaded manifest
+     with an unknown label is refused earlier at load; assert it returns `None`
+     and never reports schema 0.1. Keep an end-to-end omitted `schema_version`
+     result add case that gets the 0.1 hint.
+   - Add an other-locator-kind case such as a `tensorboard` object on a schema
+     0.4 manifest, asserting the generic fallback and no locator-specific hint.
    - New `test_result_add_accepts_eligible_structured_locators`: schema 0.3
      accepts a `jsonl` object and schema 0.4 accepts both `jsonl` and `csv-cell`
      objects, exit 0, and the written manifest retains the expected locator.
-   - New `test_authoring_invalid_manifest_fallback_is_sanitized`: force an
-     invalid manifest edit (for example an unknown result key containing a
-     canary value) and assert the fixed fallback message, exit 2, no canary,
-     no pydantic text and unchanged manifest bytes.
+   - New `test_authoring_invalid_manifest_fallback_is_sanitized`: force
+     invalid manifest edits (for example an unknown result key containing a
+     canary value, a `metric_definition` missing `definition_id`, and a
+     `conditions` object on schema 0.1) and assert the fixed fallback message
+     `the edited manifest is not valid`, exit 2, no canary, no pydantic text
+     and unchanged manifest bytes. This pins the diagnostics trade-off in
+     section 4.2.
    - New text/JSON parity helper on each refusal: text equals
      `f"ERROR: {document['error']}\nNothing was written.\n"` and JSON keys are
      exactly `format`, `ok`, `error`, `exit_code`.
 3. `tests/test_batch_authoring.py`:
    - New `test_batch_structured_locator_refusal_names_locator_and_remediation`:
      a batch whose `results[2]` has an object locator returns exit 2, exact new
-     text, `results[2].locator`, the `result add` remediation, `0.3 for jsonl`
-     and `0.4 for csv-cell` context, unchanged manifest bytes, no backup, no
-     canary/path in output, and JSON `error` equal to the text message.
+     text, `results[2].locator`, the route-neutral `'result add'` remediation,
+     `0.3 for jsonl` and `0.4 for csv-cell` context, unchanged manifest bytes,
+     no backup, no canary/path in output, and JSON `error` equal to the text
+     message.
    - New `test_batch_missing_claim_reference_adds_remediation`: parametrize
      `supports` and `contradicts`; assert exact new message containing existing
-     claim ID, field name and missing target, appended remediation sentence,
-     exit 2, no write and no backup, JSON/text parity and no path canary.
+     valid claim ID, field name and missing target, appended remediation
+     sentence, exit 2, no write and no backup, JSON/text parity and no path
+     canary.
+   - New `test_batch_claim_reference_ids_are_bounded_and_safe`: parametrize
+     `supports` and `contradicts` and cover a safe ID with punctuation, a
+     64-character ID (echoed), a 65-character ID (placeholder), a 5,000-character
+     claim ID and a 5,000-character target ID, path-like IDs (`/etc/Q04-CANARY`,
+     `../Q04-CANARY`, `a/b/Q04-CANARY`), an ID with whitespace/control
+     characters, and a mixed safe/unsafe pair. Assert exact text and JSON
+     outputs with `'<redacted-id>'` where expected, text/JSON parity, output
+     under 512 bytes for the long cases, no long repeat, no canary/path, no
+     `pydantic.dev` and no `input_value`, exit 2, unchanged manifest bytes, no
+     backup and no temp files; run through both entry points.
+   - New `test_batch_result_object_value_leak_is_sanitized`: batch result with
+     `value: {"CANARY_BATCH_VALUE_9f": [1, 2, 3]}` returns exit 2, exact fixed
+     text `the batch would produce an invalid manifest`, JSON error equal to
+     the text message, no canary, no `pydantic.dev`, no `input_value`, no URLs,
+     no path, unchanged manifest bytes, no backup and no temp files. Repeat
+     with `--json` and legacy/wrapper parity.
+   - New `test_batch_invalid_artifact_id_leak_is_sanitized`: batch with a new
+     readable artifact `docs/other.json` and ID `_CANARY_BATCH_ARTIFACT_9f`
+     returns exit 2, exact fixed text
+     `the batch artifact is invalid: the artifact ID must match
+     '^[A-Za-z0-9][A-Za-z0-9._:/-]*$'`, JSON error equal to the text message,
+     no canary, no `pydantic.dev`, no `input_value`, no URLs, no path, unchanged
+     manifest bytes, no backup and no temp files. Repeat with `--json` and
+     legacy/wrapper parity; keep a valid-ID artifact case proving success is
+     unaffected.
    - New regression coverage for duplicate IDs and missing locator cases:
      batch duplicate ID across entries and across sections still refuses with
      exit 2, `duplicate ID` text, no write and no backup; a result with a
@@ -726,8 +1249,17 @@ Also run focused named tests if needed while developing:
 Public text and docs checks for changed files:
 
 ```bash
-python scripts/check_public_text.py docs/authoring-error-context-rfc.md docs/authoring-files.md docs/cli-reference.md
+python3 scripts/check_public_text.py docs/authoring-error-context-rfc.md docs/authoring-files.md docs/cli-reference.md
 /home/user/projects/rungraph/.venv/bin/python -m pytest tests/test_docs_contract.py tests/test_public_text.py
+```
+
+Design-only PR verification for this amended revision (run from the RFC
+worktree with the repository virtual environment):
+
+```bash
+python3 scripts/check_public_text.py docs/authoring-error-context-rfc.md
+PYTHONPATH=src /home/user/projects/rungraph/.venv/bin/python -m pytest tests/test_docs_contract.py tests/test_public_text.py
+git diff --check
 ```
 
 Manual transcript check in a disposable fixture under `/tmp/opencode`:
@@ -741,11 +1273,15 @@ python -m runevidence author-batch . --file batch.json
 python -m runevidence author-batch . --file batch.json --json
 python -m runevidence author-batch . --file claims.json
 python -m runevidence author-batch . --file claims.json --json
+python -m runevidence author-batch . --file batch-value.json --json
+python -m runevidence author-batch . --file batch-artifact.json --json
+python -m runevidence author-batch . --file claims-long-id.json --json
 ```
 
 Verify the manifest bytes and folder listing before and after every refusal:
 only the manifest exists, no `.bak` generation and no temp file appears, and
-exit status is 2.
+exit status is 2. For the batch leak fixtures, assert the output has no
+`pydantic.dev`, no `input_value`, no canary and no folder path.
 
 ### 5.3 Documentation and compatibility checks
 
@@ -755,24 +1291,31 @@ exit status is 2.
 - In the implementation PR, update `docs/authoring-files.md` with a short note
   next to the result locator schema rules that a structured locator object
   requires the matching schema version and that older manifests name the
-  `migrate --to` command in the refusal. Update the batch refusal examples only
-  if the exact error text is quoted there (it is not quoted today). Optionally
-  mention the `migrate PATH --to VERSION` grammar reminder in
-  `docs/cli-reference.md` if the new text is documented there. Do not modify
-  frozen historical RFCs such as `docs/comparability-stage3d-authoring-rfc.md`.
+  `migrate --to` command in the refusal. Add a brief note that batch validation
+  and structured locator refusals repeat no raw validation text. Update the
+  batch refusal examples only if the exact error text is quoted there (it is
+  not quoted today). Optionally mention the `migrate PATH --to VERSION` grammar
+  reminder in `docs/cli-reference.md` if the new text is documented there. Do
+  not modify frozen historical RFCs such as
+  `docs/comparability-stage3d-authoring-rfc.md`.
 - No em dash is allowed in changed files. No authorship attribution,
   co-author trailer, or tool/model naming may be added to documentation or
   commit metadata. `scripts/check_public_text.py` and its tests cover the
   objective text rules.
+- Design-only verification: run the commands listed at the end of section 5.2
+  from the amended RFC worktree. All must exit 0, `git diff --check` must be
+  clean, and the docs citation checks must resolve against
+  `33625ebcf7c6cc7498f8a610e7307869eebd8574`.
 
 ### 5.4 Security classification and panel eligibility
 
 - Classification: design gate and security-adjacent because it changes error
   redaction, prevents raw manifest `input_value` and pydantic URLs from
-  reaching stdout/JSON, and touches refusal text on an untrusted-input
-  authoring boundary.
+  reaching stdout/JSON, bounds user-controlled ID echoes, and touches refusal
+  text on an untrusted-input authoring boundary.
 - Eligible review panel: Opus, Sol and DeepSeek only, with unanimous ACCEPT
-  required. All four ordinary seats are not eligible for this unit.
+  required. Opus must use its direct route, not a Google-hosted fallback. All
+  four ordinary seats are not eligible for this unit.
 - Neon and Gemini are excluded for this unit because they are Gemini-based
   reviewers and this security-adjacent work must not be sent to them. Do not
   use a Google-hosted fallback for the Opus seat. If a required eligible seat is
@@ -790,12 +1333,17 @@ exit status is 2.
   `author-batch`; that remains Q14 to Q16 under separate design gates.
 - Changing duplicate-ID messages, ownership mismatch messages, artifact path
   refusal messages, pointer-not-found messages, missing `artifact_id` messages
-  or any other batch refusal not listed in section 4.
+  or any other batch refusal not listed in section 4. The two batch validation
+  catch sites in sections 4.5 and 4.6 are included; other batch messages that
+  echo paths, IDs or state are not changed here.
+- Changing ID validation, rejection, ordering or stored values. Section 4.4
+  bounds only the rendered claim/target IDs in one refusal message.
 - Broad redaction sweep of unrelated CLI errors, for example existing
-  `read_json_file` / `read_batch_file` file-read diagnostic paths or artifact
-  path text in batch authoring, and the existing `capture.py` validation wrapper.
-  These are not part of the Q03 observed cases and may need a separate
-  security follow-up if the panel wants them covered.
+  `read_json_file` / `read_batch_file` file-read diagnostic paths or other
+  artifact path text in batch authoring, and the existing `capture.py`
+  validation wrapper at `src/runevidence/capture.py:74`. These are not part of
+  the Q03 observed cases or the two batch catch sites in this RFC and may need
+  a separate security follow-up if the panel wants them covered.
 - Changing `flagmark_cli.py` dispatch, legacy `runevidence` routes,
   `rungraph` workspace authoring, workspace JSON formats, SQLite behavior or
   schema files.
@@ -805,12 +1353,30 @@ exit status is 2.
 
 ## 7. Decisions requested from the panel
 
-1. Accept the four exact messages and JSON payloads in section 4, including
-   keeping the migrate JSON envelope closed and allowing authoring/batch JSON
-   `error` strings to carry the same safe human message.
-2. Accept that `authoring._validate` uses a fixed generic fallback
-   (`the edited manifest is not valid`) for any other manifest validation
-   failure in that path, rather than trying to retain selected pydantic fields.
-3. Confirm the scope boundary that unrelated existing diagnostics (including
+1. Accept the six exact messages and JSON payloads in sections 4.1 to 4.6,
+   including keeping the migrate JSON envelope closed, allowing
+   authoring/batch JSON `error` strings to carry the same safe human message,
+   the two batch validation sanitization paths, the route-neutral wording and
+   the bounded claim/target ID rendering with the fixed `'<redacted-id>'`
+   placeholder.
+2. Accept the validation fallback diagnostics trade-off in section 4.2 (and
+   repeated for batch in section 4.6): `authoring._validate` and the batch
+   produced-manifest catch use the fixed generic fallback
+   (`the edited manifest is not valid` and `the batch would produce an invalid
+   manifest` respectively) for any other manifest validation failure in that
+   path. This deliberately hides useful field diagnostics that raw pydantic
+   printed for other `_validate` callers (for example a `metric_definition`
+   missing `definition_id`, or `conditions requires schema_version 0.2`) in
+   exchange for never emitting `input_value`, user-controlled keys or pydantic
+   URLs. A narrow allowlisted safe diagnostic shape (known schema field path
+   plus fixed message only) is deferred to a separate follow-up if the panel
+   wants field-level detail. No existing test pins the old raw detail in these
+   paths; the existing exit-2 and no-write/no-backup contracts and the new
+   generic-fallback tests cover the change.
+3. Accept that `_safe_id` uses `ID_PATTERN` plus a 64-character cap and also
+   rejects `/` in display, so a valid manifest ID containing `/` is shown as
+   `'<redacted-id>'` in this one refusal; validation and stored IDs are
+   unchanged.
+4. Confirm the scope boundary that unrelated existing diagnostics (including
    `capture.py` and path text in unrelated batch/read refusals) stay out of
    Q04 and are left for a separate security follow-up if desired.
