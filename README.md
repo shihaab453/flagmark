@@ -158,6 +158,10 @@ published on PyPI as `flagmark-hydra`, `flagmark-mlflow`,
 `flagmark-lightning` and `flagmark-wandb` at `0.2.0a2`. There is deliberately
 no `all-adapters` extra: each adapter is installed with its own pin.
 
+If an installed adapter does not appear, `flagmark experiment adapters --diagnose`
+reports whether it is missing, failed to import or conflicts with a built-in name.
+See [Diagnosing adapter discovery](docs/adapters.md#diagnosing-adapter-discovery).
+
 Published alpha distributions: `flagmark`, `flagmark-hydra`,
 `flagmark-mlflow`, `flagmark-tensorboard`, `flagmark-sacred`,
 `flagmark-keras`, `flagmark-lightning` and `flagmark-wandb` are published on

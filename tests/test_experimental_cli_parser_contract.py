@@ -246,10 +246,31 @@ HISTORICAL_READER_DIGEST_23 = (
 # pin is an exact byte SHA-256. Nothing is normalized during checking. Static
 # != plugin safety.
 CLI_HASH = frozenset({
-    # Q25 presentation-only FlagMark human hint spellings (2026-12-20) on the
-    # pin-bind 46-route surface: parser grammar unchanged.
+    # Q25 presentation-only FlagMark human hint spellings plus opt-in adapter
+    # diagnosis flags (2026-12-20): 46-route surface, parser grammar unchanged.
+    "a51096748d74d9f78da7f2aa6fe90a62b3968f7d6aa7a572f2115638653753fe",  # LF
+    "c4d80af4a2bafd100b5a30663754287a944c1182edf92cb126e46301c0b675f5",  # CRLF
+})
+# Exact reviewed 46-route CLI bytes before the opt-in adapter diagnosis flags,
+# with the Q25 human hint spellings: the pin-bind and Q25 hint surface.
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
+HISTORICAL_46_ROUTE_Q25_HINTS_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH = frozenset({
     "1f0e249d558f1da4c3f727df073d7dfcc1decff4fbe16add62bf4e4d4516a45d",  # LF
     "0a53aa990ef416233bb628329990ed2ab43989fee332c086bc380f36e44cd19f",  # CRLF
+})
+# Exact reviewed 46-route CLI bytes before the opt-in adapter diagnosis flags:
+# the pin-bind route and parser contract surface.
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
+HISTORICAL_46_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH = frozenset({
+    "bf0cc5aff8d7f7155d77995158f8c1370521182e38d796ad96e7a143581583e9",  # LF
+    "8dcd08c626b60fae7a5e173374afba9e36430d4135a48873f465f14484690bae",  # CRLF
+})
+# Exact reviewed 46-route CLI bytes with the opt-in adapter diagnosis flags,
+# before the Q25 human hint spellings: the pre-rebase Q23 branch snapshot.
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
+HISTORICAL_46_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q25_HINTS_CLI_HASH = frozenset({
+    "6a95ab9c42c3b12076d967e3ba97a935749cee845849f8cd4d9aba06d85bed2a",  # LF
+    "531d1ee28633f2cd016e3f655d5d4ec670ed5aee6a140dae7bdf69bfb38c513c",  # CRLF
 })
 # Exact reviewed 45-route CLI bytes before the pin-bind route:
 # claim-correct route surface (also the pre-Q25 snapshot).
@@ -258,12 +279,40 @@ HISTORICAL_45_ROUTE_PRE_Q21_PIN_BIND_CLI_HASH = frozenset({
     "bb695f177795a0647b314e52c50a5c66272b2d64af5d4eb8a32e81ec72114421",  # LF
     "36e5fa28917bf97df19b541826787b1c8c5683a2b08a882be394955feac4adc7",  # CRLF
 })
+# Exact reviewed 45-route CLI bytes with the opt-in adapter diagnosis flags
+# before the pin-bind route: the pre-rebase Q23 branch snapshot.
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
+HISTORICAL_45_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q21_PIN_BIND_CLI_HASH = frozenset({
+    "58b63c3e37acf917c04c6c938550b8f7983865783361939b6e111e27ba4860a5",  # LF
+    "c3d577de85c3438f5ada9449e6992bb638c421a28f7cf5cf7c4be8732443bdba",  # CRLF
+})
 # Exact reviewed 44-route CLI bytes before the claim-correct route:
 # assurance policy gate surface. HISTORICAL RECORD for that snapshot only;
 # never accepted as the current pin.
 HISTORICAL_44_ROUTE_PRE_Q13_CLAIM_CORRECT_CLI_HASH = frozenset({
     "1a740204d1e1726b6e6841ed3c0953e26f87d2dd09614ed56d22b5f3870f6350",  # LF
     "5482c37a1f714a472ac197d0337e1fe6d4d96320d84132fa43e48ff93eb4b914",  # CRLF
+})
+# Exact reviewed 44-route CLI bytes before the opt-in adapter diagnosis flags:
+# the assurance-gate route and parser contract surface.
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
+HISTORICAL_44_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH = frozenset({
+    "1a740204d1e1726b6e6841ed3c0953e26f87d2dd09614ed56d22b5f3870f6350",  # LF
+    "5482c37a1f714a472ac197d0337e1fe6d4d96320d84132fa43e48ff93eb4b914",  # CRLF
+})
+# Exact reviewed 45-route CLI bytes before the opt-in adapter diagnosis flags:
+# the claim-correct route and parser contract surface.
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
+HISTORICAL_45_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH = frozenset({
+    "bb695f177795a0647b314e52c50a5c66272b2d64af5d4eb8a32e81ec72114421",  # LF
+    "36e5fa28917bf97df19b541826787b1c8c5683a2b08a882be394955feac4adc7",  # CRLF
+})
+# Exact reviewed 44-route CLI bytes with the opt-in adapter diagnosis flags,
+# before the claim-correct route: the rebased Q23 branch snapshot.
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
+HISTORICAL_44_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q13_CLAIM_CORRECT_CLI_HASH = frozenset({
+    "5da3e56038713834bce509ead419cdda4ff61f7275b6264ce04d326603f9c3fb",  # LF
+    "8a6f0dfd8e8e2586f269eed015a425eeed3154d1b03277fcfdac9f038725160a",  # CRLF
 })
 # Exact reviewed 43-route CLI bytes before the assurance policy gate route:
 # durable authoring error context and migrate grammar hint surface.
@@ -391,7 +440,14 @@ def source(path, *, source_kind):
                   | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
                   | HISTORICAL_43_ROUTE_PRE_Q11_ASSURANCE_GATE_CLI_HASH
                   | HISTORICAL_44_ROUTE_PRE_Q13_CLAIM_CORRECT_CLI_HASH
+                  | HISTORICAL_46_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
+                  | HISTORICAL_46_ROUTE_Q25_HINTS_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
+                  | HISTORICAL_46_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q25_HINTS_CLI_HASH
                   | HISTORICAL_45_ROUTE_PRE_Q21_PIN_BIND_CLI_HASH
+                  | HISTORICAL_45_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q21_PIN_BIND_CLI_HASH
+                  | HISTORICAL_44_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
+                  | HISTORICAL_45_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
+                  | HISTORICAL_44_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q13_CLAIM_CORRECT_CLI_HASH
                   | {HISTORICAL_SEVEN_ROUTE_CLI_HASH, *HISTORICAL_READER_HASHES})
     assert accepted.isdisjoint(historical), "historical digest offered as a current pin"
     data = (ROOT / path).read_bytes()
@@ -451,7 +507,14 @@ def test_current_contract_preserves_historical_baselines():
                                | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
                                | HISTORICAL_43_ROUTE_PRE_Q11_ASSURANCE_GATE_CLI_HASH
                                | HISTORICAL_44_ROUTE_PRE_Q13_CLAIM_CORRECT_CLI_HASH
+                               | HISTORICAL_46_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
+                               | HISTORICAL_46_ROUTE_Q25_HINTS_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
+                               | HISTORICAL_46_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q25_HINTS_CLI_HASH
                                | HISTORICAL_45_ROUTE_PRE_Q21_PIN_BIND_CLI_HASH
+                               | HISTORICAL_45_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q21_PIN_BIND_CLI_HASH
+                               | HISTORICAL_44_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
+                               | HISTORICAL_45_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
+                               | HISTORICAL_44_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q13_CLAIM_CORRECT_CLI_HASH
                                | {HISTORICAL_SEVEN_ROUTE_CLI_HASH})
     assert type(READER_HASH) is str
     assert HISTORICAL_READER_DIGEST_23 in HISTORICAL_READER_HASHES
