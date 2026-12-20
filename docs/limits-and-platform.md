@@ -186,10 +186,16 @@ Read these before relying on a green `validate` for anything important.
   levels as `locator-unreadable`. Other JSON readers outside those paths are not
   separately depth-limited. Hydra's `config.json` and `overrides.json` are
   guarded as described above.
-- **Supported versions.** Python 3.10 or newer. CI has seven jobs: Ubuntu and
-  Windows, each on Python 3.10 with the newest dependencies, Python 3.14 with
-  the newest dependencies, and Python 3.10 with the lowest declared versions
-  (`pydantic` 2.6.0, `PyYAML` 6.0), plus macOS on Python 3.12. Python 3.14 with the pinned minimum
+- **Supported versions.** Python 3.10 or newer. The live `main-pr-ci-guardrails`
+  branch ruleset requires six `pytest` contexts: Ubuntu and Windows on Python
+  3.10 and 3.14 with the newest dependencies, and Ubuntu and Windows on Python
+  3.10 with the lowest declared versions (`pydantic` 2.6.0, `PyYAML` 6.0). The
+  CI workflow also includes an additional non-required macOS matrix entry on
+  Python 3.12 with the newest dependencies, plus Ubuntu-only jobs outside the
+  required contexts: scale memory (advisory), packaging (advisory), wheel smoke
+  (advisory), durability mutations (not a required ruleset context), and the
+  pull-request-only mutation proofs (advisory) and public text (advisory)
+  checks. Python 3.14 with the pinned minimum
   dependencies is not directly verified. Python 3.11 and 3.13 are not directly
   verified either; they are not declared unsupported. macOS is verified on
   Python 3.12 only. `runevidence
@@ -201,9 +207,12 @@ Read these before relying on a green `validate` for anything important.
 
 ## Platform behaviour
 
-- Python 3.10 or newer. CI runs Ubuntu and Windows on Python 3.10 and 3.14, plus minimum
-  dependencies on 3.10; the wheel smoke job installs the built wheels into a clean venv and
-  runs both console scripts.
+- Python 3.10 or newer. The six required CI contexts run Ubuntu and Windows on Python 3.10
+  and 3.14 with the newest dependencies, plus Ubuntu and Windows on Python 3.10 with the
+  lowest declared dependencies. An additional non-required macOS matrix entry runs Python
+  3.12 with the newest dependencies. The advisory wheel smoke job installs the eight built
+  wheels into a clean venv and runs the installed `runevidence`, `rungraph` and `flagmark`
+  console scripts.
 - POSIX hosts with directory `flock` serialize the built-in writers (`BUSY` /
   `LOCK_UNAVAILABLE`). Hosts without it, including Windows, keep the unlocked writer
   behaviour: the stale-byte checks remain, but there is no serialization guarantee.
@@ -269,8 +278,12 @@ experimental comparison verdict.
 Every capability in the completion contract is complete except the declared
 platform bound (writer concurrency without a POSIX directory lock, and
 directory artifacts on non-Linux filesystems). The
-[qualification record](qualification.md) holds the evidence. No tag, version
-bump or package-index publication is part of this contract. YAML manifests
+[qualification record](qualification.md) holds the evidence. The completion
+contract was written before publication and does not include tagging, version
+bumps or package-index publication. The current release is FlagMark `0.2.0a2`,
+a public GitHub prerelease, with eight distributions (`flagmark` and the seven
+`flagmark-*` adapters) published on PyPI at that version; frozen schemas 0.1
+through 0.11 and the limits above are unchanged. YAML manifests
 remain deferred: JSON is the authority, and the
 [decision memo](manifest-format-yaml-decision-memo.md)
 records why.
