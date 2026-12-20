@@ -146,6 +146,13 @@ emits the bounded summary described below to standard output and, when the
 runner sets a safe `GITHUB_STEP_SUMMARY` path, appends the same bytes to that
 runner file.
 
+FlagMark's human hint spelling change does not alter the Action contract. The
+Action runs `flagmark <scope> validate` as text for the log, so hint lines in
+that log use `flagmark experiment ...` spellings; exit-code mapping, the three
+outputs and all JSON documents are unchanged. The Action never parses hint
+text, and any JSON consumer still sees canonical legacy `hint` and `note`
+strings.
+
 The Action's diagnostic and failure rows match the recipe:
 
 - Clean experiment or workspace validation returns `0` and `status: clean`.

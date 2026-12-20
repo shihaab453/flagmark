@@ -11,6 +11,7 @@ import math
 import sys
 from typing import Any, Sequence
 
+from .invocation_text import cli_command
 from .histogram_display import value_display, value_to_json
 from .metric_steps import latest_names, split_step_name
 from .models import Manifest
@@ -188,7 +189,10 @@ def format_metric_matrix(data: dict[str, Any]) -> str:
         lines.append(
             f"Missing cells: {summary['missing_cells']}. Nonfinite cells: {summary['nonfinite_cells']}."
         )
-    lines.append("Recorded values only. Run 'runevidence validate' separately to check artifact evidence.")
+    lines.append(
+        "Recorded values only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately to check artifact evidence."
+    )
     return "\n".join(lines)
 
 

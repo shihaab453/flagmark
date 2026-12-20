@@ -9,6 +9,7 @@ import json
 import math
 from typing import Any
 
+from .invocation_text import cli_command
 from .locator_profiles import display_locator
 from .histogram_display import value_display, value_to_json
 from .models import Manifest, RelationshipType, locator_to_json
@@ -188,7 +189,10 @@ def format_claim_details(data: dict[str, Any]) -> str:
     # claims, paths and relationship notes are user-supplied strings.
     MAX_FIELD_CHARS = 256
     MAX_TEXT_CHARS = 16384
-    DISCLAIMER = "Recorded assertions only. Run 'runevidence validate' separately before trusting evidence."
+    DISCLAIMER = (
+        "Recorded assertions only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately before trusting evidence."
+    )
 
     def compact(value: Any) -> Any:
         if isinstance(value, str) and len(value) > MAX_FIELD_CHARS:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .invocation_text import cli_command
 from .models import Manifest
 from .run_review_diff import ReviewDiffError, compare_claim_review
 
@@ -18,6 +19,13 @@ class ReviewGateError(ValueError):
 
 _POLICIES = ("new-flags", "new-flags-or-removals", "any-review")
 _FOOTER = "Recorded review policy only. Run 'runevidence validate' separately."
+
+
+def _footer_text() -> str:
+    return (
+        "Recorded review policy only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately."
+    )
 
 
 def evaluate_review_gate(
@@ -109,15 +117,16 @@ def format_review_gate(data: dict[str, Any]) -> str:
         lines.append(f"  {shown(ident)}")
     if len(gate["failing_claim_ids"]) > 25:
         lines.append(f"  and {len(gate['failing_claim_ids']) - 25} more failures (use --json)")
+    footer = _footer_text()
     lines.append("Gate results describe recorded review policy, not experiment validity.")
-    lines.append(_FOOTER)
+    lines.append(footer)
     output = "\n".join(lines)
     if len(output) <= maximum:
         return output
     marker = "\n... text output truncated (use --json for complete gate and review).\n"
-    budget = maximum - len(marker) - len(_FOOTER)
+    budget = maximum - len(marker) - len(footer)
     prefix = output[:budget]
     boundary = prefix.rfind("\n")
     if boundary >= budget // 2:
         prefix = prefix[:boundary]
-    return prefix.rstrip("\n") + marker + _FOOTER
+    return prefix.rstrip("\n") + marker + footer

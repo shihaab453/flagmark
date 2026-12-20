@@ -16,6 +16,7 @@ from typing import Optional, Sequence
 import runevidence
 from runevidence import cli as experiment_cli
 from runevidence import rungraph_cli as workspace_cli
+from runevidence.invocation_text import flagmark_invocation
 
 __all__ = ["main"]
 
@@ -32,8 +33,8 @@ Usage:
   flagmark --version               Show the FlagMark version
 
 Scopes:
-  experiment    Delegate to the runevidence CLI, unchanged.
-  workspace     Delegate to the rungraph CLI, unchanged.
+  experiment    Delegate to the runevidence CLI; human hints use FlagMark spellings.
+  workspace     Delegate to the rungraph CLI; human hints use FlagMark spellings.
 
 Exit codes:
   0  ok
@@ -121,12 +122,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _print_stdout(HELP, end="")
     if first == "experiment":
         module = experiment_cli
+        scope = "experiment"
     elif first == "workspace":
         module = workspace_cli
+        scope = "workspace"
     else:
         return _scope_error(f"unknown command {first!r}")
     try:
-        return module.main(args[1:])
+        with flagmark_invocation(scope):
+            return module.main(args[1:])
     except BrokenPipeError:
         return module._broken_pipe()
     except SystemExit as exc:

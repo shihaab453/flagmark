@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .invocation_text import cli_command
 from .models import Manifest
 from .run_claim import _json_safe
 from .run_impact_diff import ImpactDiffError, compare_claim_impact
@@ -137,7 +138,10 @@ def compare_claim_review(
 def format_claim_review(data: dict[str, Any]) -> str:
     """Escaped terminal preview capped to 16,384 characters, full JSON separate."""
     max_field, max_output = 256, 16384
-    footer = "Recorded review suggestions only. Run 'runevidence validate' separately."
+    footer = (
+        "Recorded review suggestions only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately."
+    )
 
     def compact(value: Any) -> Any:
         if isinstance(value, str) and len(value) > max_field:

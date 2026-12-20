@@ -9,6 +9,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from .invocation_text import cli_command
 from .models import Manifest
 from .run_coverage import CoverageError, _FLAGS, claim_coverage
 
@@ -18,6 +19,13 @@ class CoverageGateError(ValueError):
 
 
 _FOOTER = "Recorded structural review policy only. Run 'runevidence validate' separately."
+
+
+def _footer_text() -> str:
+    return (
+        "Recorded structural review policy only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately."
+    )
 
 
 def evaluate_coverage_gate(
@@ -112,15 +120,16 @@ def format_coverage_gate(data: dict[str, Any]) -> str:
         lines.append(f"  {shown(ident)}")
     if gate["failing_claims"] > 25:
         lines.append(f"  and {gate['failing_claims'] - 25} more failing claims (use --json)")
+    footer = _footer_text()
     lines.append("Review flags describe recorded structure, not experiment validity.")
-    lines.append(_FOOTER)
+    lines.append(footer)
     output = "\n".join(lines)
     if len(output) <= max_output:
         return output
     marker = "\n... text output truncated (use --json for complete coverage-gate).\n"
-    budget = max_output - len(marker) - len(_FOOTER)
+    budget = max_output - len(marker) - len(footer)
     prefix = output[:budget]
     boundary = prefix.rfind("\n")
     if boundary >= budget // 2:
         prefix = prefix[:boundary]
-    return prefix.rstrip("\n") + marker + _FOOTER
+    return prefix.rstrip("\n") + marker + footer

@@ -246,13 +246,14 @@ HISTORICAL_READER_DIGEST_23 = (
 # pin is an exact byte SHA-256. Nothing is normalized during checking. Static
 # != plugin safety.
 CLI_HASH = frozenset({
-    # pin-bind route and parser contract (2026-12-20): 46-route surface.
-    "bf0cc5aff8d7f7155d77995158f8c1370521182e38d796ad96e7a143581583e9",
-    "8dcd08c626b60fae7a5e173374afba9e36430d4135a48873f465f14484690bae",
+    # Q25 presentation-only FlagMark human hint spellings (2026-12-20) on the
+    # pin-bind 46-route surface: parser grammar unchanged.
+    "1f0e249d558f1da4c3f727df073d7dfcc1decff4fbe16add62bf4e4d4516a45d",  # LF
+    "0a53aa990ef416233bb628329990ed2ab43989fee332c086bc380f36e44cd19f",  # CRLF
 })
 # Exact reviewed 45-route CLI bytes before the pin-bind route:
-# claim-correct route surface. HISTORICAL RECORD for that snapshot only;
-# never accepted as the current pin.
+# claim-correct route surface (also the pre-Q25 snapshot).
+# HISTORICAL RECORD for that snapshot only; never accepted as the current pin.
 HISTORICAL_45_ROUTE_PRE_Q21_PIN_BIND_CLI_HASH = frozenset({
     "bb695f177795a0647b314e52c50a5c66272b2d64af5d4eb8a32e81ec72114421",  # LF
     "36e5fa28917bf97df19b541826787b1c8c5683a2b08a882be394955feac4adc7",  # CRLF

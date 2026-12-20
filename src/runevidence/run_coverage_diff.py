@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .invocation_text import cli_command
 from .models import Manifest
 from .run_claim import _json_safe
 from .run_coverage import CoverageError, claim_coverage
@@ -130,7 +131,10 @@ def compare_claim_coverage(
 def format_coverage_diff(data: dict[str, Any]) -> str:
     """Escaped, deterministically bounded terminal view; JSON stays complete."""
     max_field, max_output = 256, 16384
-    footer = "Recorded structural review flags only. Run 'runevidence validate' separately."
+    footer = (
+        "Recorded structural review flags only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately."
+    )
 
     def compact(value: Any) -> Any:
         if isinstance(value, str) and len(value) > max_field:

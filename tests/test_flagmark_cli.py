@@ -138,7 +138,16 @@ def _setup_workspace_init(root: Path) -> None:
     (root / "rungraph.json").unlink()
 
 
-def _assert_equivalent(tmp_path, capsys, setup, legacy_args, legacy_main, scope):
+def _assert_equivalent(
+    tmp_path,
+    capsys,
+    setup,
+    legacy_args,
+    legacy_main,
+    scope,
+    *,
+    expected_flagmark_out=None,
+):
     root = tmp_path / "subject"
     _rebuild(root, setup)
     before = _tree_state(root)
@@ -154,10 +163,35 @@ def _assert_equivalent(tmp_path, capsys, setup, legacy_args, legacy_main, scope)
     flag_state = _tree_state(root)
 
     assert flag_code == legacy_code
-    assert flag_out.encode("utf-8") == legacy_out.encode("utf-8")
+    if expected_flagmark_out is None:
+        assert flag_out.encode("utf-8") == legacy_out.encode("utf-8")
+    else:
+        assert flag_out == expected_flagmark_out(root)
     assert flag_err.encode("utf-8") == legacy_err.encode("utf-8")
     assert flag_state == legacy_state
     return legacy_code, legacy_out, legacy_err, before, legacy_state
+
+
+def _expected_warning_strict(root: Path) -> str:
+    return (
+        f"Checking {root / 'runevidence.json'}\n"
+        "WARN  no-digest [train-data]: Artifact 'train-data' has no recorded "
+        "sha256, so changes cannot be detected\n"
+        "      hint: Record it with `flagmark experiment rehash <folder> "
+        "train-data` (or \"sha256\": "
+        "\"4241a317add187981167709cede7e7cad5c4f96e7357e3f4d70739c009401110\"); "
+        "if its bytes change on every rerun, add --volatile\n"
+        "FAIL: 0 errors, 1 warning (exit 1)\n"
+    )
+
+
+def _expected_missing_evidence(root: Path) -> str:
+    resolved = (root / "runevidence.json").resolve()
+    return (
+        f"ERROR manifest-not-found: No manifest at {resolved}\n"
+        f"      hint: Create one with: flagmark experiment init {resolved.parent}\n"
+        "INVALID: manifest could not be checked (exit 2)\n"
+    )
 
 
 EXPERIMENT_CASES = [
@@ -168,6 +202,7 @@ EXPERIMENT_CASES = [
         0,
         "OK:",
         False,
+        None,
     ),
     (
         "clean-json",
@@ -176,6 +211,7 @@ EXPERIMENT_CASES = [
         0,
         '"ok": true',
         True,
+        None,
     ),
     (
         "warning-strict",
@@ -184,6 +220,7 @@ EXPERIMENT_CASES = [
         1,
         "no-digest",
         False,
+        _expected_warning_strict,
     ),
     (
         "invalid-usage",
@@ -192,6 +229,7 @@ EXPERIMENT_CASES = [
         2,
         "",
         False,
+        None,
     ),
     (
         "missing-evidence",
@@ -200,6 +238,7 @@ EXPERIMENT_CASES = [
         2,
         "manifest-not-found",
         False,
+        _expected_missing_evidence,
     ),
     (
         "missing-evidence-json",
@@ -208,20 +247,34 @@ EXPERIMENT_CASES = [
         2,
         '"manifest-not-found"',
         True,
+        None,
     ),
 ]
 
 
 @pytest.mark.parametrize(
-    "setup,args_fn,expected_code,expected_stdout,expect_json",
+    "setup,args_fn,expected_code,expected_stdout,expect_json,expected_flagmark_out",
     [case[1:] for case in EXPERIMENT_CASES],
     ids=[case[0] for case in EXPERIMENT_CASES],
 )
 def test_flagmark_experiment_delegates_equivalently(
-    tmp_path, capsys, setup, args_fn, expected_code, expected_stdout, expect_json
+    tmp_path,
+    capsys,
+    setup,
+    args_fn,
+    expected_code,
+    expected_stdout,
+    expect_json,
+    expected_flagmark_out,
 ):
     code, out, err, _before, _after = _assert_equivalent(
-        tmp_path, capsys, setup, args_fn, experiment_main, "experiment"
+        tmp_path,
+        capsys,
+        setup,
+        args_fn,
+        experiment_main,
+        "experiment",
+        expected_flagmark_out=expected_flagmark_out,
     )
     assert code == expected_code
     if expected_stdout:
@@ -304,6 +357,15 @@ def test_flagmark_workspace_delegates_equivalently(
         assert "error:" in err
 
 
+def _expected_init_stdout(root: Path) -> str:
+    return (
+        f"Wrote {root / 'runevidence.json'}\n"
+        "  1 runs, 2 artifacts, 0 results (adapter: generic)\n"
+        "Next: add results and evidence claims, then run:\n"
+        f"  flagmark experiment validate {root}\n"
+    )
+
+
 def test_flagmark_experiment_init_writes_identical_files(tmp_path, capsys):
     code, _out, _err, before, after = _assert_equivalent(
         tmp_path,
@@ -312,6 +374,7 @@ def test_flagmark_experiment_init_writes_identical_files(tmp_path, capsys):
         lambda root: ["init", str(root)],
         experiment_main,
         "experiment",
+        expected_flagmark_out=_expected_init_stdout,
     )
     assert code == 0
     assert "runevidence.json" not in before
@@ -350,6 +413,11 @@ def test_flagmark_help_identifies_brand_scopes_and_exit_codes(capsys, help_flag)
     assert "Verify the evidence behind your research." in out
     assert "flagmark experiment validate ./experiment" in out
     assert "flagmark workspace report ./study" in out
+    assert (
+        "  experiment    Delegate to the runevidence CLI; human hints use FlagMark spellings.\n"
+        "  workspace     Delegate to the rungraph CLI; human hints use FlagMark spellings.\n"
+    ) in out
+    assert "unchanged" not in out.split("Scopes:", 1)[1].split("\n\n", 1)[0]
     assert "Exit codes:" in out
     assert "  0  " in out
     assert "  1  " in out

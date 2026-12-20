@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Optional
 
+from .invocation_text import display_finding_hint
 from .checks import Report
 from .findings import Finding, Severity
 from .histogram_display import value_display
@@ -17,7 +18,7 @@ def format_finding(f: Finding) -> str:
     subject = f" [{f.subject}]" if f.subject else ""
     line = f"{_LABEL[f.severity]:<5} {f.code.value}{subject}: {f.message}"
     if f.hint:
-        line += f"\n      hint: {f.hint}"
+        line += f"\n      hint: {display_finding_hint(f.code.value, f.hint)}"
     return line
 
 

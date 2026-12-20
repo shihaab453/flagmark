@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
+from .invocation_text import cli_command
 from .adapters.generic import _unique, valid_slug
 from .checks import _tensorboard_cap
 from .checks.files import (
@@ -782,12 +783,13 @@ def _refresh_mismatch_error(
         return EditError(
             f"Cannot refresh result {result.id!r} "
             f"({display_recorded_name(result.name)}): {text}. "
-            "Record the intended value with 'runevidence result edit' first."
+            "Record the intended value with "
+            f"'{cli_command('runevidence', 'result edit')}' first."
         )
     return EditError(
         f"Cannot refresh result {result.id!r}: recorded value does not match the "
-        "current locator. Record the intended value with 'runevidence result edit' "
-        "first."
+        "current locator. Record the intended value with "
+        f"'{cli_command('runevidence', 'result edit')}' first."
     )
 
 
@@ -915,7 +917,7 @@ def plan_refresh(loaded: LoadedManifest, raw: dict, targets: list[str]) -> Rehas
                 raise EditError(
                     f"Cannot refresh result {result.id!r}: the recorded value is not a "
                     f"TensorBoard {_REFRESH_KIND_LABELS[kind]}. Fix it with "
-                    "'runevidence result edit' first."
+                    f"'{cli_command('runevidence', 'result edit')}' first."
                 )
             if _refresh_comparison_failed(kind, result, artifact.path, selection):
                 raise _refresh_mismatch_error(
@@ -1098,7 +1100,8 @@ def plan_add(
         if _key(full) in tracked:
             raise EditError(
                 f"{rel} is already tracked as {tracked[_key(full)]!r}. "
-                f"To accept a change to it, use: runevidence rehash <folder> {tracked[_key(full)]}"
+                f"To accept a change to it, use: "
+                f"{cli_command('runevidence', f'rehash <folder> {tracked[_key(full)]}')}"
             )
         if rel not in rels:
             rels.append(rel)

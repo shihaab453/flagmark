@@ -9,6 +9,7 @@ import json
 import math
 from typing import Any
 
+from .invocation_text import cli_command
 from .locator_profiles import display_locator
 from .histogram_display import value_display, value_to_json
 from .models import Manifest, RelationshipType, locator_to_json
@@ -258,5 +259,8 @@ def format_run_details(data: dict[str, Any]) -> str:
             lines.append(f"  {shown(item['path'])}: {item['kind']} (JSON null)")
         if len(anomalies) > 20:
             lines.append(f"  and {len(anomalies) - 20} more (use --json)")
-    lines.append("Recorded associations only. Run 'runevidence validate' separately before trusting the evidence.")
+    lines.append(
+        "Recorded associations only. Run '"
+        f"{cli_command('runevidence', 'validate')}' separately before trusting the evidence."
+    )
     return "\n".join(lines)
