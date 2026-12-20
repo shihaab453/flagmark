@@ -424,7 +424,7 @@ A refusal before the replacement emits `{"format": "runevidence-author-batch-v1"
 construction and final manifest validation) and the structured locator refusals (unsupported
 kind, schema version, shape, source state, profile, selection and value comparison) use fixed
 messages and repeat no raw validation text, pydantic details, manifest content, paths, source
-line content or candidate IDs. If the staged replacement itself fails after
+line content or unsafe or oversized candidate IDs. If the staged replacement itself fails after
 the backup generation was written, the manifest is unchanged and the failure object adds
 `"backup": "PATH"` naming the saved previous manifest; the text form says the manifest was not
 replaced and names the backup. The text form on success prints one proposed line per new entity,

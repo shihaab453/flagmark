@@ -208,7 +208,7 @@ def _locator(line: int = 1, pointer: str = "/val") -> dict:
 
 def _write_batch(root: Path, payload: dict, name: str = "batch.json") -> str:
     path = root / name
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
     return str(path)
 
 
@@ -331,7 +331,7 @@ def _pointer_baseline_batch() -> dict:
 def test_pointer_batch_manifest_and_refusal_bytes_match_pre_q15_baseline(
     tmp_path: Path, capsys
 ):
-    """Pointer bytes and messages stay at base 3939b7f9."""
+    """Pointer bytes and messages stay at base 37c614b9."""
     root = tmp_path / "exp"
     (root / "docs").mkdir(parents=True)
     (root / "docs" / "summary.json").write_text(
@@ -1026,7 +1026,7 @@ def test_jsonl_symlink_path_escape_and_unreadable_sources_are_refused(
     parent_root_doc["artifacts"] = [
         _artifact(data, path="alias/metrics.jsonl")
     ]
-    (parent_root / MANIFEST).write_text(dump_raw(parent_root_doc), encoding="utf-8")
+    (parent_root / MANIFEST).write_text(dump_raw(parent_root_doc), encoding="utf-8", newline="\n")
     batch_path = _write_batch(
         parent_root, {"format": BATCH_FORMAT, "results": [_result(locator=_locator())]}
     )
@@ -1049,7 +1049,7 @@ def test_jsonl_symlink_path_escape_and_unreadable_sources_are_refused(
     (leaf_root / "metrics.jsonl").symlink_to(outside / "metrics.jsonl")
     leaf_doc = json.loads((leaf_root / MANIFEST).read_text(encoding="utf-8"))
     leaf_doc["artifacts"] = [_artifact(data)]
-    (leaf_root / MANIFEST).write_text(dump_raw(leaf_doc), encoding="utf-8")
+    (leaf_root / MANIFEST).write_text(dump_raw(leaf_doc), encoding="utf-8", newline="\n")
     batch_path = _write_batch(
         leaf_root, {"format": BATCH_FORMAT, "results": [_result(locator=_locator())]}
     )
@@ -1067,7 +1067,7 @@ def test_jsonl_symlink_path_escape_and_unreadable_sources_are_refused(
     escape_doc["artifacts"] = [
         _artifact(data, path="../outside_9f/metrics.jsonl")
     ]
-    (escape_root / MANIFEST).write_text(dump_raw(escape_doc), encoding="utf-8")
+    (escape_root / MANIFEST).write_text(dump_raw(escape_doc), encoding="utf-8", newline="\n")
     batch_path = _write_batch(
         escape_root, {"format": BATCH_FORMAT, "results": [_result(locator=_locator())]}
     )
@@ -1085,7 +1085,7 @@ def test_jsonl_symlink_path_escape_and_unreadable_sources_are_refused(
     absolute_doc["artifacts"] = [
         _artifact(data, path=str(outside / "metrics.jsonl"))
     ]
-    (absolute_root / MANIFEST).write_text(dump_raw(absolute_doc), encoding="utf-8")
+    (absolute_root / MANIFEST).write_text(dump_raw(absolute_doc), encoding="utf-8", newline="\n")
     batch_path = _write_batch(
         absolute_root, {"format": BATCH_FORMAT, "results": [_result(locator=_locator())]}
     )
@@ -1199,7 +1199,7 @@ def test_jsonl_ownership_conflict_is_fixed_and_redacted(tmp_path: Path, capsys):
     )
     doc = json.loads((existing_result_root / MANIFEST).read_text(encoding="utf-8"))
     doc["results"] = [_result(locator=_locator(), run_id="run-a")]
-    (existing_result_root / MANIFEST).write_text(dump_raw(doc), encoding="utf-8")
+    (existing_result_root / MANIFEST).write_text(dump_raw(doc), encoding="utf-8", newline="\n")
     existing_result_batch = _write_batch(
         existing_result_root,
         {"format": BATCH_FORMAT, "results": [_result(locator=_locator(), run_id="run-a")]},
@@ -1428,7 +1428,7 @@ def test_jsonl_unchanged_result_revalidates_locator_even_when_digest_matches(
     result_entry = _result(locator=_locator())
     doc = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
     doc["results"] = [result_entry]
-    (root / MANIFEST).write_text(dump_raw(doc), encoding="utf-8")
+    (root / MANIFEST).write_text(dump_raw(doc), encoding="utf-8", newline="\n")
     batch_path = _write_batch(
         root, {"format": BATCH_FORMAT, "results": [result_entry]}
     )
@@ -1558,7 +1558,7 @@ def test_jsonl_stale_manifest_and_lock_contention_write_nothing(
 
     def racing_plan(loaded, raw, payload):
         plan = original_plan(loaded, raw, payload)
-        (root / MANIFEST).write_text('{"changed": true}\n', encoding="utf-8")
+        (root / MANIFEST).write_text('{"changed": true}\n', encoding="utf-8", newline="\n")
         return plan
 
     monkeypatch.setattr(batch_authoring, "plan_batch", racing_plan)
@@ -1671,7 +1671,7 @@ def test_jsonl_malformed_batch_input_preserves_manifest(tmp_path: Path, capsys):
     ]
     for index, (text, needle) in enumerate(cases):
         path = root / f"bad-{index}.json"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         code, out, err = _run(
             main, ["author-batch", str(root), "--file", str(path)], capsys
         )
