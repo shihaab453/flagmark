@@ -36,6 +36,30 @@ INSTALLED_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+!-]*")
 MAX_INPUT_LENGTH = 4096
 MAX_VERSION_LENGTH = 200
 MAX_METADATA_LENGTH = 200
+GIT_ENV_DROP = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_NAMESPACE",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_EXEC_PATH",
+        "GIT_TEMPLATE_DIR",
+        "GIT_SHALLOW_FILE",
+        "GIT_GRAFT_FILE",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_ASKPASS",
+    }
+)
+GIT_ENV_DROP_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
 METADATA_SCRIPT = (
     "import importlib.metadata as metadata, json\n"
     "try:\n"
@@ -129,7 +153,16 @@ def _write_marker(text: str) -> bool:
         return False
 
 
-def _scrubbed_env() -> dict[str, str]:
+def _path_without_workspace(value: str, workspace_real: str) -> str:
+    entries: list[str] = []
+    for entry in value.split(os.pathsep):
+        if entry and _inside(entry, workspace_real):
+            continue
+        entries.append(entry)
+    return os.pathsep.join(entries)
+
+
+def _scrubbed_env(workspace_real: str) -> dict[str, str]:
     env: dict[str, str] = {}
     for key, value in os.environ.items():
         upper = key.upper()
@@ -139,6 +172,10 @@ def _scrubbed_env() -> dict[str, str]:
             continue
         if upper.startswith("LD_") or upper.startswith("DYLD_"):
             continue
+        if upper in GIT_ENV_DROP or upper.startswith(GIT_ENV_DROP_PREFIXES):
+            continue
+        if upper == "PATH":
+            value = _path_without_workspace(value, workspace_real)
         env[key] = value
     return env
 
@@ -293,6 +330,7 @@ def _run_child(
                     cwd=cwd,
                     env=env,
                     check=False,
+                    stderr=subprocess.STDOUT,
                 )
                 returncode = completed.returncode
         except OSError:
@@ -324,6 +362,26 @@ def _make_clean_dir(work_root: str, name: str, workspace_real: str) -> str:
     if _inside(path, workspace_real):
         _failure("The clean working directory must be outside GITHUB_WORKSPACE; exit code 2.")
     return path
+
+
+def _enter_clean_cwd(path: str, workspace_real: str) -> None:
+    path_real = os.path.realpath(path)
+    if _inside(path_real, workspace_real):
+        _failure("The working directory must be outside GITHUB_WORKSPACE; exit code 2.")
+    try:
+        os.chdir(path_real)
+    except OSError:
+        _failure("Could not change into the clean working directory; exit code 2.")
+
+
+def _leave_work_root(runner_temp: str, workspace_real: str) -> None:
+    safe = os.path.realpath(runner_temp)
+    if _inside(safe, workspace_real):
+        return
+    try:
+        os.chdir(safe)
+    except OSError:
+        pass
 
 
 def _checkout_source(
@@ -573,7 +631,8 @@ def _run_action(
     try:
         install_dir = _make_clean_dir(work_root, "install", workspace_real)
         run_dir = _make_clean_dir(work_root, "run", workspace_real)
-        env = _scrubbed_env()
+        _enter_clean_cwd(run_dir, workspace_real)
+        env = _scrubbed_env(workspace_real)
 
         source_dir: str | None = None
         if inputs.source_revision is not None:
@@ -617,6 +676,7 @@ def _run_action(
             )
         return Outcome(exit_code, _status_for(exit_code), state["flagmark_version"])
     finally:
+        _leave_work_root(runner_temp, workspace_real)
         shutil.rmtree(work_root, ignore_errors=True)
 
 

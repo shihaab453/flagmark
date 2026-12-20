@@ -7,9 +7,12 @@ the fixed documentation contract, launcher input and process isolation, exit
 mapping, outputs, metadata logging, stop-commands framing, source-revision
 checks and shadowing resistance.
 
-The runtime harness runs on POSIX with bash and ``git``; metadata, static
-documents and parser checks run wherever PyYAML is available. The local
-harness does not use ``act`` and does not perform a hosted Windows run.
+The runtime harness runs on Linux POSIX with bash and ``git``; macOS is
+excluded from the runtime harness because the launcher intentionally rejects
+darwin, while the patched-darwin fail-closed test still runs on POSIX hosts.
+Metadata, static documents and parser checks run wherever PyYAML is
+available. The local harness does not use ``act`` and does not perform a
+hosted Windows run.
 """
 
 from __future__ import annotations
@@ -84,12 +87,20 @@ DYLD_TEST_VARIABLE = (
 )
 HAS_POSIX_BASH = (
     os.name == "posix"
+    and sys.platform != "darwin"
     and shutil.which("bash") is not None
     and shutil.which("git") is not None
 )
 REQUIRES_HARNESS = pytest.mark.skipif(
     not HAS_POSIX_BASH,
-    reason="the local Action harness executes POSIX bash and git",
+    reason=(
+        "the local Action harness executes POSIX bash and git on Linux; "
+        "darwin is not supported by the launcher"
+    ),
+)
+REQUIRES_POSIX = pytest.mark.skipif(
+    os.name != "posix",
+    reason="the patched-runtime check uses POSIX venv and bash-shell fixtures",
 )
 
 
@@ -305,6 +316,9 @@ if capture_path:
 extra = os.environ.get("FAKE_PIP_OUTPUT")
 if extra:
     print(extra, flush=True)
+stderr_extra = os.environ.get("FAKE_PIP_STDERR")
+if stderr_extra:
+    print(stderr_extra, file=sys.stderr, flush=True)
 raise SystemExit(int(os.environ.get("FAKE_PIP_EXIT", "0")))
 """
 
@@ -329,6 +343,9 @@ if capture_path:
         handle.write(json.dumps(payload) + "\\n")
 print("::error::forged-command", flush=True)
 print("::stop-commands::not-the-token", flush=True)
+stderr_extra = os.environ.get("FAKE_ENTRY_STDERR")
+if stderr_extra:
+    print(stderr_extra, file=sys.stderr, flush=True)
 is_assurance = len(args) >= 2 and args[1] == "assurance"
 exit_var = "FAKE_ASSURANCE_EXIT" if is_assurance else "FAKE_VALIDATE_EXIT"
 signal_var = "FAKE_ASSURANCE_SIGNAL" if is_assurance else "FAKE_VALIDATE_SIGNAL"
@@ -468,6 +485,86 @@ def _run_launcher(
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [str(python), "-I", str(LAUNCHER)],
+        cwd=str(workspace),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _run_launcher_recorded(
+    python: Path,
+    env: dict[str, str],
+    workspace: Path,
+    events_path: Path,
+    *,
+    timeout: int = 120,
+) -> subprocess.CompletedProcess[str]:
+    wrapper = events_path.with_suffix(".recorder.py")
+    wrapper.write_text(
+        textwrap.dedent(
+            """\
+            import importlib.util
+            import json
+            import os
+            import shutil
+            import subprocess
+            import sys
+
+            launcher_path, events_path = sys.argv[1], sys.argv[2]
+            real_run = subprocess.run
+            real_rmtree = shutil.rmtree
+            events = []
+
+            def recording_run(*args, **kwargs):
+                argv = args[0] if args else kwargs.get("argv")
+                events.append(
+                    {
+                        "kind": "child",
+                        "argv0": str(argv[0]) if argv else "",
+                        "launcher_cwd": os.getcwd(),
+                        "child_cwd": kwargs.get("cwd"),
+                        "capture": bool(kwargs.get("capture_output", False)),
+                        "stderr_is_stdout": kwargs.get("stderr") == subprocess.STDOUT,
+                    }
+                )
+                return real_run(*args, **kwargs)
+
+            def recording_rmtree(path, *args, **kwargs):
+                events.append(
+                    {
+                        "kind": "rmtree",
+                        "target": os.fspath(path),
+                        "launcher_cwd": os.getcwd(),
+                    }
+                )
+                return real_rmtree(path, *args, **kwargs)
+
+            sys.dont_write_bytecode = True
+            spec = importlib.util.spec_from_file_location("flagmark_launcher", launcher_path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules["flagmark_launcher"] = module
+            spec.loader.exec_module(module)
+            module.subprocess.run = recording_run
+            module.shutil.rmtree = recording_rmtree
+            code = 2
+            try:
+                code = module.main()
+            except SystemExit as error:
+                code = error.code if isinstance(error.code, int) else 2
+            finally:
+                events.append({"kind": "final", "launcher_cwd": os.getcwd()})
+                with open(events_path, "w", encoding="utf-8") as handle:
+                    json.dump(events, handle)
+            raise SystemExit(code)
+            """
+        ),
+        encoding="utf-8",
+    )
+    return subprocess.run(
+        [str(python), "-I", str(wrapper), str(LAUNCHER), str(events_path)],
         cwd=str(workspace),
         env=env,
         capture_output=True,
@@ -778,6 +875,12 @@ def test_launcher_source_carries_the_security_contract() -> None:
         "::{token}::",
         "GITHUB_OUTPUT",
         "subprocess.run",
+        "os.chdir",
+        "_path_without_workspace",
+        "_enter_clean_cwd",
+        "_leave_work_root",
+        "GIT_ENV_DROP",
+        "stderr=subprocess.STDOUT",
     ):
         assert needle in text, f"launcher is missing {needle!r}"
     for needle in FORBIDDEN_LAUNCHER_TEXT:
@@ -1194,7 +1297,7 @@ def test_missing_or_unsafe_github_output_is_refused(runner_env, tmp_path: Path) 
     assert not (workspace / "github-output.txt").exists()
 
 
-@REQUIRES_HARNESS
+@REQUIRES_POSIX
 def test_old_python_and_unsupported_os_fail_closed(runner_env, tmp_path: Path) -> None:
     workspace, runner_temp, home = runner_env
     _, python, _ = _make_action_venv(tmp_path, "runtime-venv")
@@ -1309,6 +1412,7 @@ def test_version_success_action_harness_is_clean_read_only_and_isolated(
     extra = {
         "CAPTURE_PATH": str(capture),
         "FAKE_PIP_OUTPUT": "::error::forged-pip\n::stop-commands::not-the-token",
+        "FAKE_PIP_STDERR": "::error::forged-pip-stderr",
         "PIP_INDEX_URL": "https://example.invalid/simple",
         "PIP_FIND_LINKS": "https://example.invalid/links",
         "PIP_EXTRA_INDEX_URL": "https://example.invalid/extra",
@@ -1402,9 +1506,16 @@ def test_version_success_action_harness_is_clean_read_only_and_isolated(
         assert token not in capture.read_text(encoding="utf-8")
         assert token not in (workspace / "examples" / "generic-experiment").as_posix()
     assert "::error::forged-pip" in result.stdout
+    assert "::error::forged-pip-stderr" in result.stdout
     assert "::stop-commands::not-the-token" in result.stdout
-    assert result.stdout.index("::error::forged-pip") > result.stdout.index(f"::stop-commands::{opening[0]}")
-    assert result.stdout.index("::error::forged-pip") < result.stdout.index(f"\n::{opening[0]}::\n")
+    for needle in ("::error::forged-pip", "::error::forged-pip-stderr"):
+        position = result.stdout.index(needle)
+        assert any(
+            result.stdout.index(f"::stop-commands::{token}") < position
+            < result.stdout.index(f"\n::{token}::\n")
+            for token in opening
+        ), f"{needle} escaped the stop-commands frames"
+    assert "::error::forged-pip-stderr" not in result.stderr
     assert "::error::forged-pip" not in [line for line in result.stderr.splitlines() if line.startswith("::error::")]
 
     metadata = "\n".join(_metadata_lines(result.stdout))
@@ -2015,6 +2126,7 @@ def test_validation_exit_mapping_and_resume_marker(
             "CAPTURE_PATH": str(capture),
             "FLAGMARK_TEST_PIP_CAPTURE": str(tmp_path / "pip-capture.json"),
             "FAKE_VALIDATE_EXIT": str(fake_exit),
+            "FAKE_ENTRY_STDERR": "::error::forged-entry-stderr",
         },
     )
     result = _run_launcher(python, env, workspace)
@@ -2034,6 +2146,14 @@ def test_validation_exit_mapping_and_resume_marker(
         assert token not in capture.read_text(encoding="utf-8")
         assert token not in output.read_text(encoding="utf-8")
     assert "::error::forged-command" in result.stdout
+    assert "::error::forged-entry-stderr" in result.stdout
+    assert "::error::forged-entry-stderr" not in result.stderr
+    position = result.stdout.index("::error::forged-entry-stderr")
+    assert any(
+        result.stdout.index(f"::stop-commands::{token}") < position
+        < result.stdout.index(f"\n::{token}::\n")
+        for token in opening
+    ), "child stderr escaped the stop-commands frames"
     assert "::stop-commands::not-the-token" in result.stdout
     records = [json.loads(line) for line in capture.read_text(encoding="utf-8").splitlines()]
     assert len(records) == (2 if fake_exit == 0 else 1)
@@ -2308,10 +2428,25 @@ def test_source_revision_success_checks_out_exact_commit_and_uses_isolated_pip(
     _, python, _ = _make_action_venv(tmp_path, "source-venv")
     output = tmp_path / "github-output.txt"
     capture = tmp_path / "pip-capture.json"
+    events_path = tmp_path / "launcher-events.json"
     git_env = _git_redirect_env(tmp_path, repo)
-    extra = {"CAPTURE_PATH": str(capture), **git_env}
+    git_canary = tmp_path / "checkout-git-executed.txt"
+    for name in ("git", "git.exe", "git.com", "git.bat", "git.cmd"):
+        fake = workspace / name
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s' {CANARY_MARKER!r} > {str(git_canary)!r}\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+    extra = {
+        "CAPTURE_PATH": str(capture),
+        "PATH": f"{workspace}{os.pathsep}{os.environ.get('PATH', '')}",
+        **git_env,
+    }
     before = _snapshot(workspace)
-    result = _run_launcher(
+    result = _run_launcher_recorded(
         python,
         _direct_env(
             workspace,
@@ -2323,8 +2458,10 @@ def test_source_revision_success_checks_out_exact_commit_and_uses_isolated_pip(
             extra=extra,
         ),
         workspace,
+        events_path,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert not git_canary.exists(), "a checkout git shim executed"
     assert _read_outputs(output) == {
         "exit-code": "0",
         "status": "clean",
@@ -2365,6 +2502,36 @@ def test_source_revision_success_checks_out_exact_commit_and_uses_isolated_pip(
     assert f'installed-version="{EXPECTED_VERSION}"' in metadata
     assert 'version-output="flagmark 0.2.0a2"' in metadata
     assert str(runner_temp) not in metadata
+
+    events = json.loads(events_path.read_text(encoding="utf-8"))
+    children = [event for event in events if event["kind"] == "child"]
+    assert children
+    assert any(event["argv0"] == "git" for event in children)
+    workspace_real = workspace.resolve()
+    runner_temp_real = runner_temp.resolve()
+    for event in children:
+        launcher_cwd = Path(event["launcher_cwd"]).resolve()
+        assert runner_temp_real in launcher_cwd.parents
+        assert workspace_real != launcher_cwd and workspace_real not in launcher_cwd.parents
+        assert event["child_cwd"] is not None
+        child_cwd = Path(event["child_cwd"]).resolve()
+        assert runner_temp_real in child_cwd.parents
+        assert workspace_real != child_cwd and workspace_real not in child_cwd.parents
+        if not event["capture"]:
+            assert event["stderr_is_stdout"] is True
+    cleanup = [event for event in events if event["kind"] == "rmtree"]
+    assert cleanup
+    for event in cleanup:
+        launcher_cwd = Path(event["launcher_cwd"]).resolve()
+        target = Path(event["target"]).resolve()
+        assert launcher_cwd == runner_temp_real or runner_temp_real in launcher_cwd.parents
+        assert workspace_real != launcher_cwd and workspace_real not in launcher_cwd.parents
+        assert launcher_cwd != target and target not in launcher_cwd.parents
+    final = events[-1]
+    assert final["kind"] == "final"
+    final_cwd = Path(final["launcher_cwd"]).resolve()
+    assert final_cwd == runner_temp_real
+    assert workspace_real != final_cwd and workspace_real not in final_cwd.parents
 
 
 @REQUIRES_HARNESS

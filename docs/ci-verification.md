@@ -170,19 +170,34 @@ argument lists with `shell=False`, uses clean temporary working directories
 outside `$GITHUB_WORKSPACE`, removes every `PIP_*`, `PYTHON*`, `BASH_ENV`,
 `ENV`, `LD_*` and `DYLD_*` variable from child environments, and runs pip as
 `python -I -m pip --isolated install --disable-pip-version-check --no-input`.
-The resolved `flagmark` console entry point must be an absolute, non-symlink
-regular file from the interpreter scripts directory outside the checkout and
-is invoked directly with a scrubbed environment. The launcher never uses bare
-`flagmark` from `PATH`, `python -m flagmark`, `python -m runevidence`, shell
-interpolation or `eval`. Fixed bounded metadata lines log the runner OS,
-Python implementation and version, requested pin, installed version,
-`--version` output, scope, strict flag, sanitized path and final status without
-environment dumps, credentials or temporary paths. Child output is streamed
-between per-invocation random stop-commands markers; the token is held only in
-the launcher's memory and is never exposed to child environment or argv,
-echoed, exported, traced or written to `GITHUB_ENV`, `GITHUB_OUTPUT` or
-`GITHUB_PATH`. The launcher reads no secrets, needs no GitHub token, does not
-query the GitHub API and does not write to the repository.
+Before starting any child process the launcher changes its own working
+directory into the clean temporary run directory outside `$GITHUB_WORKSPACE`,
+gives every child an explicit clean `cwd` outside the checkout, and removes
+`PATH` entries that resolve inside `$GITHUB_WORKSPACE`, so a checkout-supplied
+`git`, `git.exe`, `git.com`, `pip` or `flagmark` shim cannot be found through
+the parent working directory or `PATH` lookup, including on Windows. In
+source-revision mode the git child environment also drops inherited `GIT_*`
+repository-location, object-store, exec-path and configuration-injection
+overrides, keeps the trusted runner `GIT_CONFIG_GLOBAL` and
+`GIT_CONFIG_NOSYSTEM` settings, and sets `GIT_TERMINAL_PROMPT=0`. Before
+removing the temporary working directory on every exit path, the launcher
+changes its own working directory to `$RUNNER_TEMP`, outside both the removed
+tree and `$GITHUB_WORKSPACE`. Streamed pip, git and CLI children have stderr
+redirected to stdout so all child output stays inside the stop-commands
+markers. The resolved `flagmark` console entry point must be an absolute,
+non-symlink regular file from the interpreter scripts directory outside the
+checkout and is invoked directly with a scrubbed environment. The launcher
+never uses bare `flagmark` from `PATH`, `python -m flagmark`,
+`python -m runevidence`, shell interpolation or `eval`. Fixed bounded
+metadata lines log the runner OS, Python implementation and version, requested
+pin, installed version, `--version` output, scope, strict flag, sanitized path
+and final status without environment dumps, credentials or temporary paths.
+Child output is streamed between per-invocation random stop-commands markers;
+the token is held only in the launcher's memory and is never exposed to child
+environment or argv, echoed, exported, traced or written to `GITHUB_ENV`,
+`GITHUB_OUTPUT` or `GITHUB_PATH`. The launcher reads no secrets, needs no
+GitHub token, does not query the GitHub API and does not write to the
+repository.
 
 ### Action non-goals
 
@@ -299,17 +314,25 @@ artifacts and sends no telemetry. It never runs a writer such as `init`,
 When a validation needs an optional adapter, add it only as an explicit
 exact-pinned, index-only install step in the dedicated verification job, after
 the pinned setup-python step and before the fixed FlagMark install and
-validation steps. The adapter distribution must be named as
-`flagmark-<adapter>==<version>` matching `FLAGMARK_VERSION`, with no unpinned
-name, extras, range, URL, local path, VCS reference, `--find-links` or
-requirements file. It must use the same isolated pip form, clean directory
-outside the checkout, absolute setup-python interpreter, `--isolated`,
-`--only-binary=:all:`, every `PIP_*` variable removed, explicit `shell: bash`
-on every runner including `windows-latest`, and nonzero install exit mapped to
-exit `2`.
+validation steps or before the pinned composite Action. The adapter
+distribution must be named as an exact `flagmark-<adapter>==<version>` with no
+`latest`, mutable tag, unpinned name, extras, range, URL, local path, VCS
+reference, `--find-links` or requirements file. Choose the adapter version
+explicitly: in the recipe workflow it must match `FLAGMARK_VERSION`, with the
+Action in version mode it must match the `version` input, and with the Action
+in source-revision mode there is no `FLAGMARK_VERSION` input, so choose the
+exact adapter version consistent with the selected source revision yourself
+and keep that exact pin in the step before the Action. The Action never infers
+or installs unpinned adapters. The adapter step must use the same isolated pip
+form, clean directory outside the checkout, absolute setup-python interpreter,
+`--isolated`, `--only-binary=:all:`, every `PIP_*` variable removed, explicit
+`shell: bash` on every runner including `windows-latest`, and nonzero install
+exit mapped to exit `2`.
 
-For example, this complete step installs the pinned MLflow adapter using the
-same `FLAGMARK_VERSION` pin and cleaning rules as the recipe:
+For example, this complete recipe step installs the pinned MLflow adapter
+using the same `FLAGMARK_VERSION` pin and cleaning rules as the recipe; an
+Action job uses the same step with the explicitly chosen exact adapter version
+before the Action:
 
 ```yaml
 - name: Install pinned flagmark-mlflow adapter
@@ -402,10 +425,14 @@ handler, so an unexpected interpreter error there would print a traceback and
 exit nonzero instead of a fixed recipe error.
 
 Adapter transitive dependencies are fetched from the configured index without
-a hash pin, the same documented limit as a future source-revision build. A
-team that needs a fully hash-locked dependency set cannot pre-install FlagMark,
-a requirements file or checkout code in this job; that would violate the
-dedicated-job rule and needs a separate design.
+a hash pin, the same documented limit as the source-revision build's unpinned
+build-backend fetch and the policy in section 5.7 of the workflow RFC. Adapter
+steps must be ordered after the pinned setup-python step and before the fixed
+FlagMark install or pinned composite Action inside the dedicated verification
+job; the Action cannot detect or neutralize an earlier same-job step outside
+that rule. A team that needs a fully hash-locked dependency set cannot
+pre-install FlagMark, a requirements file or checkout code in this job; that
+would violate the dedicated-job rule and needs a separate design.
 
 ## Exit codes and failure behaviour
 
