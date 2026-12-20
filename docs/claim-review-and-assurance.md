@@ -82,3 +82,128 @@ an apparently complete verified chain. The report also displays each
 
 The command never fetches the absent upstream source, never executes scripts or deserialises
 checkpoints, and leaves JSON authority and SQLite read-only cache behaviour untouched.
+
+## Assurance policy gate
+
+`flagmark experiment assurance-gate PATH --policy POLICY [--policy POLICY ...]` (also
+`runevidence assurance-gate`) is an opt-in, read-only CI policy gate over the same existing
+assurance report. It reuses the existing loader, checks and `assurance()` categories without a
+second verifier, writes nothing, takes no lock, uses no database and makes no network access.
+Default `validate`, `assurance` and `claim-review` output, exits and semantics are unchanged.
+Selectors and policies are explicit; there is no default or inferred policy.
+
+### Policies and results
+
+`--policy` is required and repeatable. Duplicate names are deduplicated. Each value must be an
+exact, case-sensitive member of the fixed set:
+
+| Policy | Selected rows | Passing condition | Failing assurance statuses |
+| --- | --- | --- | --- |
+| `verified-results` | `results` rows | `status` is `value_verified` and `value_verified` is `true` | `no_locator`, `value_not_verified`, `value_unverified`, `source_artifact_not_recorded`, `source_not_verified` |
+| `verified-artifacts` | `artifacts` rows | `status` is `byte_verified` and `byte_verified` is `true` | `not_verified`, `existence_only`, `directory_not_checked` |
+| `verified-provenance-pins` | `provenance_pins` rows | `status` is `verified_present_bytes` | `declared_unverified`, `declared_mismatch`, `invalid_declared_pin` |
+
+Unknown, wrong-case, whitespace, comma-joined or empty policy names fail with fixed
+`INVALID_POLICY` exit `2`; the error lists the valid names and never echoes the submitted value.
+The output `gate.policies` list uses canonical order: `verified-results`, `verified-artifacts`,
+`verified-provenance-pins`.
+
+`verified-provenance-pins` checks existing recorded pins only and cannot require a manifest to
+declare pins. A manifest, run or selection with zero pins is `EMPTY_SCOPE` exit `2`, never a
+vacuous pass. Declared-only pin rows fail only when `verified-provenance-pins` is requested;
+`verified-results` and `verified-artifacts` do not fail merely because an unselected pin is
+declared-only. A locator-less result (for example an MLflow metric) is never counted as
+checked and fails `verified-results` with `no_locator` when selected. Directory artifacts are
+never scanned by this gate and fail selected `verified-artifacts` with `directory_not_checked`
+on every platform. Volatile or digest-less files fail as `existence_only`.
+
+### Selection rules
+
+Selectors are optional exact recorded IDs and may be repeated. At most one family is allowed per
+invocation, and the family must be valid for every requested policy:
+
+| Selector | Allowed policies | Selected rows |
+| --- | --- | --- |
+| none | all | Every row of each policy's category in the manifest (`mode: manifest`, `ids: []`). |
+| `--run ID` | all | Rows whose `run_id` is a selected run ID. Artifacts with no `run_id` are not selected by `--run`. |
+| `--result ID` | `verified-results` only | Those exact result rows. |
+| `--artifact ID` | `verified-artifacts` only | Those exact artifact rows. |
+| `--claim ID` | `verified-results` only | Result rows targeted by the claim's direct links: inline `supports` and `contradicts`, plus typed `supports`/`contradicts` relationships whose source is that claim ID. Non-result targets such as artifacts or runs are ignored for row selection and never checked by this gate. |
+
+`--claim` covers only direct claim targets and is rejected with `CONFLICTING_SELECTION` when
+combined with `verified-artifacts` or `verified-provenance-pins`; use `--run`, `--artifact` or
+`verified-results` as appropriate. Empty selector values are `INVALID_SELECTION`. Mixing
+families, including e.g. `--run` with `--result`, and incompatible selector/policy combinations
+are `CONFLICTING_SELECTION`. Unknown IDs or an ID of the wrong recorded kind are `UNKNOWN_ID`;
+neither error echoes the submitted value. `selection.ids` is sorted and deduplicated.
+
+Empty selection fails closed with `EMPTY_SCOPE` exit `2` and no gate result document. With
+multiple IDs, emptiness is fail-closed per selected run and per selected claim: every selected
+run must contribute at least one row for every requested policy, and every selected claim must
+have at least one direct result target for `verified-results`. Selecting two runs where only one
+has results is therefore `EMPTY_SCOPE`, not a pass over the non-empty subset.
+
+### Exit codes, integrity precondition and JSON envelopes
+
+- Exit `0`: every requested policy passes on non-empty selected rows, and the manifest-wide
+  integrity precondition reports no errors. This is a limited policy result, not a scientific
+  truth verdict.
+- Exit `1`: one or more selected rows fail a requested policy, or manifest integrity reports
+  errors. The manifest-wide integrity result is a precondition: if it reports errors, the gate
+  exits `1` even when the selected rows themselves appear verified, so a selected subset cannot
+  hide unrelated manifest errors. Warnings alone do not fail the precondition. A directory
+  artifact anywhere produces the existing `not-a-file` manifest error and therefore fails every
+  evaluated policy as an integrity precondition even outside the selection; a zero-row
+  selection still fails earlier with `EMPTY_SCOPE`. This is documented, not a platform skip.
+- Exit `2`: the gate cannot evaluate the request. Semantic failures use fixed codes
+  `INVALID_POLICY`, `INVALID_SELECTION`, `CONFLICTING_SELECTION`, `UNKNOWN_ID`, `EMPTY_SCOPE` or
+  `ASSURANCE_ERROR`. Missing `PATH`, missing `--policy`, unknown options or missing option values
+  are ordinary argparse usage errors on stderr with exit `2` and no gate JSON document. Missing,
+  unreadable, corrupt or schema-invalid manifests reuse the existing loader report exactly as
+  `assurance` does (text loader findings or validate-shaped JSON with `exit_code: 2`), with no
+  gate success document and no policy evaluation. Unexpected report-building errors and a broken
+  output pipe map to fixed `ASSURANCE_ERROR` exit `2` rather than a traceback or findings exit
+  `1`. A host or platform limitation that prevents the existing read-only load or assurance path
+  fails closed with exit `2`; the gate has no platform-specific branch and its support claim is
+  the same core read-only surface as `assurance` (Python 3.10+, Linux, Windows and advisory
+  macOS).
+
+Successful evaluation with `--json` prints one `runevidence-assurance-gate-v1` document with
+top-level keys `format`, `manifest`, `gate`, `assurance`, `scientific_validity` and `note`.
+`gate` contains `passed`, `exit_code` (`0` or `1`), `policies`, `selection` (`mode` and `ids`),
+`scope_counts`, `failing_count` and `failures`. Each failure entry has `policy`, `kind`, `id`,
+`run_id`, `index`, `name`, `status` and `reason` (unused values are `null`); failures are ordered
+manifest-integrity first, then requested policies in canonical order, then rows in assurance
+report order. The embedded `assurance` value is the complete existing
+`runevidence-assurance-v1` report. `scientific_validity` is always `"not_evaluated"`.
+
+Semantic errors with `--json` print one `runevidence-assurance-gate-error-v1` document with
+`format`, `ok: false`, `exit_code: 2` and `error` (`code` and fixed `message`). Messages never
+include submitted policy names, selector values, IDs, paths, OS errors, exception text or
+tracebacks. Without `--json`, semantic errors print one fixed line
+`ERROR (<CODE>): <fixed message>` and exit `2`.
+
+Manifest paths and loader diagnostics behave exactly as `assurance` does: there is no hidden
+redaction and no gate-specific `--redact-manifest-path` flag. Both the recorded manifest path
+and the embedded assurance findings (including paths and parser text where `assurance` shows
+them) remain visible. Redaction with a different contract would need its own design.
+
+### Text output and bounds
+
+Without `--json`, the text form prints `Manifest:`, `Gate: PASS|FAIL (exit 0|1)`, `Policies:`,
+`Selection:`, `Scope counts:`, `Manifest integrity:` and `Failures:`, followed by up to 50
+failure entries and `and N more failures (use --json)` when truncated, then
+`Scientific validity: not evaluated` and a fixed read-only explanation and footer. Displayed
+values are JSON-escaped with ASCII escapes and bounded per field, so control characters,
+newlines, ANSI escapes and HTML-like text cannot forge lines. The whole text document is
+bounded to 16,384 characters with an explicit truncation marker pointing to `--json`. Text and
+JSON agree on pass/fail, exit, policy names, selection, scope counts, integrity status and
+failure count; JSON remains the complete authoritative document.
+
+### Scope boundaries
+
+The gate does not evaluate scientific validity, claim truth, reproducibility, metric
+meaningfulness, freshness or comparison fairness, and never rewrites claim prose. There is no
+workspace-level policy gate in v1; that remains deferred to a separate design. The Q05 workflow
+and Action assurance diagnostic remains non-gating and unchanged; projects that want an
+explicit policy can opt into this experiment-scope command separately.

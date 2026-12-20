@@ -46,7 +46,7 @@ from pydantic import ValidationError
 
 from . import __version__
 from . import adapters as adapters_module
-from . import run_assurance, run_claim_review, run_comparability
+from . import run_assurance, run_assurance_gate, run_claim_review, run_comparability
 from . import rescan as rescan_core
 from .adapters import AdapterError, available_adapters, get_adapter
 from .tag_filter import InvalidTagPattern, TagFilter, TagPatternTooExpensive
@@ -1167,6 +1167,91 @@ def cmd_assurance(args: argparse.Namespace) -> int:
     else:
         print(run_assurance.format_assurance(data))
     return EXIT_OK
+
+
+def _assurance_gate_error(error: run_assurance_gate.AssuranceGateError, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(
+            run_assurance_gate.error_document(error.code),
+            ensure_ascii=True, allow_nan=False, indent=2,
+        ))
+    else:
+        print(run_assurance_gate.format_error(error.code))
+    return EXIT_INVALID
+
+
+def _cmd_assurance_gate(args: argparse.Namespace) -> int:
+    try:
+        policies, mode, ids = run_assurance_gate.normalize_request(
+            args.policy,
+            {
+                "run": args.run,
+                "result": args.result,
+                "artifact": args.artifact,
+                "claim": args.claim,
+            },
+        )
+    except run_assurance_gate.AssuranceGateError as exc:
+        return _assurance_gate_error(exc, args.json)
+    except Exception:
+        return _assurance_gate_error(
+            run_assurance_gate.AssuranceGateError("ASSURANCE_ERROR"), args.json
+        )
+    try:
+        loaded = _load_or_report(args.path, args.json)
+    except BrokenPipeError:
+        raise
+    except Exception:
+        return _assurance_gate_error(
+            run_assurance_gate.AssuranceGateError("ASSURANCE_ERROR"), args.json
+        )
+    if loaded is None:
+        return EXIT_INVALID
+    try:
+        data = run_assurance_gate.evaluate_assurance_gate(
+            loaded,
+            manifest_path=str(loaded.path),
+            policies=policies,
+            selector_mode=mode,
+            selector_ids=ids,
+        )
+        if args.json:
+            output = json.dumps(data, ensure_ascii=True, allow_nan=False, indent=2)
+        else:
+            output = run_assurance_gate.format_assurance_gate(data)
+        print(output)
+    except run_assurance_gate.AssuranceGateError as exc:
+        return _assurance_gate_error(exc, args.json)
+    except BrokenPipeError:
+        raise
+    except Exception:
+        return _assurance_gate_error(
+            run_assurance_gate.AssuranceGateError("ASSURANCE_ERROR"), args.json
+        )
+    return data["gate"]["exit_code"]
+
+
+def cmd_assurance_gate(args: argparse.Namespace) -> int:
+    previous = None
+    changed = False
+    if hasattr(signal, "SIGPIPE"):
+        try:
+            previous = signal.getsignal(signal.SIGPIPE)
+            signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+            changed = True
+        except (AttributeError, OSError, ValueError):
+            changed = False
+    try:
+        return _cmd_assurance_gate(args)
+    except (BrokenPipeError, OSError):
+        _broken_pipe()
+        return EXIT_INVALID
+    finally:
+        if changed:
+            try:
+                signal.signal(signal.SIGPIPE, previous)
+            except (OSError, ValueError):
+                pass
 
 
 def cmd_review_gate(args: argparse.Namespace) -> int:
@@ -4597,6 +4682,51 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path", type=Path, help=f"experiment folder or {MANIFEST_FILENAME} file")
     p.add_argument("--json", action="store_true", help="machine-readable assurance report")
     p.set_defaults(func=cmd_assurance)
+
+    p = sub.add_parser(
+        "assurance-gate",
+        help="read-only CI policy gate over assurance categories (0 pass, 1 findings, 2 cannot evaluate)",
+    )
+    p.add_argument("path", type=Path, help=f"experiment folder or {MANIFEST_FILENAME} file")
+    p.add_argument(
+        "--policy",
+        action="append",
+        required=True,
+        metavar="POLICY",
+        help=(
+            "fixed assurance policy to require (repeatable: verified-results, "
+            "verified-artifacts, verified-provenance-pins)"
+        ),
+    )
+    p.add_argument(
+        "--run",
+        action="append",
+        metavar="RUN_ID",
+        help="select only rows for this exact run ID (repeatable)",
+    )
+    p.add_argument(
+        "--result",
+        action="append",
+        metavar="RESULT_ID",
+        help="select only this exact result ID (repeatable; verified-results only)",
+    )
+    p.add_argument(
+        "--artifact",
+        action="append",
+        metavar="ARTIFACT_ID",
+        help="select only this exact artifact ID (repeatable; verified-artifacts only)",
+    )
+    p.add_argument(
+        "--claim",
+        action="append",
+        metavar="CLAIM_ID",
+        help=(
+            "select direct result targets of this exact claim ID (repeatable; "
+            "verified-results only)"
+        ),
+    )
+    p.add_argument("--json", action="store_true", help="stable machine-readable gate result")
+    p.set_defaults(func=cmd_assurance_gate)
 
     p = sub.add_parser(
         "author-batch",

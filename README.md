@@ -82,7 +82,9 @@ authoring, plus read-only `claim-review` and `assurance` reports. The
 [Celeste-RL tutorial](https://github.com/shihaab453/flagmark/blob/main/docs/tutorial-celeste-rl.md)
 builds a real public research fixture from five pinned Celeste-RL files with one batch command,
 then demonstrates stale claim prose after an intended metric change and declared-versus-verified
-provenance pins.
+provenance pins. For CI, `flagmark experiment assurance-gate PATH --policy POLICY` is an
+opt-in read-only policy gate over the same assurance categories; see
+[Claim review and provenance assurance](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md#assurance-policy-gate).
 
 ## Install
 
