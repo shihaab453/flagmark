@@ -189,6 +189,9 @@ HISTORICAL_39_ROUTE_CLI_HASH = frozenset({
     "3831f364f6ffcb73a28c900ae975fd16fa9f43ffcebed6fbfb9aa4210031b0b0",  # CRLF
 })
 HISTORICAL_READER_HASHES = (
+    # Pin-bind route update (2026-12-20): 46-route reader assertion updated
+    # for pin-bind; superseded by READER_HASH.
+    "9dd5828b314dba6de9c7f00e89f77a09d26b168f85a911eee02604984e05f169",
     # Claim-correct route update (2026-12-20): 45-route reader assertion
     # updated for claim-correct; superseded by READER_HASH.
     "f6aec49f4f805032de3471d723eb301889bf44b103a5882b9431b24ef7323412",
@@ -243,7 +246,14 @@ HISTORICAL_READER_DIGEST_23 = (
 # pin is an exact byte SHA-256. Nothing is normalized during checking. Static
 # != plugin safety.
 CLI_HASH = frozenset({
-    # claim-correct route and parser contract (2026-12-20): 45-route surface.
+    # pin-bind route and parser contract (2026-12-20): 46-route surface.
+    "bf0cc5aff8d7f7155d77995158f8c1370521182e38d796ad96e7a143581583e9",
+    "8dcd08c626b60fae7a5e173374afba9e36430d4135a48873f465f14484690bae",
+})
+# Exact reviewed 45-route CLI bytes before the pin-bind route:
+# claim-correct route surface. HISTORICAL RECORD for that snapshot only;
+# never accepted as the current pin.
+HISTORICAL_45_ROUTE_PRE_Q21_PIN_BIND_CLI_HASH = frozenset({
     "bb695f177795a0647b314e52c50a5c66272b2d64af5d4eb8a32e81ec72114421",  # LF
     "36e5fa28917bf97df19b541826787b1c8c5683a2b08a882be394955feac4adc7",  # CRLF
 })
@@ -286,12 +296,12 @@ HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH = frozenset({
 # PC3R2 corrected loader plus the PC4, Stage 2b, Stage 3d-2c1 and Stage 3d-3
 # route-set reconciliations.
 # Exactly one LF digest string: never a collection, no CRLF or historical alternative.
-READER_HASH = "9dd5828b314dba6de9c7f00e89f77a09d26b168f85a911eee02604984e05f169"
+READER_HASH = "c68267ef01cd9f78d256c8e1d087f56ff317efbe2004e4b55d73776aff5a598b"
 # Exact registration order. Any missing, extra, duplicated or reordered route fails.
 ROUTES = ("validate", "validate-batch", "inspect", "compare", "comparability", "assess", "leaderboard", "stats", "matrix", "run", "db-export", "db-check", "db-query", "db-import", "runs", "claim",
           "lineage", "impact", "coverage", "coverage-gate", "fingerprint", "fingerprint-compare",
           "coverage-diff", "review-diff", "impact-diff", "review-gate",
-          "claim-review", "claim-correct", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "relationship",
+          "claim-review", "claim-correct", "pin-bind", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "relationship",
           "init", "migrate", "conditions", "capture", "rehash", "add", "schema", "adapters",
           "adapter-tags", "rescan")
 # Exact reviewed 39-route CLI bytes in LF and CRLF checkout forms: the surface
@@ -380,6 +390,7 @@ def source(path, *, source_kind):
                   | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
                   | HISTORICAL_43_ROUTE_PRE_Q11_ASSURANCE_GATE_CLI_HASH
                   | HISTORICAL_44_ROUTE_PRE_Q13_CLAIM_CORRECT_CLI_HASH
+                  | HISTORICAL_45_ROUTE_PRE_Q21_PIN_BIND_CLI_HASH
                   | {HISTORICAL_SEVEN_ROUTE_CLI_HASH, *HISTORICAL_READER_HASHES})
     assert accepted.isdisjoint(historical), "historical digest offered as a current pin"
     data = (ROOT / path).read_bytes()
@@ -412,14 +423,14 @@ def test_pinned_parser_structure():
 
 def test_current_contract_preserves_historical_baselines():
     # Constant-only: records how the current contract relates to preserved history.
-    assert len(ROUTES) == len(set(ROUTES)) == 45
+    assert len(ROUTES) == len(set(ROUTES)) == 46
     assert set(HISTORICAL_SEVEN_ROUTES) <= set(ROUTES)
     assert [r for r in HISTORICAL_24_ROUTES if r != "comparability"] == list(HISTORICAL_23_ROUTES)
     assert [r for r in HISTORICAL_24_ROUTES if r not in ("validate-batch", "comparability")] == list(HISTORICAL_22_ROUTES)
     assert [r for r in HISTORICAL_25_ROUTES if r != "migrate"] == list(HISTORICAL_24_ROUTES)
-    assert [r for r in ROUTES if r not in ("migrate", "conditions", "assess", "claim-review", "claim-correct", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_24_ROUTES)
+    assert [r for r in ROUTES if r not in ("migrate", "conditions", "assess", "claim-review", "claim-correct", "pin-bind", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_24_ROUTES)
     assert [r for r in HISTORICAL_25_ROUTES if r not in ("validate-batch", "comparability", "migrate")] == list(HISTORICAL_22_ROUTES)
-    assert [r for r in ROUTES if r not in ("conditions", "assess", "claim-review", "claim-correct", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_25_ROUTES)
+    assert [r for r in ROUTES if r not in ("conditions", "assess", "claim-review", "claim-correct", "pin-bind", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_25_ROUTES)
     assert ROUTES[ROUTES.index("validate") + 1] == "validate-batch"
     assert ROUTES[ROUTES.index("compare") + 1] == "comparability"
     assert ROUTES[ROUTES.index("init") + 1] == "migrate"
@@ -439,6 +450,7 @@ def test_current_contract_preserves_historical_baselines():
                                | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
                                | HISTORICAL_43_ROUTE_PRE_Q11_ASSURANCE_GATE_CLI_HASH
                                | HISTORICAL_44_ROUTE_PRE_Q13_CLAIM_CORRECT_CLI_HASH
+                               | HISTORICAL_45_ROUTE_PRE_Q21_PIN_BIND_CLI_HASH
                                | {HISTORICAL_SEVEN_ROUTE_CLI_HASH})
     assert type(READER_HASH) is str
     assert HISTORICAL_READER_DIGEST_23 in HISTORICAL_READER_HASHES
@@ -736,6 +748,50 @@ def test_claim_correct_route_grammar_only():
             assert caught.value.code == 2
     finally:
         cli.cmd_claim_correct = saved
+
+
+def test_pin_bind_route_grammar_only():
+    # Grammar only: the handler is replaced before parsing, so nothing dispatches.
+    from runevidence import cli
+
+    path = "__r14_impossible_sentinel__/manifest.json"
+    plan = "__r14_impossible_sentinel__/plan.json"
+
+    def denied(*args, **kwargs):
+        raise AssertionError("parser dispatched a handler")
+
+    saved = cli.cmd_pin_bind
+    try:
+        cli.cmd_pin_bind = denied
+        ns = cli.build_parser().parse_args([
+            "pin-bind", path, "--plan", plan, "--apply", "--json",
+        ])
+        assert ns.func is denied
+        assert (ns.command, ns.path, ns.plan, ns.apply, ns.dry_run, ns.json) == (
+            "pin-bind", Path(path), Path(plan), True, False, True,
+        )
+        preview = cli.build_parser().parse_args([
+            "pin-bind", path, "--plan", plan,
+        ])
+        assert (preview.apply, preview.dry_run, preview.json) == (False, False, False)
+        dry = cli.build_parser().parse_args([
+            "pin-bind", path, "--plan", plan, "--dry-run",
+        ])
+        assert (dry.apply, dry.dry_run) == (False, True)
+        assert not hasattr(ns, "strict")
+        assert not hasattr(ns, "redact_manifest_path")
+        assert not hasattr(ns, "summary_only")
+        for argv in (
+            ["pin-bind", path],
+            ["pin-bind", path, "--plan"],
+            ["pin-bind", path, "--plan", plan, "--apply", "--dry-run"],
+            ["pin-bind", path, "--plan", plan, "--strict"],
+        ):
+            with pytest.raises(SystemExit) as caught:
+                cli.build_parser().parse_args(argv)
+            assert caught.value.code == 2
+    finally:
+        cli.cmd_pin_bind = saved
 
 
 def test_conditions_route_grammar_only():

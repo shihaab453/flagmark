@@ -285,6 +285,19 @@ The optional section uses POSIX `cp`, `mkdir`, `sha256sum` and here-docs. On Win
 PowerShell, use `Copy-Item`, `New-Item -ItemType Directory`, `Get-FileHash -Algorithm SHA256`
 and write the JSON files directly; Windows paths are not tested in this programme.
 
+The published `0.2.0a2` alpha uses the manual helper and `run --edit` shown below because it
+predates the explicit command. The current source tree also includes
+`flagmark experiment pin-bind PATH --plan PLAN.json [--apply] [--dry-run] [--json]`, which
+keeps the artifact-add stage but replaces the manual metadata edit with a reviewed five-key
+plan bound to the exact manifest digest, a pre-backup artifact-byte check and an atomic
+metadata update. On the same identifiers and manifest digest, the tutorial's artifact-add
+batch file is 10 lines and 211 bytes, the manual helper is 20 lines and 707 bytes, its
+whole-metadata edit payload is 38 lines and 1,386 bytes, and the pretty-printed binding plan
+is 7 lines and 267 bytes. The plan never rewrites the declared digest or fetches a file and
+reports `scientific_validity: "not_evaluated"`; see
+[Local provenance-pin binding](claim-review-and-assurance.md#local-provenance-pin-binding).
+The steps below remain a complete manual route for both the published alpha and this tree.
+
 Record the source-file and clean-fixture digests so you can verify they stay unchanged:
 
 ```bash
