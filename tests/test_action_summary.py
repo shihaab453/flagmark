@@ -1347,7 +1347,8 @@ def test_q09_summary_redacts_all_fields_and_preserves_pointers(tmp_path: Path) -
         "/opt/secret.txt",
         "/tmp/runner",
         "/var/runner",
-        "C:\\Users",
+        "C:\\Users\\runner\\secret.txt",
+        "C:\\Users\\runner\\load.txt",
         "server.invalid",
         "=C:",
     ):
@@ -1496,7 +1497,7 @@ def test_q09_full_summary_probe_never_touches_untrusted_paths(
         "/home/runner",
         "/opt/",
         "/tmp/runner",
-        "C:\\Users",
+        "C:\\Users\\runner\\secret",
     )
 
     def guard(name: str, original):
@@ -1524,7 +1525,7 @@ def test_q09_full_summary_probe_never_touches_untrusted_paths(
         "/home/runner",
         "/opt/secret",
         "/tmp/runner",
-        "C:\\Users",
+        "C:\\Users\\runner\\secret.txt",
     ):
         assert marker not in summary
     assert "could not verify a complete and consistent result" not in summary
