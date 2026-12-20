@@ -60,7 +60,7 @@ from .manifest import (LoadedManifest, ManifestLoadError, dump_manifest, dump_ra
                        load_manifest, load_raw, parse_manifest_source,
                        resolve_manifest_path, save_manifest, save_raw,
                        validate_manifest)
-from . import adapter_tags, authoring, batch_authoring, capture, claim_correct
+from . import adapter_tags, authoring, batch_authoring, capture, claim_correct, pin_bind
 from .conditions_authoring import FIELDS as CONDITIONS_FIELDS, ConditionsError, author_conditions
 from .migrate import TARGET_VERSIONS, MigrationError, migrate_manifest
 from .models import (
@@ -1287,6 +1287,211 @@ def cmd_claim_correct(args: argparse.Namespace) -> int:
         except _WriterLockUnavailable:
             return _claim_correct_refuse(args, "LOCK_UNAVAILABLE")
     return _claim_correct_under_lock(args, args.path, plan, apply=False)
+
+
+def _pin_bind_emit(args: argparse.Namespace, document: dict) -> int:
+    if args.json:
+        print(json.dumps(document, ensure_ascii=True, allow_nan=False, indent=2))
+    elif document["ok"]:
+        print(pin_bind.success_text(document))
+    else:
+        print(pin_bind.refusal_text(document))
+    return int(document["exit_code"])
+
+
+def _pin_bind_refuse(
+    args: argparse.Namespace, code: str, *, backup: str | None = None
+) -> int:
+    return _pin_bind_emit(
+        args, pin_bind.refusal_document(code, backup=backup)
+    )
+
+
+def _pin_bind_under_lock(
+    args: argparse.Namespace,
+    manifest_path,
+    plan: pin_bind.PinBindingPlan,
+    *,
+    apply: bool,
+) -> int:
+    try:
+        loaded = load_manifest(manifest_path)
+    except (ManifestLoadError, OSError):
+        return _pin_bind_refuse(args, "MANIFEST_INVALID")
+    current_sha = hashlib.sha256(loaded.source_bytes).hexdigest()
+    if not hmac.compare_digest(current_sha, plan.expected_manifest_sha256):
+        return _pin_bind_refuse(args, "STALE_MANIFEST")
+    raw = load_raw(loaded)
+    runs = raw.get("runs", [])
+    run_matches = [
+        entry
+        for entry in runs
+        if isinstance(entry, dict) and entry.get("id") == plan.run_id
+    ]
+    if not run_matches:
+        return _pin_bind_refuse(args, "RUN_NOT_FOUND")
+    if len(run_matches) > 1:
+        return _pin_bind_refuse(args, "AMBIGUOUS_RUN")
+    run_entry = run_matches[0]
+    if "metadata" not in run_entry or run_entry["metadata"] is None:
+        return _pin_bind_refuse(args, "PIN_NOT_FOUND")
+    metadata = run_entry["metadata"]
+    if not isinstance(metadata, dict):
+        return _pin_bind_refuse(args, "INVALID_PIN")
+    if "provenance_pins" not in metadata:
+        return _pin_bind_refuse(args, "PIN_NOT_FOUND")
+    pins = metadata["provenance_pins"]
+    if not isinstance(pins, list):
+        return _pin_bind_refuse(args, "INVALID_PIN")
+    pin_matches = [
+        entry
+        for entry in pins
+        if isinstance(entry, dict) and entry.get("name") == plan.pin_name
+    ]
+    if not pin_matches:
+        return _pin_bind_refuse(args, "PIN_NOT_FOUND")
+    if len(pin_matches) > 1:
+        return _pin_bind_refuse(args, "AMBIGUOUS_PIN")
+    pin_entry = pin_matches[0]
+    declared_sha = pin_bind.normalize_digest(pin_entry.get("sha256"))
+    if declared_sha is None:
+        return _pin_bind_refuse(args, "INVALID_PIN")
+    existing = pin_entry.get("artifact_id")
+    if existing is None:
+        already_bound = False
+    elif isinstance(existing, str):
+        if existing != plan.artifact_id:
+            return _pin_bind_refuse(args, "ALREADY_BOUND")
+        already_bound = True
+    else:
+        return _pin_bind_refuse(args, "INVALID_PIN")
+    artifacts = raw.get("artifacts", [])
+    artifact_matches = [
+        entry
+        for entry in artifacts
+        if isinstance(entry, dict) and entry.get("id") == plan.artifact_id
+    ]
+    if not artifact_matches:
+        return _pin_bind_refuse(args, "ARTIFACT_NOT_FOUND")
+    if len(artifact_matches) > 1:
+        return _pin_bind_refuse(args, "AMBIGUOUS_ARTIFACT")
+    model_artifacts = [
+        artifact
+        for artifact in loaded.manifest.artifacts
+        if artifact.id == plan.artifact_id
+    ]
+    if not model_artifacts:
+        return _pin_bind_refuse(args, "ARTIFACT_NOT_FOUND")
+    if len(model_artifacts) > 1:
+        return _pin_bind_refuse(args, "AMBIGUOUS_ARTIFACT")
+    artifact = model_artifacts[0]
+    code, verified_sha = pin_bind.verify_target_artifact(loaded, artifact)
+    if code is not None:
+        return _pin_bind_refuse(args, code)
+    if not hmac.compare_digest(declared_sha, verified_sha):
+        return _pin_bind_refuse(args, "PIN_DIGEST_MISMATCH")
+    recorded_sha = (artifact.sha256 or "").lower()
+    if already_bound:
+        document = pin_bind.success_document(
+            dry_run=not apply,
+            written=False,
+            changed=False,
+            run_id=plan.run_id,
+            pin_name=plan.pin_name,
+            artifact_id=plan.artifact_id,
+            declared_sha256=declared_sha,
+            recorded_artifact_sha256=recorded_sha,
+            verified_artifact_sha256=verified_sha,
+            expected_manifest_sha256=plan.expected_manifest_sha256,
+            current_manifest_sha256=current_sha,
+            result_manifest_sha256=current_sha,
+            backup=None,
+            backup_created=False,
+        )
+        return _pin_bind_emit(args, document)
+    pin_entry["artifact_id"] = plan.artifact_id
+    try:
+        authoring._validate(raw)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return _pin_bind_refuse(args, "INVALID_EDIT")
+    try:
+        result_bytes = dump_raw(raw).encode("utf-8")
+    except (UnicodeEncodeError, TypeError, ValueError):
+        return _pin_bind_refuse(args, "INVALID_EDIT")
+    result_sha = hashlib.sha256(result_bytes).hexdigest()
+    if not apply:
+        document = pin_bind.success_document(
+            dry_run=True,
+            written=False,
+            changed=True,
+            run_id=plan.run_id,
+            pin_name=plan.pin_name,
+            artifact_id=plan.artifact_id,
+            declared_sha256=declared_sha,
+            recorded_artifact_sha256=recorded_sha,
+            verified_artifact_sha256=verified_sha,
+            expected_manifest_sha256=plan.expected_manifest_sha256,
+            current_manifest_sha256=current_sha,
+            result_manifest_sha256=result_sha,
+            backup=None,
+            backup_created=False,
+        )
+        return _pin_bind_emit(args, document)
+    try:
+        current = loaded.path.read_bytes()
+    except OSError:
+        return _pin_bind_refuse(args, "STALE_MANIFEST")
+    if current != loaded.source_bytes:
+        return _pin_bind_refuse(args, "STALE_MANIFEST")
+    try:
+        _, newest = _newest_backup(loaded.path.parent)
+        reused = newest is not None and _reusable_backup(
+            newest, loaded.path, loaded.source_bytes
+        )
+        backup_path = _write_backup_generation(loaded.path, loaded.source_bytes)
+        backup_created = not (reused and backup_path == newest)
+    except OSError:
+        return _pin_bind_refuse(args, "BACKUP_FAILED")
+    backup_name = backup_path.name
+    try:
+        save_raw(raw, loaded.path, expected_bytes=loaded.source_bytes)
+    except OSError:
+        return _pin_bind_refuse(args, "SAVE_FAILED", backup=backup_name)
+    document = pin_bind.success_document(
+        dry_run=False,
+        written=True,
+        changed=True,
+        run_id=plan.run_id,
+        pin_name=plan.pin_name,
+        artifact_id=plan.artifact_id,
+        declared_sha256=declared_sha,
+        recorded_artifact_sha256=recorded_sha,
+        verified_artifact_sha256=verified_sha,
+        expected_manifest_sha256=plan.expected_manifest_sha256,
+        current_manifest_sha256=current_sha,
+        result_manifest_sha256=result_sha,
+        backup=backup_name,
+        backup_created=backup_created,
+    )
+    return _pin_bind_emit(args, document)
+
+
+def cmd_pin_bind(args: argparse.Namespace) -> int:
+    try:
+        plan = pin_bind.read_plan(args.plan)
+    except pin_bind.PlanError:
+        return _pin_bind_refuse(args, "INVALID_PLAN")
+    if args.apply:
+        try:
+            with _writer_lock(args.path, enabled=True) as manifest_path:
+                return _pin_bind_under_lock(
+                    args, manifest_path, plan, apply=True
+                )
+        except _WriterBusy:
+            return _pin_bind_refuse(args, "BUSY")
+        except _WriterLockUnavailable:
+            return _pin_bind_refuse(args, "LOCK_UNAVAILABLE")
+    return _pin_bind_under_lock(args, args.path, plan, apply=False)
 
 
 def cmd_assurance(args: argparse.Namespace) -> int:
@@ -4828,6 +5033,21 @@ def build_parser() -> argparse.ArgumentParser:
                          help="explicit synonym for the default preview; write nothing")
     p.add_argument("--json", action="store_true", help="machine-readable result")
     p.set_defaults(func=cmd_claim_correct)
+
+    p = sub.add_parser(
+        "pin-bind",
+        help="preview or apply one local provenance-pin binding bound to an exact manifest digest",
+    )
+    p.add_argument("path", type=Path, help=f"experiment folder (containing {MANIFEST_FILENAME}) or manifest file")
+    p.add_argument("--plan", required=True, type=Path, metavar="PLAN.json",
+                   help="one strict provenance-pin binding plan JSON object (at most 65,536 bytes)")
+    actions = p.add_mutually_exclusive_group()
+    actions.add_argument("--apply", action="store_true",
+                         help="replace the manifest after the locked stale-digest check, artifact verification and backup generation")
+    actions.add_argument("--dry-run", action="store_true",
+                         help="explicit synonym for the default preview; write nothing")
+    p.add_argument("--json", action="store_true", help="machine-readable result")
+    p.set_defaults(func=cmd_pin_bind)
 
     p = sub.add_parser(
         "assurance",

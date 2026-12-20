@@ -84,6 +84,35 @@ non-finite constants and over-cap files are refused. Preview is the default and 
 [Deliberate claim-text correction](claim-review-and-assurance.md#deliberate-claim-text-correction)
 for the exact output and refusal contract.
 
+## Provenance-pin binding plan (`flagmark experiment pin-bind --plan PLAN.json`)
+
+`pin-bind` reads one strict UTF-8 JSON object of at most 65,536 bytes from `--plan`, with
+exactly these five keys and no others:
+
+```json
+{
+  "format": "runevidence-provenance-pin-binding-plan-v1",
+  "run_id": "ppo-control-summary",
+  "pin_name": "evaluation_plan",
+  "artifact_id": "ppo-evaluation-plan",
+  "expected_manifest_sha256": "a98f402b4c0a1b07d98b2fb381eb3d9376f93948c267c392538ee43be439c42c"
+}
+```
+
+`format` is fixed, `run_id`, `pin_name` and `artifact_id` are exact literal non-blank
+identifiers, not patterns or paths, and `expected_manifest_sha256` is a 64-hex SHA-256 of the
+exact reviewed `runevidence.json` bytes (either hex case accepted and normalized to
+lowercase). Compute it with `sha256sum experiment/runevidence.json` on Linux or
+`Get-FileHash -Algorithm SHA256 -Path .\experiment\runevidence.json` in Windows PowerShell,
+and recompute it after every manifest change. The named artifact must already be recorded in
+the manifest and its present bytes must match both its recorded digest and the declared pin
+digest; the command never fetches a remote file, matches a filename, rewrites digests or adds
+a field. Preview is the default and writes nothing; `--apply` is required for the single
+locked metadata update, backup generation and atomic replacement, updating only that pin's
+`artifact_id` while preserving every other metadata key, order, pin and reference. See
+[Local provenance-pin binding](claim-review-and-assurance.md#local-provenance-pin-binding)
+for the exact verification, output and refusal contract.
+
 ## Relationship (`flagmark experiment relationship add --file RELATIONSHIP.json`)
 
 Required: `source`, `target`, `type`. Optional: `note`. Relationships have no ID; remove one by

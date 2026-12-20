@@ -489,3 +489,77 @@ def test_assurance_text_escapes_metadata_strings(tmp_path: Path, capsys):
     assert "\\u001b" in out
     assert "\nsecond" not in out
     assert "\\nsecond" in out
+
+
+def test_pin_bind_apply_updates_unbound_pin_to_verified_present_bytes(
+    tmp_path: Path, capsys
+):
+    root = make_experiment(tmp_path, capsys=capsys)
+    document = json.loads((root / "runevidence.json").read_text(encoding="utf-8"))
+    run = next(item for item in document["runs"] if item["id"] == "summary-run")
+    pin = run["metadata"]["provenance_pins"][0]
+    pin.pop("artifact_id", None)
+    manifest = root / "runevidence.json"
+    manifest.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    assert main(["assurance", str(root), "--json"]) == 0
+    before = json.loads(capsys.readouterr().out)
+    assert before["provenance_pins"][0]["status"] == "declared_unverified"
+    plan = {
+        "format": "runevidence-provenance-pin-binding-plan-v1",
+        "run_id": "summary-run",
+        "pin_name": "analyzer",
+        "artifact_id": "pin-source",
+        "expected_manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+    }
+    plan_path = tmp_path / "bind.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
+    assert main(
+        ["pin-bind", str(root), "--plan", str(plan_path), "--apply", "--json"]
+    ) == 0
+    capsys.readouterr()
+    assert main(["assurance", str(root), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    pin_row = data["provenance_pins"][0]
+    assert pin_row["status"] == "verified_present_bytes"
+    assert pin_row["artifact_id"] == "pin-source"
+    assert pin_row["declared_sha256"] == pin_row["recorded_artifact_sha256"]
+    assert data["summary"]["provenance_pins_verified_present_bytes"] == 1
+    assert data["summary"]["provenance_pins_declared_unverified"] == 0
+    assert data["scientific_validity"] == "not_evaluated"
+
+
+def test_assurance_artifact_refuses_byte_verified_on_any_error_finding(
+    tmp_path: Path, monkeypatch
+):
+    from pathlib import Path
+
+    from runevidence import run_assurance
+    from runevidence.checks import Report
+    from runevidence.findings import Code, Finding, Severity
+
+    root = make_experiment(tmp_path)
+    report = Report(
+        manifest_path=root / "runevidence.json",
+        findings=[
+            Finding(
+                code=Code.locator_unreadable,
+                severity=Severity.error,
+                subject="pin-source",
+                message="fixed test finding",
+            )
+        ],
+    )
+    monkeypatch.setattr(run_assurance, "run_checks", lambda loaded: report)
+    manifest = root / "runevidence.json"
+    from runevidence.manifest import load_manifest
+
+    loaded = load_manifest(manifest)
+    data = run_assurance.assurance(loaded, manifest_path=str(manifest))
+    row = next(item for item in data["artifacts"] if item["id"] == "pin-source")
+    assert row["status"] == "not_verified"
+    assert row["byte_verified"] is False
+    assert row["findings"][0]["code"] == "locator-unreadable"
+    pin = data["provenance_pins"][0]
+    assert pin["status"] == "declared_unverified"
+    assert pin["reason"] == "named artifact is not byte-verified"
+    assert data["summary"]["provenance_pins_verified_present_bytes"] == 0

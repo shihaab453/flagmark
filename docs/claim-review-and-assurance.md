@@ -2,10 +2,10 @@
 
 `claim-review`, `assurance` and `assurance-gate` are read-only reports over one recorded
 manifest. None of them edits `runevidence.json`, rewrites claim prose, fetches URLs, executes
-referenced files, or declares a claim scientifically valid. The separate opt-in
-`claim-correct` command previews by default and, with explicit `--apply`, replaces exactly one
-human-supplied claim text after checking an expected manifest digest. For a worked example,
-see the [Celeste-RL tutorial](tutorial-celeste-rl.md).
+referenced files, or declares a claim scientifically valid. The separate opt-in writers
+`claim-correct` and `pin-bind` preview by default and, with explicit `--apply`, replace one
+reviewed manifest edit after checking an expected manifest digest. For a worked example, see
+the [Celeste-RL tutorial](tutorial-celeste-rl.md).
 
 ## Claim review after evidence changes
 
@@ -185,6 +185,177 @@ filesystem listing. The fixed codes are:
 `claim-correct` changes no existing command's output, bytes or exit codes, adds no manifest
 schema field or version, and does not change JSON or SQLite authority. It never reads or writes
 source artifact files; an artifact mutation remains for `validate` and `claim-review` to report.
+
+## Local provenance-pin binding
+
+`flagmark experiment pin-bind PATH --plan PLAN.json [--apply] [--dry-run] [--json]` (also
+`runevidence pin-bind`) is an opt-in local writer that binds one existing recorded artifact to
+one declared `metadata.provenance_pins` entry. Preview is the default and writes nothing; only
+`--apply` permits the locked metadata update. The command exits `0` for preview, apply or a
+verified no-op and `2` for a refusal; it never exits `1`.
+
+The plan is one UTF-8 JSON object of at most 65,536 bytes with exactly these five keys:
+
+```json
+{
+  "format": "runevidence-provenance-pin-binding-plan-v1",
+  "run_id": "ppo-control-summary",
+  "pin_name": "evaluation_plan",
+  "artifact_id": "ppo-evaluation-plan",
+  "expected_manifest_sha256": "a98f402b4c0a1b07d98b2fb381eb3d9376f93948c267c392538ee43be439c42c"
+}
+```
+
+- `format` must be `runevidence-provenance-pin-binding-plan-v1`.
+- `run_id`, `pin_name` and `artifact_id` are exact literal non-blank UTF-8 strings. They are
+  not trimmed, case-folded, interpreted as patterns or treated as paths; `pin_name` is compared
+  only with the `name` field of metadata pin objects and `artifact_id` only with recorded
+  artifact IDs.
+- `expected_manifest_sha256` is 64 hex characters of the exact reviewed `runevidence.json`
+  bytes. Either hex case is accepted and normalized to lowercase. Compute it with
+  `sha256sum experiment/runevidence.json` or
+  `Get-FileHash -Algorithm SHA256 -Path .\experiment\runevidence.json`, and recompute it after
+  every manifest change.
+
+The plan reader follows the same bounded safety shape as `claim-correct`: open read-only with
+non-blocking and close-on-exec flags where available, `fstat` the opened descriptor for a
+regular file, and read in bounded chunks. A symlink to a regular file is accepted; a FIFO,
+directory, device, dangling or looping symlink, a missing plan, an open/fstat/read error, a
+non-UTF-8 file, duplicate object keys, non-finite constants, missing or extra keys, wrong
+format, blank identifiers and bad hex are fixed `INVALID_PLAN` refusals with no manifest read
+or write.
+
+Preview checks the loaded manifest snapshot and reports the prospective result digest without
+taking the writer lock, writing or creating a backup. `--dry-run` is an explicit synonym for
+preview; `--apply` and `--dry-run` together are a usage error on stderr with exit `2`. With
+`--apply`, the command takes the existing folder admission lock where POSIX directory `flock`
+is available, loads the manifest under the lock, compares its bytes against
+`expected_manifest_sha256` in constant time, and evaluates in this fixed order:
+
+1. Plan validity, then manifest load through the existing validated loader (`MANIFEST_INVALID`
+   with path-bearing loader diagnostics discarded from output).
+2. Reviewed manifest digest (`STALE_MANIFEST`, before any no-op or write).
+3. Exactly one run with `id` equal to `run_id` (`RUN_NOT_FOUND`, `AMBIGUOUS_RUN`).
+4. Run metadata and `provenance_pins` list, then exactly one pin object whose `name` equals
+   `pin_name` (`PIN_NOT_FOUND`, `AMBIGUOUS_PIN`, `INVALID_PIN` for a non-list or malformed pin).
+5. Pin `sha256` must be a 64-hex string and any existing `artifact_id` must be absent, `null`,
+   the planned ID, or a string. A non-string non-null `artifact_id` is `INVALID_PIN`; any
+   existing string naming a different artifact, including a dangling or blank string, is
+   `ALREADY_BOUND`. There is no automatic rebinding in v1.
+6. Exactly one recorded artifact with `id` equal to `artifact_id` (`ARTIFACT_NOT_FOUND`,
+   `AMBIGUOUS_ARTIFACT`).
+7. Target-artifact-only verification of present bytes. Only the named artifact is checked, and
+   it reuses the existing protected snapshot and targeted check path without a manifest-wide
+   `check_files` pass or a second hasher. The target must be a non-volatile file artifact with
+   a recorded 64-hex digest, present through containment rules, readable through the protected
+   reader, and within its applicable existing cap. Directory, volatile, digest-less, missing,
+   unreadable, path-refused, non-regular or over-cap targets, and any other error finding
+   naming the target artifact from the artifact check or its targeted result checks (including
+   `locator-unreadable` cap findings), refuse `ARTIFACT_NOT_VERIFIABLE`. Present bytes that
+   fail the recorded digest or recorded size (`hash-mismatch` or `size-mismatch`) refuse
+   `ARTIFACT_STALE`. Recorded and declared digests are normalized to lowercase for comparison;
+   raw manifest bytes are not normalized or otherwise changed.
+8. Three-way digest agreement: the verified present-byte digest must equal the declared pin
+   digest. A difference refuses `PIN_DIGEST_MISMATCH`; the declared digest is never rewritten
+   and the artifact digest is never re-recorded here.
+9. Repeat/no-op: if the pin already names the same artifact and all checks pass, the command
+   returns exit `0` with `changed: false`, `written: false`, `backup: null` and
+   `backup_created: false`, writes nothing and creates no backup. An already-bound pin whose
+   artifact is now stale refuses `ARTIFACT_STALE` instead of a misleading no-op.
+10. Candidate edit: only that pin object's `artifact_id` is set. An absent key is appended as
+    the last key of that pin object; an existing `null` or matching key is updated in place.
+    The complete candidate is validated through the existing manifest schema and link-type
+    validation and serialized through `dump_raw`; any validation or serialization failure is
+    `INVALID_EDIT` with no write. Every other metadata key, key order, pin, reference and
+    manifest section stays logically unchanged.
+11. Bounded write: the command rechecks the current manifest bytes, reuses the newest existing
+    regular non-alias backup generation holding exactly those bytes or creates the next
+    `runevidence.json.bak` / `.bak.N` generation, and performs one staged replacement through
+    `save_raw` with the original snapshot as `expected_bytes`. A pre-backup change or read
+    failure refuses `STALE_MANIFEST` with no backup; a backup failure refuses `BACKUP_FAILED`
+    before replacement; a replacement failure after backup refuses `SAVE_FAILED` and names
+    only the backup base filename.
+
+Refusals exit `2`, write nothing and create no backup. Messages are fixed, value-free
+sentences with no manifest or plan path, identifier, digest, OS error text or traceback. The
+full refusal catalogue is:
+
+| Code | Trigger | Fixed `error` sentence |
+| --- | --- | --- |
+| `INVALID_PLAN` | Unreadable, non-regular, oversize, malformed, duplicate-key, wrong-key, wrong-format, bad-hex or blank-field plan | `The provenance-pin binding plan is malformed, unavailable or too large; nothing was written.` |
+| `MANIFEST_INVALID` | Missing, unreadable, invalid UTF-8/JSON/schema, duplicate-key or invalid manifest | `The manifest could not be loaded; nothing was written.` |
+| `STALE_MANIFEST` | Expected manifest digest differs, or the pre-backup current-byte recheck fails or differs | `The manifest changed since the plan was prepared; nothing was written. No backup was made.` |
+| `RUN_NOT_FOUND` | No run has the planned exact ID | `The manifest has no run with the planned ID; nothing was written.` |
+| `AMBIGUOUS_RUN` | More than one run has the planned exact ID | `The manifest has more than one run with the planned ID; nothing was written.` |
+| `PIN_NOT_FOUND` | Run metadata or pin list absent, or no pin has the planned exact name | `The planned run has no provenance pin with the planned name; nothing was written.` |
+| `AMBIGUOUS_PIN` | More than one pin in the run has the planned exact name | `The planned run has more than one provenance pin with the planned name; nothing was written.` |
+| `INVALID_PIN` | Pin list not a list, selected pin lacks a 64-hex `sha256`, or existing `artifact_id` is a non-null non-string | `The planned provenance pin or pin list is malformed; nothing was written.` |
+| `ALREADY_BOUND` | Pin already names a different artifact ID, including a dangling or blank string | `The planned provenance pin already names a different artifact; nothing was written.` |
+| `ARTIFACT_NOT_FOUND` | No artifact has the planned exact ID | `The manifest has no artifact with the planned ID; nothing was written.` |
+| `AMBIGUOUS_ARTIFACT` | More than one artifact has the planned exact ID | `The manifest has more than one artifact with the planned ID; nothing was written.` |
+| `ARTIFACT_NOT_VERIFIABLE` | Directory, volatile, digest-less, missing, unreadable, non-regular, path-refused, over-cap or other target-artifact error finding | `The planned artifact is not a present, readable, non-volatile regular file with a recorded digest; nothing was written.` |
+| `ARTIFACT_STALE` | Present artifact bytes differ from recorded digest or recorded size | `The planned artifact bytes no longer match the recorded artifact digest; nothing was written.` |
+| `PIN_DIGEST_MISMATCH` | Verified artifact digest differs from declared pin digest | `The verified artifact digest differs from the declared pin digest; nothing was written.` |
+| `INVALID_EDIT` | Existing manifest validation or serialization rejects the candidate | `The planned pin binding is not valid for this manifest; nothing was written.` |
+| `BUSY` | Another cooperating writer holds the folder admission lock | `another RunEvidence writer is updating the manifest. Nothing was written.` |
+| `LOCK_UNAVAILABLE` | POSIX admission lock cannot be obtained for a reason other than contention | `the manifest folder could not be locked. Nothing was written.` |
+| `BACKUP_FAILED` | Next backup generation cannot be created | `The previous manifest could not be backed up; the manifest was not replaced.` |
+| `SAVE_FAILED` | Staged replacement cannot complete, including `save_raw` stale-byte failure | `The manifest could not be replaced. The previous manifest is saved in {backup}.` |
+
+Successful `--json` output is one `runevidence-provenance-pin-bind-v1` document with keys in
+this order: `format`, `ok`, `dry_run`, `written`, `changed`, `run_id`, `pin_name`,
+`artifact_id`, `declared_sha256`, `recorded_artifact_sha256`, `verified_artifact_sha256`,
+`expected_manifest_sha256`, `current_manifest_sha256`, `result_manifest_sha256`, `backup`,
+`backup_created`, `local_verification`, `scientific_validity`, `exit_code`. It is
+ASCII-escaped pretty JSON (`ensure_ascii=True`, `allow_nan=False`, `indent=2`) followed by one
+LF. `local_verification` is always `"artifact_bytes_match_declared_pin_digest"` and
+`scientific_validity` is always `"not_evaluated"`; digest fields are lowercase 64-hex. Text
+preview prints `Pin "<pin>" on run "<run>" would name artifact "<artifact>".`, the declared
+and verified digest lines, the current and prospective manifest digest line, the local
+verification and scientific validity footer, and
+`Dry run: nothing was written. No backup was made.`. Text apply prints `is now bound to
+artifact`, the same digest lines, the `Saved the previous manifest to <backup>` or
+`The previous manifest is already saved in <backup>` line, and the same footer. Text no-op
+prints `already names artifact ... with matching verified bytes.`,
+`Manifest sha256: "<digest>" (unchanged)`, the footer, and the mode-specific nothing-written
+line. Identifiers and digests in text are JSON-escaped with `ensure_ascii=True`, so control
+characters or newlines in a recorded pin name cannot forge lines. Refusal JSON adds `backup`
+last only for `SAVE_FAILED`; text refusals are exactly one line `ERROR (CODE): <fixed sentence>`.
+
+Limits of this v1 command:
+
+- **Permanent already-bound refusal.** A dangling or blank existing `artifact_id` string is
+  `ALREADY_BOUND`; a malformed non-string value or malformed pin/list is `INVALID_PIN`. Repair
+  an intentionally bad existing binding with `run --edit` (or regenerate the manifest from a
+  fresh scan), then review the updated manifest and prepare a fresh plan. There is no
+  automatic rebinding and no rebind flag in v1.
+- **Artifact bytes are checked once and are not covered by the writer lock.** Present bytes
+  are read and checked through the existing protected path at command time; the writer
+  admission lock serializes cooperating manifest writers only, not the artifact source file.
+  The binding records what was verified at apply time, not a frozen copy or perpetual truth.
+  A later byte mutation remains a `validate` and `assurance` finding, and preview is
+  re-evaluated under the lock at apply time rather than trusted.
+- **Windows and hosts without POSIX directory flock keep the legacy unlocked writer
+  boundary.** The command takes no folder admission lock there, does not claim `BUSY` or
+  serialization parity, and a non-cooperating writer can still race between the final byte
+  check and replacement. The pre-backup stale-byte recheck and `save_raw` stale-byte check
+  still refuse ordinary intervening changes, every backup generation is kept, and no Windows
+  parity is newly claimed beyond the existing single-writer save path.
+- **No broad resolution.** The command never fetches URLs or remote resources, never searches
+  for files by filename, never rewrites declared or recorded digests, never executes artifact
+  contents and never claims scientific truth. Hash agreement only records local byte
+  agreement with the declared pin at apply time and leaves `scientific_validity` as
+  `not_evaluated`.
+- **No schema or persisted format change.** Only the existing optional
+  `metadata.provenance_pins[].artifact_id` field is written. No new schema version, migration,
+  SQLite cache table, adapter change or global config is introduced.
+
+The Q19 tutorial's manual binding route uses a 20-line, 707-byte helper and a 38-line,
+1,386-byte whole-metadata edit payload. On the same identifiers and manifest digest, the
+five-key pretty-printed binding plan is 7 lines and 267 bytes, distinct from the 10-line,
+211-byte artifact-add batch that records the local file first. Those byte counts describe the
+example inputs, not a required formatting style; the plan format accepts any valid JSON with
+the five keys and at most 65,536 bytes.
 
 ## Evidence assurance report
 
