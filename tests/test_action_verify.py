@@ -342,20 +342,65 @@ capture_path = os.environ.get("CAPTURE_PATH")
 if capture_path:
     with open(capture_path, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(payload) + "\\n")
-print("::error::forged-command", flush=True)
-print("::stop-commands::not-the-token", flush=True)
+print("::error::forged-command", file=sys.stderr, flush=True)
+print("::stop-commands::not-the-token", file=sys.stderr, flush=True)
 stderr_extra = os.environ.get("FAKE_ENTRY_STDERR")
 if stderr_extra:
     print(stderr_extra, file=sys.stderr, flush=True)
 is_assurance = len(args) >= 2 and args[1] == "assurance"
+is_validation = len(args) >= 2 and args[1] == "validate" and args[0] in {"experiment", "workspace"}
 exit_var = "FAKE_ASSURANCE_EXIT" if is_assurance else "FAKE_VALIDATE_EXIT"
 signal_var = "FAKE_ASSURANCE_SIGNAL" if is_assurance else "FAKE_VALIDATE_SIGNAL"
+if os.environ.get(signal_var):
+    os.kill(os.getpid(), signal.SIGTERM)
+exit_code = int(os.environ.get(exit_var, "0"))
 if is_assurance:
     print("Assurance categories:", flush=True)
     print("  declared unverified provenance pins: 1", flush=True)
-if os.environ.get(signal_var):
-    os.kill(os.getpid(), signal.SIGTERM)
-raise SystemExit(int(os.environ.get(exit_var, "0")))
+elif is_validation:
+    if args[0] == "experiment":
+        findings = []
+        counts = {"error": 0, "warning": 0, "info": 0}
+        if exit_code == 1:
+            counts = {"error": 1, "warning": 0, "info": 0}
+            findings = [{
+                "code": "claim-at-risk",
+                "severity": "error",
+                "message": "Claim 'claim-demo' rests on changed evidence",
+                "subject": "claim-demo",
+                "path": None,
+                "hint": "Claim: 'Demo claim.'",
+            }]
+        elif exit_code == 2:
+            counts = {"error": 1, "warning": 0, "info": 0}
+            findings = [{
+                "code": "manifest-not-found",
+                "severity": "error",
+                "message": "No manifest at fixture",
+                "subject": None,
+                "path": None,
+                "hint": None,
+            }]
+        document = {
+            "manifest": "/fake/runevidence.json",
+            "ok": exit_code == 0,
+            "exit_code": exit_code,
+            "counts": counts,
+            "findings": findings,
+        }
+    else:
+        document = {
+            "format": "rungraph-validate",
+            "version": "0.1",
+            "check_policy": {"directory_artifacts": False},
+            "baseline": None,
+            "members": [],
+            "claims": [],
+            "impact": [],
+            "exit_code": exit_code,
+        }
+    print(json.dumps(document), flush=True)
+raise SystemExit(exit_code)
 """
 
 
@@ -939,6 +984,21 @@ def test_docs_describe_the_action_contract_and_limitations() -> None:
         "scientific validity",
         "declared-only provenance pins",
         "full workspace provenance visibility",
+        "docs/action-summary-rfc.md",
+        "validate --json",
+        "GITHUB_STEP_SUMMARY",
+        "bounded summary",
+        "2097152",
+        "32768",
+        "1048576",
+        "256",
+        "\\x40",
+        "www",
+        "last-value-wins",
+        "mid-line",
+        "hosted run",
+        "Could not write the Action step summary; exit code 2.",
+        "Validation output was not complete JSON.",
     )
     for needle in required:
         assert needle in normalized, f"docs/ci-verification.md is missing {needle!r}"
@@ -971,6 +1031,7 @@ def test_new_action_files_and_docs_pass_the_public_text_checker() -> None:
             str(DOCS),
             str(README),
             str(Path(__file__)),
+            str(Path(__file__).with_name("test_action_summary.py")),
         ],
         capture_output=True,
         text=True,
@@ -1020,7 +1081,8 @@ def test_invalid_scope_is_refused_before_install(
     assert result.returncode == 2
     assert "scope must be exactly experiment or workspace" in result.stderr
     assert not capture.exists()
-    assert "::stop-commands::" not in result.stdout
+    assert "::stop-commands::" in result.stdout
+    assert "# FlagMark verification summary" in result.stdout
     outputs = _read_outputs(output)
     assert outputs == {"exit-code": "2", "status": "error", "flagmark-version": ""}
 
@@ -1064,7 +1126,8 @@ def test_invalid_strict_is_refused_before_install(
     assert result.returncode == 2
     assert "strict must be exactly lowercase true or false" in result.stderr
     assert not capture.exists()
-    assert "::stop-commands::" not in result.stdout
+    assert "::stop-commands::" in result.stdout
+    assert "# FlagMark verification summary" in result.stdout
     assert _read_outputs(output)["exit-code"] == "2"
 
 
@@ -1166,7 +1229,8 @@ def test_invalid_source_revision_is_refused_before_network(
     assert result.returncode == 2
     assert "source-revision must be exactly 40 lowercase hexadecimal characters" in result.stderr
     assert not capture.exists()
-    assert "::stop-commands::" not in result.stdout
+    assert "::stop-commands::" in result.stdout
+    assert "# FlagMark verification summary" in result.stdout
     assert _read_outputs(output)["exit-code"] == "2"
 
 
@@ -1243,7 +1307,8 @@ def test_invalid_path_is_refused_before_install(
     assert result.returncode == 2
     assert message in result.stderr
     assert not capture.exists()
-    assert "::stop-commands::" not in result.stdout
+    assert "::stop-commands::" in result.stdout
+    assert "# FlagMark verification summary" in result.stdout
     assert _read_outputs(output)["exit-code"] == "2"
 
 
@@ -1538,7 +1603,11 @@ def test_version_success_action_harness_is_clean_read_only_and_isolated(
         "flagmark-version": EXPECTED_VERSION,
     }
     assert output.read_text(encoding="utf-8").startswith("previous=ok\n")
-    assert "OK: 0 errors, 0 warnings (exit 0)" in result.stdout
+    assert "# FlagMark verification summary" in result.stdout
+    assert "- Action status: clean (exit code 0)" in result.stdout
+    assert "## Findings" in result.stdout
+    assert "No findings." in result.stdout
+    assert '"exit_code": 0' in result.stdout
     assert "Assurance categories:" in result.stdout
     assert "Scientific validity: not evaluated" in result.stdout
     assert not canary.exists(), "a shadowing fixture executed"
@@ -1638,7 +1707,9 @@ def test_version_failed_install_maps_pip_exit_one_to_action_exit_two(
     assert outputs == {"exit-code": "2", "status": "error", "flagmark-version": ""}
     assert "OK:" not in result.stdout
     opening, closing = _marker_lines(result.stdout)
-    assert opening == closing and len(opening) == 1
+    assert opening == closing and len(opening) == 2
+    assert "# FlagMark verification summary" in result.stdout
+    assert "- Action status: error (exit code 2)" in result.stdout
 
 
 @REQUIRES_HARNESS
@@ -1877,14 +1948,20 @@ def test_real_validation_success_for_both_scopes(
         "status": "clean",
         "flagmark-version": EXPECTED_VERSION,
     }
+    assert "# FlagMark verification summary" in result.stdout
+    assert "- Action status: clean (exit code 0)" in result.stdout
+    assert f"- Scope: {scope}" in result.stdout
+    assert "No findings." in result.stdout
     if scope == "experiment":
-        assert "OK: 0 errors, 0 warnings (exit 0)" in result.stdout
+        assert '"exit_code": 0' in result.stdout
         assert "Assurance categories:" in result.stdout
         assert "assurance=completed" in "\n".join(_metadata_lines(result.stdout))
+        assert "- Assurance diagnostic: completed (non-gating)" in result.stdout
     else:
-        assert "OK: exit 0" in result.stdout
+        assert '"format": "rungraph-validate"' in result.stdout
         assert "assurance=skipped" in "\n".join(_metadata_lines(result.stdout))
         assert "Assurance categories:" not in result.stdout
+        assert "- Assurance diagnostic: skipped (workspace scope)" in result.stdout
     assert _snapshot(workspace) == before
 
 
@@ -1906,7 +1983,11 @@ def test_real_changed_metric_and_missing_manifest_mapping(
     assert "hash-mismatch" in result.stdout
     assert "result-value-mismatch" in result.stdout
     assert "claim-at-risk" in result.stdout
-    assert "FAIL: 4 errors, 0 warnings (exit 1)" in result.stdout
+    assert "- Action status: findings (exit code 1)" in result.stdout
+    assert "- Validation CLI exit code: 1" in result.stdout
+    assert "## Findings" in result.stdout
+    assert "## Affected claims" in result.stdout
+    assert "Changed evidence is not necessarily a false scientific claim" in result.stdout
     assert _read_outputs(output) == {
         "exit-code": "1",
         "status": "findings",
@@ -1923,7 +2004,9 @@ def test_real_changed_metric_and_missing_manifest_mapping(
     missing = _run_launcher(python, env_missing, workspace)
     assert missing.returncode == 2
     assert "manifest-not-found" in missing.stdout
-    assert "INVALID: manifest could not be checked (exit 2)" in missing.stdout
+    assert "- Action status: error (exit code 2)" in missing.stdout
+    assert "- Validation CLI exit code: 2" in missing.stdout
+    assert "This is a could-not-check result, not a clean result." in missing.stdout
     assert _read_outputs(missing_output) == {
         "exit-code": "2",
         "status": "error",
@@ -1950,8 +2033,9 @@ def test_workspace_changed_corrupt_and_missing_manifest_mapping(
         workspace,
     )
     assert changed.returncode == 1
-    assert "3 errors" in changed.stdout
-    assert "claim-tuned: at-risk" in changed.stdout
+    assert "- Action status: findings (exit code 1)" in changed.stdout
+    assert "- claim-tuned (member tuned): at-risk" in changed.stdout
+    assert "| tuned | error | hash-mismatch |" in changed.stdout
     assert _read_outputs(out_changed)["status"] == "findings"
     metrics.write_text(original_metrics, encoding="utf-8")
 
@@ -1965,9 +2049,10 @@ def test_workspace_changed_corrupt_and_missing_manifest_mapping(
         workspace,
     )
     assert corrupt.returncode == 1
-    assert "ERROR Could not read manifest as UTF-8 JSON" in corrupt.stdout
+    assert "Could not read manifest as UTF-8 JSON\\: Expecting property" in corrupt.stdout
     assert "at-risk" in corrupt.stdout
-    assert "FAIL: exit 1" in corrupt.stdout
+    assert "- tuned-higher (workspace): at-risk, uncited, unresolved" in corrupt.stdout
+    assert "- Action status: findings (exit code 1)" in corrupt.stdout
     assert _read_outputs(out_corrupt) == {
         "exit-code": "1",
         "status": "findings",
@@ -2067,7 +2152,8 @@ def test_quoted_space_unicode_leading_dash_and_internal_symlink_paths(
     env = _direct_env(workspace, runner_temp, home, output, path=odd_name)
     result = _run_launcher(python, env, workspace)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "OK: 0 errors, 0 warnings (exit 0)" in result.stdout
+    assert "- Action status: clean (exit code 0)" in result.stdout
+    assert '"exit_code": 0' in result.stdout
     metadata = "\n".join(_metadata_lines(result.stdout))
     assert json.dumps(odd_name, ensure_ascii=True) in metadata
 
@@ -2080,7 +2166,8 @@ def test_quoted_space_unicode_leading_dash_and_internal_symlink_paths(
         workspace,
     )
     assert inside.returncode == 0, inside.stdout + inside.stderr
-    assert "OK: 0 errors, 0 warnings (exit 0)" in inside.stdout
+    assert "- Action status: clean (exit code 0)" in inside.stdout
+    assert '"exit_code": 0' in inside.stdout
 
     outside = tmp_path / "outside-nested"
     outside.mkdir()
@@ -2133,10 +2220,10 @@ def test_missing_path_inside_workspace_is_left_to_cli_exit_two(
 @pytest.mark.parametrize(
     "scope,path,strict,expected_args",
     [
-        ("experiment", "examples/generic-experiment", "false", ["experiment", "validate", "--"]),
-        ("experiment", "examples/generic-experiment", "true", ["experiment", "validate", "--strict", "--"]),
-        ("workspace", "examples/workspace-study", "false", ["workspace", "validate", "--"]),
-        ("workspace", "examples/workspace-study", "true", ["workspace", "validate", "--strict", "--"]),
+        ("experiment", "examples/generic-experiment", "false", ["experiment", "validate", "--json", "--"]),
+        ("experiment", "examples/generic-experiment", "true", ["experiment", "validate", "--strict", "--json", "--"]),
+        ("workspace", "examples/workspace-study", "false", ["workspace", "validate", "--json", "--"]),
+        ("workspace", "examples/workspace-study", "true", ["workspace", "validate", "--strict", "--json", "--"]),
     ],
 )
 def test_strict_flag_case_and_argv(
@@ -2355,7 +2442,8 @@ def test_shadowing_fixtures_do_not_execute_or_forge_green(
     before = _snapshot(workspace)
     result = _run_launcher(python, env, workspace)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "OK: 0 errors, 0 warnings (exit 0)" in result.stdout
+    assert "- Action status: clean (exit code 0)" in result.stdout
+    assert '"exit_code": 0' in result.stdout
     assert not canary.exists(), "a shadowing fixture executed"
     assert _snapshot(workspace) == before
 
@@ -2379,7 +2467,8 @@ def test_shadowing_fixtures_do_not_execute_or_forge_green(
     )
     changed = _run_launcher(python, changed_env, workspace)
     assert changed.returncode == 1
-    assert "FAIL: 4 errors, 0 warnings (exit 1)" in changed.stdout
+    assert "- Action status: findings (exit code 1)" in changed.stdout
+    assert "## Findings" in changed.stdout
     assert not canary.exists(), "a shadowing fixture executed"
     assert _snapshot(workspace) == changed_before
 
@@ -2946,9 +3035,17 @@ def _write_q08_adversarial_entry(
         f"assurance_payload = {assurance_payload!r}\n"
         "if len(args) >= 2 and args[1] == 'assurance':\n"
         "    sys.stdout.write(assurance_payload)\n"
+        "    sys.stdout.flush()\n"
         "else:\n"
-        "    sys.stdout.write(payload)\n"
-        "sys.stdout.flush()\n"
+        "    print(json.dumps({\n"
+        "        'manifest': '/fake/runevidence.json',\n"
+        "        'ok': True,\n"
+        "        'exit_code': 0,\n"
+        "        'counts': {'error': 0, 'warning': 0, 'info': 0},\n"
+        "        'findings': [],\n"
+        "    }), flush=True)\n"
+        "    sys.stderr.write(payload)\n"
+        "    sys.stderr.flush()\n"
         "sys.stderr.write('::error::forged-stderr-payload\\n')\n"
         "sys.stderr.flush()\n"
         "raise SystemExit(0)\n"
@@ -2991,7 +3088,7 @@ def test_q08_adversarial_pr_text_is_framed_and_tokens_confined(
         "status": "clean",
         "flagmark-version": EXPECTED_VERSION,
     }
-    tokens = _q08_framing_assertions(first.stdout, 5)
+    tokens = _q08_framing_assertions(first.stdout, 6)
     _q08_assert_text_inside_frames(
         first.stdout,
         (
@@ -3056,7 +3153,7 @@ def test_q08_adversarial_pr_text_is_framed_and_tokens_confined(
     )
     second = _run_launcher(python, second_env, workspace)
     assert second.returncode == 0, second.stdout + second.stderr
-    second_tokens = _q08_framing_assertions(second.stdout, 5)
+    second_tokens = _q08_framing_assertions(second.stdout, 6)
     assert set(tokens).isdisjoint(second_tokens)
     assert _snapshot(workspace) == before
 
@@ -3115,11 +3212,11 @@ def test_q08_real_cli_untrusted_filename_id_and_claim_text_are_framed(
         "status": "clean",
         "flagmark-version": EXPECTED_VERSION,
     }
-    clean_tokens = _q08_framing_assertions(clean.stdout, 5)
+    clean_tokens = _q08_framing_assertions(clean.stdout, 6)
     _q08_assert_text_inside_frames(
         clean.stdout,
         (
-            str((experiment / "runevidence.json").resolve()),
+            json.dumps(str((experiment / "runevidence.json").resolve()), ensure_ascii=True)[1:-1],
             json.dumps(metrics_relative, ensure_ascii=True)[1:-1],
             "Assurance categories:",
         ),
@@ -3153,11 +3250,11 @@ def test_q08_real_cli_untrusted_filename_id_and_claim_text_are_framed(
         "status": "findings",
         "flagmark-version": EXPECTED_VERSION,
     }
-    corrupt_tokens = _q08_framing_assertions(corrupt.stdout, 4)
+    corrupt_tokens = _q08_framing_assertions(corrupt.stdout, 5)
     _q08_assert_text_inside_frames(
         corrupt.stdout,
         (
-            metrics_relative,
+            json.dumps(metrics_relative, ensure_ascii=True)[1:-1],
             "claim-::notice::forged",
             "::add-mask::claim-secret",
             "::error::forged-claim-line",
@@ -3209,7 +3306,7 @@ def test_q08_failed_install_with_forged_output_maps_to_exit_two(
         "status": "error",
         "flagmark-version": "",
     }
-    tokens = _q08_framing_assertions(result.stdout, 1)
+    tokens = _q08_framing_assertions(result.stdout, 2)
     _q08_assert_text_inside_frames(
         result.stdout,
         (
@@ -3282,7 +3379,7 @@ def test_q08_environment_scrubbing_for_every_child_process(
     assert result.returncode == 0, result.stdout + result.stderr
     assert secret not in result.stdout and secret not in result.stderr
     assert secret not in output.read_text(encoding="utf-8")
-    tokens = _q08_framing_assertions(result.stdout, 5)
+    tokens = _q08_framing_assertions(result.stdout, 6)
     workspace_real = os.path.realpath(workspace)
 
     def inside_workspace(value: str) -> bool:
@@ -3366,15 +3463,24 @@ def test_q08_metadata_is_bounded_and_sanitised(runner_env, tmp_path: Path) -> No
     workspace, runner_temp, home = runner_env
     venv, python, _ = _make_action_venv(tmp_path, "q08-bounded-venv", entry_kind="none")
     script_text = (
+        "import json\n"
         "import sys\n"
         "if sys.argv[1:] == ['--version']:\n"
         "    sys.stdout.write(\n"
         "        'flagmark 0.2.0a2 ::error::forged-version ' + 'A' * 5000 + '\\n'\n"
         "    )\n"
         "    raise SystemExit(0)\n"
-        "print('OK: 0 errors, 0 warnings (exit 0)', flush=True)\n"
-        "print('Assurance categories:', flush=True)\n"
-        "print('Scientific validity: not evaluated', flush=True)\n"
+        "if len(sys.argv) > 2 and sys.argv[2] == 'validate':\n"
+        "    print(json.dumps({\n"
+        "        'manifest': '/fake/runevidence.json',\n"
+        "        'ok': True,\n"
+        "        'exit_code': 0,\n"
+        "        'counts': {'error': 0, 'warning': 0, 'info': 0},\n"
+        "        'findings': [],\n"
+        "    }), flush=True)\n"
+        "else:\n"
+        "    print('Assurance categories:', flush=True)\n"
+        "    print('Scientific validity: not evaluated', flush=True)\n"
     )
     _write_entry(venv, python, script_text=script_text, script_name="q08_bounded_entry.py")
     long_path = "examples/" + "p" * 180 + "/" + "q" * 180
@@ -3406,7 +3512,7 @@ def test_q08_metadata_is_bounded_and_sanitised(runner_env, tmp_path: Path) -> No
     assert all(not line.startswith("::") for line in metadata)
     assert "::error::forged-version" not in output.read_text(encoding="utf-8")
     assert "A" * 1000 not in result.stdout
-    _q08_framing_assertions(result.stdout, 5)
+    _q08_framing_assertions(result.stdout, 6)
 
 
 @REQUIRES_HARNESS
@@ -3490,7 +3596,7 @@ def test_q08_action_step_negative_exit_cannot_become_green(
         "status": expected_status,
         "flagmark-version": EXPECTED_VERSION,
     }
-    tokens = _q08_framing_assertions(result.stdout, 4)
+    tokens = _q08_framing_assertions(result.stdout, 5)
     _q08_assert_text_inside_frames(
         result.stdout,
         ("::error::forged-command", "::error::forged-step-stderr"),
@@ -3510,8 +3616,11 @@ def test_q08_action_and_recipe_declare_read_only_no_secret_contract() -> None:
     assert "github.token" not in action_text
     for needle in ("urllib", "requests", "socket", "http.client", "gh pr", "git commit", "git push"):
         assert needle not in launcher_text, f"launcher carries network or write text: {needle!r}"
-    assert launcher_text.count("open(path") == 1
+    assert 'open(path, "a"' not in launcher_text
     assert launcher_text.count("os.open(os.devnull") == 1
+    assert "os.O_APPEND" in launcher_text
+    assert "os.write(fd, payload)" in launcher_text
+    assert "status={outcome.status}" in launcher_text
     recipe_text = (ROOT / "examples" / "ci" / "github-actions-verify.yml").read_text(
         encoding="utf-8"
     )

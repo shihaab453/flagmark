@@ -1,5 +1,5 @@
 name: FlagMark verify
-description: Run read-only FlagMark validation for one experiment or workspace path.
+description: Run read-only FlagMark validation for one experiment or workspace path and emit a bounded Markdown summary.
 inputs:
   scope:
     description: Validation scope, either experiment or workspace (case-sensitive).
