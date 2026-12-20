@@ -201,9 +201,14 @@ and final status without environment dumps, credentials or temporary paths.
 Child output is streamed between per-invocation random stop-commands markers;
 the token is held only in the launcher's memory and is never exposed to child
 environment or argv, echoed, exported, traced or written to `GITHUB_ENV`,
-`GITHUB_OUTPUT` or `GITHUB_PATH`. The launcher reads no secrets, needs no
-GitHub token, does not query the GitHub API and does not write to the
-repository.
+`GITHUB_OUTPUT` or `GITHUB_PATH`. If a write to stdout or stderr fails with a
+broken pipe while logging metadata, emitting a marker or streaming child
+output, the launcher detaches the broken stream to the null device so
+interpreter shutdown cannot emit an ignored-exception traceback or replace the
+fixed exit code with exit 120. It still writes the fixed `exit-code: 2`
+`status: error` output and exits 2, so a broken pipe never becomes green. The
+launcher reads no secrets, needs no GitHub token, does not query the GitHub API
+and does not write to the repository.
 
 ### Action non-goals
 
@@ -304,8 +309,13 @@ never passed to the child environment or argv, is never separately echoed or
 exported, is never written to `GITHUB_ENV`, `GITHUB_OUTPUT` or `GITHUB_PATH`,
 and is not a shell variable. The recipe sets `set +x` before marker-emitting
 steps. The resume marker is emitted on both success and failure before the step
-exits with the mapped code. Untrusted filenames, IDs, claim text and assurance
-output therefore remain inert log data and cannot inject workflow commands.
+exits with the mapped code. If writing a marker fails with a broken pipe, the
+helper detaches stdout to the null device, reports the fixed
+`Could not write recipe output; exit code 2.` error on stderr when available
+and exits 2; a broken stderr while reporting a fixed error is also detached so
+interpreter shutdown does not replace the fixed exit code. Untrusted filenames,
+IDs, claim text and assurance output therefore remain inert log data and cannot
+inject workflow commands.
 
 There is no `continue-on-error`, no `|| true`, no ignored exit code and no
 `if: always()` success rewrite. A timeout or cancellation is a failed or
@@ -548,6 +558,14 @@ or commands (`pip.py`, `pip/`, `flagmark/`, `runevidence/`, `sitecustomize.py`,
 fake `flagmark` shims and `PYTHONPATH` values) are untrusted. In the dedicated
 job, isolated install and entry point resolution do not import or execute
 those checkout files.
+
+The local Linux adversarial qualification exercises unusual and invalid input
+paths and options, same-job nonconforming workflow fixtures, checkout shadowing
+files and shims, PR-controlled filenames, IDs, claim text and workflow-command
+strings, broken pipes, cancellation and timeout, and checks that the tested
+source trees stay byte-identical afterward. It uses the local harness and does
+not run `act` or a hosted Windows job, so the Windows execution limits below
+still apply.
 
 ## Linux and Windows support
 

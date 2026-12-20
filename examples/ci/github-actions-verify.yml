@@ -57,8 +57,26 @@ jobs:
               r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$"
           )
 
+          def silence_broken_stream(stream):
+              try:
+                  fileno = stream.fileno()
+              except (AttributeError, OSError, ValueError):
+                  return
+              try:
+                  devnull = os.open(os.devnull, os.O_WRONLY)
+                  try:
+                      os.dup2(devnull, fileno)
+                  finally:
+                      os.close(devnull)
+              except OSError:
+                  pass
+
           def fail(message):
-              print(f"FlagMark recipe error: {message}", file=sys.stderr)
+              try:
+                  print(f"FlagMark recipe error: {message}", file=sys.stderr)
+                  sys.stderr.flush()
+              except (BrokenPipeError, OSError, ValueError):
+                  silence_broken_stream(sys.stderr)
               raise SystemExit(2)
 
           def scrubbed_env():
@@ -158,8 +176,26 @@ jobs:
               r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$"
           )
 
+          def silence_broken_stream(stream):
+              try:
+                  fileno = stream.fileno()
+              except (AttributeError, OSError, ValueError):
+                  return
+              try:
+                  devnull = os.open(os.devnull, os.O_WRONLY)
+                  try:
+                      os.dup2(devnull, fileno)
+                  finally:
+                      os.close(devnull)
+              except OSError:
+                  pass
+
           def fail(message):
-              print(f"FlagMark recipe error: {message}", file=sys.stderr)
+              try:
+                  print(f"FlagMark recipe error: {message}", file=sys.stderr)
+                  sys.stderr.flush()
+              except (BrokenPipeError, OSError, ValueError):
+                  silence_broken_stream(sys.stderr)
               raise SystemExit(2)
 
           def scrubbed_env():
@@ -263,7 +299,8 @@ jobs:
                   sys.stdout.write(f"::stop-commands::{token}\n")
                   sys.stdout.flush()
               except (BrokenPipeError, OSError):
-                  return 2
+                  silence_broken_stream(sys.stdout)
+                  fail("Could not write recipe output; exit code 2.")
               start_failed = False
               marker_failed = False
               status = None
@@ -282,9 +319,10 @@ jobs:
                       sys.stdout.write(f"\n::{token}::\n")
                       sys.stdout.flush()
                   except (BrokenPipeError, OSError):
+                      silence_broken_stream(sys.stdout)
                       marker_failed = True
               if marker_failed:
-                  return 2
+                  fail("Could not write recipe output; exit code 2.")
               if start_failed:
                   fail("Could not start the installed FlagMark console entry point.")
               if mode == "validation":
@@ -342,8 +380,26 @@ jobs:
               r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$"
           )
 
+          def silence_broken_stream(stream):
+              try:
+                  fileno = stream.fileno()
+              except (AttributeError, OSError, ValueError):
+                  return
+              try:
+                  devnull = os.open(os.devnull, os.O_WRONLY)
+                  try:
+                      os.dup2(devnull, fileno)
+                  finally:
+                      os.close(devnull)
+              except OSError:
+                  pass
+
           def fail(message):
-              print(f"FlagMark recipe error: {message}", file=sys.stderr)
+              try:
+                  print(f"FlagMark recipe error: {message}", file=sys.stderr)
+                  sys.stderr.flush()
+              except (BrokenPipeError, OSError, ValueError):
+                  silence_broken_stream(sys.stderr)
               raise SystemExit(2)
 
           def scrubbed_env():
@@ -447,7 +503,8 @@ jobs:
                   sys.stdout.write(f"::stop-commands::{token}\n")
                   sys.stdout.flush()
               except (BrokenPipeError, OSError):
-                  return 2
+                  silence_broken_stream(sys.stdout)
+                  fail("Could not write recipe output; exit code 2.")
               start_failed = False
               marker_failed = False
               status = None
@@ -466,9 +523,10 @@ jobs:
                       sys.stdout.write(f"\n::{token}::\n")
                       sys.stdout.flush()
                   except (BrokenPipeError, OSError):
+                      silence_broken_stream(sys.stdout)
                       marker_failed = True
               if marker_failed:
-                  return 2
+                  fail("Could not write recipe output; exit code 2.")
               if start_failed:
                   fail("Could not start the installed FlagMark console entry point.")
               if status == 0:
