@@ -405,6 +405,7 @@ def test_public_markdown_relative_links_and_anchors_resolve():
         REPO / "docs" / "release-notes-0.2.0a1.md",
         REPO / "docs" / "release-notes-0.2.0a2.md",
         REPO / "docs" / "migration-to-flagmark.md",
+        REPO / "docs" / "ci-verification.md",
     ]
     heading_cache: dict[Path, set[str]] = {}
     problems: list[str] = []

@@ -1,0 +1,498 @@
+# Copy this file to .github/workflows/flagmark-verify.yml in your own
+# repository and edit FLAGMARK_VERSION, FLAGMARK_SCOPE and FLAGMARK_PATH for
+# your evidence. It is an example recipe, not an active FlagMark workflow.
+#
+# The dedicated verification job below must keep only the pinned checkout, the
+# pinned setup-python step, optional exact-pinned index-only adapter install
+# steps, and the fixed FlagMark recipe steps. See docs/ci-verification.md for
+# the trust boundary, exit meanings and Windows notes.
+
+name: Verify FlagMark evidence
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  flagmark-verify:
+    name: FlagMark verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      FLAGMARK_VERSION: "0.2.0a2"
+      FLAGMARK_SCOPE: "experiment"
+      FLAGMARK_PATH: "examples/generic-experiment"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned FlagMark in an isolated directory
+        shell: bash
+        env:
+          PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+        run: |
+          set +x
+          set -euo pipefail
+          "$PYTHON_BIN" -I - <<'PY'
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+
+          VERSION_RE = re.compile(
+              r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$"
+          )
+
+          def fail(message):
+              print(f"FlagMark recipe error: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+          def scrubbed_env():
+              env = {}
+              for key, value in os.environ.items():
+                  upper = key.upper()
+                  if upper.startswith("PIP_") or upper.startswith("PYTHON"):
+                      continue
+                  if upper in {"BASH_ENV", "ENV"}:
+                      continue
+                  if upper.startswith("LD_") or upper.startswith("DYLD_"):
+                      continue
+                  env[key] = value
+              return env
+
+          def inside(path, root):
+              try:
+                  return os.path.commonpath([os.path.realpath(path), root]) == root
+              except ValueError:
+                  return False
+
+          def main():
+              version = os.environ.get("FLAGMARK_VERSION", "")
+              if not VERSION_RE.fullmatch(version):
+                  fail("FLAGMARK_VERSION must be an exact package version such as 0.2.0a2.")
+              if not os.path.isabs(sys.executable):
+                  fail("The pinned Python interpreter must be an absolute path.")
+              workspace = os.environ.get("GITHUB_WORKSPACE", "")
+              runner_temp = os.environ.get("RUNNER_TEMP", "")
+              if not workspace or not os.path.isabs(workspace):
+                  fail("GITHUB_WORKSPACE must be an absolute path set by the runner.")
+              if not runner_temp or not os.path.isabs(runner_temp):
+                  fail("RUNNER_TEMP must be an absolute path set by the runner.")
+              workspace_real = os.path.realpath(workspace)
+              if inside(runner_temp, workspace_real):
+                  fail("RUNNER_TEMP must be outside GITHUB_WORKSPACE.")
+              try:
+                  install_dir = tempfile.mkdtemp(prefix="flagmark-install-", dir=runner_temp)
+              except OSError:
+                  fail("Could not create the isolated install directory.")
+              try:
+                  if inside(install_dir, workspace_real):
+                      fail("The isolated install directory must be outside GITHUB_WORKSPACE.")
+                  try:
+                      completed = subprocess.run(
+                          [
+                              sys.executable,
+                              "-I",
+                              "-m",
+                              "pip",
+                              "--isolated",
+                              "install",
+                              "--disable-pip-version-check",
+                              "--no-input",
+                              "--only-binary=:all:",
+                              f"flagmark=={version}",
+                          ],
+                          cwd=install_dir,
+                          env=scrubbed_env(),
+                          check=False,
+                      )
+                  except OSError:
+                      fail("Could not start the isolated pip install.")
+              finally:
+                  shutil.rmtree(install_dir, ignore_errors=True)
+              if completed.returncode != 0:
+                  fail("Installing the pinned FlagMark distribution failed; exit code 2.")
+
+          try:
+              main()
+          except SystemExit:
+              raise
+          except Exception:
+              fail("Unexpected install failure; exit code 2.")
+          PY
+
+      - name: Validate the recorded evidence with pinned FlagMark
+        shell: bash
+        env:
+          PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+        run: |
+          set +x
+          set -euo pipefail
+          "$PYTHON_BIN" -I - <<'PY'
+          import importlib.metadata
+          import os
+          import re
+          import secrets
+          import shutil
+          import stat
+          import subprocess
+          import sys
+          import sysconfig
+          import tempfile
+
+          VERSION_RE = re.compile(
+              r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$"
+          )
+
+          def fail(message):
+              print(f"FlagMark recipe error: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+          def scrubbed_env():
+              env = {}
+              for key, value in os.environ.items():
+                  upper = key.upper()
+                  if upper.startswith("PIP_") or upper.startswith("PYTHON"):
+                      continue
+                  if upper in {"BASH_ENV", "ENV"}:
+                      continue
+                  if upper.startswith("LD_") or upper.startswith("DYLD_"):
+                      continue
+                  env[key] = value
+              return env
+
+          def inside(path, root):
+              try:
+                  return os.path.commonpath([os.path.realpath(path), root]) == root
+              except ValueError:
+                  return False
+
+          def require_paths():
+              workspace = os.environ.get("GITHUB_WORKSPACE", "")
+              runner_temp = os.environ.get("RUNNER_TEMP", "")
+              if not workspace or not os.path.isabs(workspace):
+                  fail("GITHUB_WORKSPACE must be an absolute path set by the runner.")
+              if not runner_temp or not os.path.isabs(runner_temp):
+                  fail("RUNNER_TEMP must be an absolute path set by the runner.")
+              if not os.path.isabs(sys.executable):
+                  fail("The pinned Python interpreter must be an absolute path.")
+              return os.path.realpath(workspace), runner_temp
+
+          def resolve_target(workspace_real):
+              scope = os.environ.get("FLAGMARK_SCOPE", "")
+              if scope not in {"experiment", "workspace"}:
+                  fail("FLAGMARK_SCOPE must be exactly experiment or workspace.")
+              raw = os.environ.get("FLAGMARK_PATH", "")
+              if not raw:
+                  fail("FLAGMARK_PATH must name one path inside the checkout.")
+              if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+                  fail("FLAGMARK_PATH must not contain control characters.")
+              if os.path.isabs(raw) or raw.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw):
+                  fail("FLAGMARK_PATH must be relative to GITHUB_WORKSPACE.")
+              if ".." in re.split(r"[\\/]+", raw):
+                  fail("FLAGMARK_PATH must not contain traversal components.")
+              target = os.path.realpath(os.path.join(workspace_real, raw))
+              try:
+                  relative = os.path.relpath(target, workspace_real)
+              except ValueError:
+                  fail("FLAGMARK_PATH must resolve inside GITHUB_WORKSPACE.")
+              if relative == os.pardir or relative.startswith(os.pardir + os.sep):
+                  fail("FLAGMARK_PATH must resolve inside GITHUB_WORKSPACE.")
+              return scope, target
+
+          def resolve_entry(workspace_real):
+              version = os.environ.get("FLAGMARK_VERSION", "")
+              if not VERSION_RE.fullmatch(version):
+                  fail("FLAGMARK_VERSION must be an exact package version such as 0.2.0a2.")
+              scripts = sysconfig.get_path("scripts")
+              if not scripts or not os.path.isabs(scripts):
+                  fail("The interpreter scripts directory is not an absolute path.")
+              name = "flagmark.exe" if os.name == "nt" else "flagmark"
+              entry = os.path.join(scripts, name)
+              try:
+                  entry_stat = os.lstat(entry)
+              except OSError:
+                  fail("The installed flagmark console entry point is missing.")
+              if stat.S_ISLNK(entry_stat.st_mode):
+                  fail("The installed flagmark console entry point must not be a symlink.")
+              if not stat.S_ISREG(entry_stat.st_mode):
+                  fail("The installed flagmark console entry point must be a regular file.")
+              entry_real = os.path.realpath(entry)
+              if not os.path.isfile(entry_real) or os.path.islink(entry_real):
+                  fail("The installed flagmark console entry point is not a regular file.")
+              if inside(entry_real, workspace_real):
+                  fail("The installed flagmark console entry point must be outside GITHUB_WORKSPACE.")
+              try:
+                  installed_version = importlib.metadata.version("flagmark")
+              except importlib.metadata.PackageNotFoundError:
+                  fail("The flagmark distribution is not installed in the pinned interpreter.")
+              if installed_version != version:
+                  fail("The installed flagmark version does not match FLAGMARK_VERSION.")
+              return entry_real
+
+          def make_clean_dir(workspace_real, runner_temp):
+              if inside(runner_temp, workspace_real):
+                  fail("RUNNER_TEMP must be outside GITHUB_WORKSPACE.")
+              try:
+                  clean_dir = tempfile.mkdtemp(prefix="flagmark-run-", dir=runner_temp)
+              except OSError:
+                  fail("Could not create the clean working directory outside the checkout.")
+              if inside(clean_dir, workspace_real):
+                  shutil.rmtree(clean_dir, ignore_errors=True)
+                  fail("The clean working directory must be outside GITHUB_WORKSPACE.")
+              return clean_dir
+
+          def run_wrapped(argv, clean_dir, mode):
+              child_env = scrubbed_env()
+              token = secrets.token_hex(32)
+              try:
+                  sys.stdout.write(f"::stop-commands::{token}\n")
+                  sys.stdout.flush()
+              except (BrokenPipeError, OSError):
+                  return 2
+              start_failed = False
+              marker_failed = False
+              status = None
+              try:
+                  completed = subprocess.run(
+                      argv,
+                      cwd=clean_dir,
+                      env=child_env,
+                      check=False,
+                  )
+                  status = completed.returncode
+              except OSError:
+                  start_failed = True
+              finally:
+                  try:
+                      sys.stdout.write(f"\n::{token}::\n")
+                      sys.stdout.flush()
+                  except (BrokenPipeError, OSError):
+                      marker_failed = True
+              if marker_failed:
+                  return 2
+              if start_failed:
+                  fail("Could not start the installed FlagMark console entry point.")
+              if mode == "validation":
+                  if status in (0, 1, 2):
+                      return status
+                  fail("FlagMark validation exited unexpectedly; exit code 2.")
+              if status == 0:
+                  return 0
+              fail("FlagMark assurance diagnostic failed; exit code 2.")
+
+          def main():
+              workspace_real, runner_temp = require_paths()
+              scope, target = resolve_target(workspace_real)
+              entry = resolve_entry(workspace_real)
+              clean_dir = make_clean_dir(workspace_real, runner_temp)
+              try:
+                  result = run_wrapped(
+                      [entry, scope, "validate", "--strict", "--", target],
+                      clean_dir,
+                      "validation",
+                  )
+              finally:
+                  shutil.rmtree(clean_dir, ignore_errors=True)
+              raise SystemExit(result)
+
+          try:
+              main()
+          except SystemExit:
+              raise
+          except Exception:
+              fail("Unexpected validation failure; exit code 2.")
+          PY
+
+      - name: Report experiment assurance diagnostic
+        if: success() && env.FLAGMARK_SCOPE == 'experiment'
+        shell: bash
+        env:
+          PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+        run: |
+          set +x
+          set -euo pipefail
+          "$PYTHON_BIN" -I - <<'PY'
+          import importlib.metadata
+          import os
+          import re
+          import secrets
+          import shutil
+          import stat
+          import subprocess
+          import sys
+          import sysconfig
+          import tempfile
+
+          VERSION_RE = re.compile(
+              r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$"
+          )
+
+          def fail(message):
+              print(f"FlagMark recipe error: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+          def scrubbed_env():
+              env = {}
+              for key, value in os.environ.items():
+                  upper = key.upper()
+                  if upper.startswith("PIP_") or upper.startswith("PYTHON"):
+                      continue
+                  if upper in {"BASH_ENV", "ENV"}:
+                      continue
+                  if upper.startswith("LD_") or upper.startswith("DYLD_"):
+                      continue
+                  env[key] = value
+              return env
+
+          def inside(path, root):
+              try:
+                  return os.path.commonpath([os.path.realpath(path), root]) == root
+              except ValueError:
+                  return False
+
+          def require_paths():
+              workspace = os.environ.get("GITHUB_WORKSPACE", "")
+              runner_temp = os.environ.get("RUNNER_TEMP", "")
+              if not workspace or not os.path.isabs(workspace):
+                  fail("GITHUB_WORKSPACE must be an absolute path set by the runner.")
+              if not runner_temp or not os.path.isabs(runner_temp):
+                  fail("RUNNER_TEMP must be an absolute path set by the runner.")
+              if not os.path.isabs(sys.executable):
+                  fail("The pinned Python interpreter must be an absolute path.")
+              return os.path.realpath(workspace), runner_temp
+
+          def resolve_target(workspace_real):
+              scope = os.environ.get("FLAGMARK_SCOPE", "")
+              if scope != "experiment":
+                  fail("The assurance diagnostic runs only for experiment scope.")
+              raw = os.environ.get("FLAGMARK_PATH", "")
+              if not raw:
+                  fail("FLAGMARK_PATH must name one path inside the checkout.")
+              if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+                  fail("FLAGMARK_PATH must not contain control characters.")
+              if os.path.isabs(raw) or raw.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw):
+                  fail("FLAGMARK_PATH must be relative to GITHUB_WORKSPACE.")
+              if ".." in re.split(r"[\\/]+", raw):
+                  fail("FLAGMARK_PATH must not contain traversal components.")
+              target = os.path.realpath(os.path.join(workspace_real, raw))
+              try:
+                  relative = os.path.relpath(target, workspace_real)
+              except ValueError:
+                  fail("FLAGMARK_PATH must resolve inside GITHUB_WORKSPACE.")
+              if relative == os.pardir or relative.startswith(os.pardir + os.sep):
+                  fail("FLAGMARK_PATH must resolve inside GITHUB_WORKSPACE.")
+              return target
+
+          def resolve_entry(workspace_real):
+              version = os.environ.get("FLAGMARK_VERSION", "")
+              if not VERSION_RE.fullmatch(version):
+                  fail("FLAGMARK_VERSION must be an exact package version such as 0.2.0a2.")
+              scripts = sysconfig.get_path("scripts")
+              if not scripts or not os.path.isabs(scripts):
+                  fail("The interpreter scripts directory is not an absolute path.")
+              name = "flagmark.exe" if os.name == "nt" else "flagmark"
+              entry = os.path.join(scripts, name)
+              try:
+                  entry_stat = os.lstat(entry)
+              except OSError:
+                  fail("The installed flagmark console entry point is missing.")
+              if stat.S_ISLNK(entry_stat.st_mode):
+                  fail("The installed flagmark console entry point must not be a symlink.")
+              if not stat.S_ISREG(entry_stat.st_mode):
+                  fail("The installed flagmark console entry point must be a regular file.")
+              entry_real = os.path.realpath(entry)
+              if not os.path.isfile(entry_real) or os.path.islink(entry_real):
+                  fail("The installed flagmark console entry point is not a regular file.")
+              if inside(entry_real, workspace_real):
+                  fail("The installed flagmark console entry point must be outside GITHUB_WORKSPACE.")
+              try:
+                  installed_version = importlib.metadata.version("flagmark")
+              except importlib.metadata.PackageNotFoundError:
+                  fail("The flagmark distribution is not installed in the pinned interpreter.")
+              if installed_version != version:
+                  fail("The installed flagmark version does not match FLAGMARK_VERSION.")
+              return entry_real
+
+          def make_clean_dir(workspace_real, runner_temp):
+              if inside(runner_temp, workspace_real):
+                  fail("RUNNER_TEMP must be outside GITHUB_WORKSPACE.")
+              try:
+                  clean_dir = tempfile.mkdtemp(prefix="flagmark-run-", dir=runner_temp)
+              except OSError:
+                  fail("Could not create the clean working directory outside the checkout.")
+              if inside(clean_dir, workspace_real):
+                  shutil.rmtree(clean_dir, ignore_errors=True)
+                  fail("The clean working directory must be outside GITHUB_WORKSPACE.")
+              return clean_dir
+
+          def run_wrapped(argv, clean_dir):
+              child_env = scrubbed_env()
+              token = secrets.token_hex(32)
+              try:
+                  sys.stdout.write(f"::stop-commands::{token}\n")
+                  sys.stdout.flush()
+              except (BrokenPipeError, OSError):
+                  return 2
+              start_failed = False
+              marker_failed = False
+              status = None
+              try:
+                  completed = subprocess.run(
+                      argv,
+                      cwd=clean_dir,
+                      env=child_env,
+                      check=False,
+                  )
+                  status = completed.returncode
+              except OSError:
+                  start_failed = True
+              finally:
+                  try:
+                      sys.stdout.write(f"\n::{token}::\n")
+                      sys.stdout.flush()
+                  except (BrokenPipeError, OSError):
+                      marker_failed = True
+              if marker_failed:
+                  return 2
+              if start_failed:
+                  fail("Could not start the installed FlagMark console entry point.")
+              if status == 0:
+                  return 0
+              fail("FlagMark assurance diagnostic failed; exit code 2.")
+
+          def main():
+              workspace_real, runner_temp = require_paths()
+              target = resolve_target(workspace_real)
+              entry = resolve_entry(workspace_real)
+              clean_dir = make_clean_dir(workspace_real, runner_temp)
+              try:
+                  result = run_wrapped(
+                      [entry, "experiment", "assurance", "--", target],
+                      clean_dir,
+                  )
+              finally:
+                  shutil.rmtree(clean_dir, ignore_errors=True)
+              raise SystemExit(result)
+
+          try:
+              main()
+          except SystemExit:
+              raise
+          except Exception:
+              fail("Unexpected assurance diagnostic failure; exit code 2.")
+          PY

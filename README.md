@@ -186,6 +186,7 @@ verdict CLI remains experimental, with a read-only readiness preflight.
 Documentation:
 
 - [Full CLI reference, routes, flags and exit codes](https://github.com/shihaab453/flagmark/blob/main/docs/cli-reference.md)
+- [Running FlagMark in GitHub Actions CI](https://github.com/shihaab453/flagmark/blob/main/docs/ci-verification.md)
 - [Celeste-RL tutorial: bulk authoring a real research summary](https://github.com/shihaab453/flagmark/blob/main/docs/tutorial-celeste-rl.md)
 - [Authoring JSON files and transactional batch authoring](https://github.com/shihaab453/flagmark/blob/main/docs/authoring-files.md)
 - [Claim review and provenance assurance](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md)

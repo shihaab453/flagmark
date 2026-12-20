@@ -1,0 +1,402 @@
+# Running FlagMark in GitHub Actions CI
+
+The supported copy-paste recipe is
+[`examples/ci/github-actions-verify.yml`](../examples/ci/github-actions-verify.yml).
+It runs the installed FlagMark validator against one explicit experiment or
+workspace path in a read-only GitHub Actions job. No custom GitHub Action,
+hosted service, secret or write token is required. The recipe is an example
+under `examples/ci/`, not a workflow under FlagMark's own
+`.github/workflows/`, so it never runs automatically in the FlagMark
+repository and does not change FlagMark's own CI or release workflows.
+
+A green check means the recorded evidence is consistent with its manifest under
+the selected checks as executed by that workflow run. It does not mean the
+experiment is scientifically valid, reproducible, fresh or fairly compared. A
+matching SHA-256 means the bytes match the recorded digest, not that a claim is
+true. The validator is offline and read-only: it never trains, launches jobs,
+reads a network, loads model weights or rewrites a manifest.
+
+The design and trust boundaries are recorded in
+[`docs/ci-verification-workflow-rfc.md`](ci-verification-workflow-rfc.md).
+
+## What a green check means
+
+A green check means `flagmark ... validate --strict` exited `0` for the
+configured path. It is a consistency check for the evidence files in that
+checkout. It is never described as full provenance verification or full
+workspace provenance visibility. In particular:
+
+- A completed experiment assurance diagnostic can report declared-only
+  provenance pins or results whose values were not locator-verified and still
+  exit `0`; the validation check stays green and those categories are visible
+  only in the experiment job log.
+- Workspace scope has no assurance diagnostic, so declared-only provenance pins
+  in workspace members are not surfaced by this workflow. `workspace validate
+  --strict` still fails on member errors, member `load_error` findings and
+  strict warnings.
+- Validation never generates, repairs or rehashes a manifest. If evidence
+  changes intentionally, a person updates and reviews the manifest with the
+  normal authoring tools.
+
+## Copy the recipe into your repository
+
+1. Copy `examples/ci/github-actions-verify.yml` to
+   `.github/workflows/flagmark-verify.yml` in your repository.
+2. Edit the three job environment values at the top of the verification job:
+   - `FLAGMARK_VERSION`: an exact published FlagMark version such as
+     `"0.2.0a2"`. Use a version pin, never `@main`, a branch, a tag, a version
+     range, a wildcard, `>=`, `~=`, a bare package name, `--pre`, a URL, a
+     local path or extras. There is no fallback to latest or to a previously
+     installed version.
+   - `FLAGMARK_SCOPE`: exactly `"experiment"` or `"workspace"`.
+   - `FLAGMARK_PATH`: one explicit path relative to the repository root, such
+     as `"examples/generic-experiment"` or `"examples/workspace-study"`.
+3. Commit the workflow and open a pull request. The check appears in the
+   workflow run log. Inspect the log for `OK: 0 errors, 0 warnings (exit 0)` or
+   workspace `OK: exit 0` on green, or for the findings or error text on red.
+
+Paths with spaces, Unicode, leading hyphens and mixed case are supported. The
+recipe passes the resolved path as one quoted argument after `--`. The input
+must be non-empty, relative, free of `..` components and ASCII control
+characters, and must not use an absolute POSIX path, Windows drive path or UNC
+path. The top-level path is resolved and must remain inside
+`$GITHUB_WORKSPACE`, including when the top-level path is a symlink. Symlink
+and containment checks for manifest-declared artifacts, workspace members and
+other nested files remain with the existing FlagMark CLI; the recipe does not
+walk or reimplement those checks.
+
+## Dedicated verification job rule
+
+The recipe's dedicated verification job must contain only these steps, in
+order:
+
+1. The pinned `actions/checkout` step by full 40-hex commit SHA with
+   `persist-credentials: false`.
+2. The pinned `actions/setup-python` step by full 40-hex commit SHA with
+   Python 3.10 or newer. The example uses Python 3.12. The workflow reads the
+   setup-python `python-path` output as the absolute interpreter path.
+3. Optional exact-pinned, index-only adapter install steps described below.
+4. The fixed FlagMark recipe steps.
+
+Do not add any other step before, between or after them. In particular, no
+earlier same-job step may install from a requirements file or from the
+checkout, import or run checkout content, write a `.pth` file into
+site-packages or otherwise modify the interpreter, write `PIP_*` variables to
+`GITHUB_ENV`, or write a directory to `GITHUB_PATH`.
+
+That rule is mandatory because the version pin and checkout shadowing
+guarantee do not hold otherwise. `python -I` ignores `PYTHONPATH`, user site
+and the current directory, but it does not disable `.pth` processing. A
+`GITHUB_ENV` write can feed `PIP_INDEX_URL`, `PIP_FIND_LINKS` or other pip
+settings into later steps. A `GITHUB_PATH` write can put a fake interpreter,
+`pip` or `flagmark` console script ahead of the pinned interpreter. Those
+effects survive the later recipe checks, so a workflow with any such earlier
+step is outside this recipe's contract and must not be described or tested as
+safe or green.
+
+## Isolated install and entry point hardening
+
+The install step uses the absolute setup-python interpreter path and runs pip
+from a fresh temporary directory under `$RUNNER_TEMP` outside
+`$GITHUB_WORKSPACE`. It creates that directory with the pinned interpreter,
+changes the pip working directory into it, removes every environment variable
+whose name starts with `PIP_` (case-insensitive), and runs:
+
+```text
+python -I -m pip --isolated install --disable-pip-version-check --no-input --only-binary=:all: "flagmark==${FLAGMARK_VERSION}"
+```
+
+`--isolated` makes pip ignore environment variables and user configuration
+files, and removing every `PIP_*` variable is defence in depth against
+inherited settings. The runner image's global pip configuration remains
+trusted. `--only-binary=:all:` refuses source distributions and prevents a
+build-backend fetch in version mode. No unpinned package, `--upgrade`,
+`--pre`, extra index, `--find-links`, URL, local path or extras are accepted.
+The recipe validates `FLAGMARK_VERSION` as an exact package version before
+calling pip. Any nonzero pip exit, including pip's common exit `1`, is mapped
+by the fixed install wrapper to exit `2` with a fixed error. It is never
+reported as a findings exit `1` and no validation result is reported.
+
+After install, the validation and assurance helpers resolve the installed
+`flagmark` console entry point from the interpreter's
+`sysconfig.get_path("scripts")` directory: `flagmark` on POSIX and
+`flagmark.exe` on Windows. The entry point must not be a symlink by `lstat`,
+must resolve to an existing regular file outside `$GITHUB_WORKSPACE`, and the
+installed distribution metadata version must equal `FLAGMARK_VERSION`. A
+missing, symlinked, non-regular, workspace-contained or wrong-version entry
+point fails closed with exit `2`. The recipe invokes that absolute path
+directly. It never runs bare `flagmark` from `PATH`, never runs
+`python -m flagmark` or `python -m runevidence`, and never searches the
+checkout for an executable.
+
+Validation runs from a second clean working directory outside
+`$GITHUB_WORKSPACE` with every `PYTHON*` variable removed from the child
+environment. The child environment also removes every `PIP_*` variable and
+`BASH_ENV`, `ENV`, `LD_*` and `DYLD_*` variables. The fixed command form is:
+
+```text
+"$FLAGMARK_BIN" "${FLAGMARK_SCOPE}" validate --strict -- "<absolute target>"
+```
+
+where `FLAGMARK_BIN` is the resolved absolute entry point and the absolute
+target is the validated top-level `FLAGMARK_PATH` resolved inside
+`$GITHUB_WORKSPACE`. `--strict` always passes, so warnings fail. The `--`
+terminator ensures a path beginning with `-` is still a path. The recipe never
+uses the workspace command's optional `ROOT` default of `.`.
+
+Each CLI invocation's stdout and stderr is wrapped between
+`::stop-commands::<token>` and `::<token>::` markers, where the token is
+generated per invocation with a cryptographic random source
+(`secrets.token_hex(32)`). The token stays in the fixed helper's memory, is
+never passed to the child environment or argv, is never separately echoed or
+exported, is never written to `GITHUB_ENV`, `GITHUB_OUTPUT` or `GITHUB_PATH`,
+and is not a shell variable. The recipe sets `set +x` before marker-emitting
+steps. The resume marker is emitted on both success and failure before the step
+exits with the mapped code. Untrusted filenames, IDs, claim text and assurance
+output therefore remain inert log data and cannot inject workflow commands.
+
+There is no `continue-on-error`, no `|| true`, no ignored exit code and no
+`if: always()` success rewrite. A timeout or cancellation is a failed or
+cancelled job, never green. Output is job logs only: the recipe makes no pull
+request comments, creates no check annotations from untrusted text, uploads no
+artifacts and sends no telemetry. It never runs a writer such as `init`,
+`rehash`, `add`, `migrate`, `conditions`, `rescan`, `patch`, `db-import` or
+`db-export`, and it does not write to the checked-out source.
+
+## Optional exact-pinned adapters
+
+When a validation needs an optional adapter, add it only as an explicit
+exact-pinned, index-only install step in the dedicated verification job, after
+the pinned setup-python step and before the fixed FlagMark install and
+validation steps. The adapter distribution must be named as
+`flagmark-<adapter>==<version>` matching `FLAGMARK_VERSION`, with no unpinned
+name, extras, range, URL, local path, VCS reference, `--find-links` or
+requirements file. It must use the same isolated pip form, clean directory
+outside the checkout, absolute setup-python interpreter, `--isolated`,
+`--only-binary=:all:`, every `PIP_*` variable removed, explicit `shell: bash`
+on every runner including `windows-latest`, and nonzero install exit mapped to
+exit `2`.
+
+For example, this complete step installs the pinned MLflow adapter using the
+same `FLAGMARK_VERSION` pin and cleaning rules as the recipe:
+
+```yaml
+- name: Install pinned flagmark-mlflow adapter
+  shell: bash
+  env:
+    PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+  run: |
+    set +x
+    set -euo pipefail
+    "$PYTHON_BIN" -I - <<'PY'
+    import os
+    import re
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+
+    VERSION_RE = re.compile(
+        r"^[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?$"
+    )
+
+    def fail(message):
+        print(f"FlagMark recipe error: {message}", file=sys.stderr)
+        raise SystemExit(2)
+
+    def inside(path, root):
+        try:
+            return os.path.commonpath([os.path.realpath(path), root]) == root
+        except ValueError:
+            return False
+
+    version = os.environ.get("FLAGMARK_VERSION", "")
+    if not VERSION_RE.fullmatch(version):
+        fail("FLAGMARK_VERSION must be an exact package version such as 0.2.0a2.")
+    workspace = os.environ.get("GITHUB_WORKSPACE", "")
+    runner_temp = os.environ.get("RUNNER_TEMP", "")
+    if not workspace or not os.path.isabs(workspace) or not runner_temp or not os.path.isabs(runner_temp):
+        fail("GITHUB_WORKSPACE and RUNNER_TEMP must be absolute paths set by the runner.")
+    if not os.path.isabs(sys.executable):
+        fail("The pinned Python interpreter must be an absolute path.")
+    workspace_real = os.path.realpath(workspace)
+    if inside(runner_temp, workspace_real):
+        fail("RUNNER_TEMP must be outside GITHUB_WORKSPACE.")
+    try:
+        install_dir = tempfile.mkdtemp(prefix="flagmark-adapter-", dir=runner_temp)
+    except OSError:
+        fail("Could not create the isolated adapter install directory.")
+    try:
+        if inside(install_dir, workspace_real):
+            fail("The isolated adapter install directory must be outside GITHUB_WORKSPACE.")
+        env = {}
+        for key, value in os.environ.items():
+            upper = key.upper()
+            if upper.startswith("PIP_") or upper.startswith("PYTHON"):
+                continue
+            if upper in {"BASH_ENV", "ENV"}:
+                continue
+            if upper.startswith("LD_") or upper.startswith("DYLD_"):
+                continue
+            env[key] = value
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                "pip",
+                "--isolated",
+                "install",
+                "--disable-pip-version-check",
+                "--no-input",
+                "--only-binary=:all:",
+                f"flagmark-mlflow=={version}",
+            ],
+            cwd=install_dir,
+            env=env,
+            check=False,
+        )
+    except OSError:
+        fail("Could not start the isolated adapter pip install.")
+    finally:
+        shutil.rmtree(install_dir, ignore_errors=True)
+    if completed.returncode != 0:
+        fail("Installing the pinned adapter failed; exit code 2.")
+    PY
+```
+
+Adapter transitive dependencies are fetched from the configured index without
+a hash pin, the same documented limit as a future source-revision build. A
+team that needs a fully hash-locked dependency set cannot pre-install FlagMark,
+a requirements file or checkout code in this job; that would violate the
+dedicated-job rule and needs a separate design.
+
+## Exit codes and failure behaviour
+
+The recipe preserves FlagMark's `0`/`1`/`2` meanings and never turns a failed
+step into green:
+
+| Condition | Representative output | Exit | Workflow result |
+| --- | --- | --- | --- |
+| Clean experiment or workspace, strict validation | `OK: 0 errors, 0 warnings (exit 0)` or `OK: exit 0` | `0` | Green only for consistency under the selected checks in that run |
+| Changed metric or artifact bytes | `hash-mismatch`, `result-value-mismatch`, `claim-at-risk`, `FAIL: 4 errors, 0 warnings (exit 1)` | `1` | Red findings, not an install or usage error |
+| Strict warning such as `result-unverified`, `result-unverifiable` or `claim-unverified` | Warning line then `FAIL: ... (exit 1)` | `1` | Red findings under the default strict mode |
+| Present but corrupt, unreadable or over-cap workspace member manifest | Text shows an `ERROR Could not read manifest...` line, dependent claims `at-risk` and `FAIL: exit 1`; JSON has member `load_error` and `exit_code: 1` | `1` | Red findings, not could-not-check |
+| Missing experiment manifest | `manifest-not-found`, `INVALID: manifest could not be checked (exit 2)` | `2` | Red could-not-check, never green |
+| Missing workspace document or missing member manifest | `rungraph-error` JSON envelope on stdout with `exit_code: 2` | `2` | Red could-not-check |
+| Invalid scope, invalid or unsafe path or CLI usage error | Fixed recipe error, scope error or argparse usage text on stderr | `2` | Red could-not-check |
+| Unsupported platform feature, such as a POSIX-only adapter on Windows or directory artifacts on a non-Linux/ext4 filesystem | Existing refusal or finding, for example an adapter refusal or unverified warning | `1` or `2` as the existing CLI defines | Red, never silently skipped |
+| Failed install, wrong installed version, missing or unsafe entry point | Fixed recipe error from the install or entry point wrapper | `2` | Red could-not-check; no validation result is reported |
+| Any nonzero experiment assurance diagnostic exit after clean validation | Fixed recipe error from the assurance wrapper | `2` | Red could-not-check |
+| Completed experiment assurance diagnostic with declared-only pins or unverified results | Assurance category report | `0` | Non-gating diagnostic; validation result stays green and is not described as verified provenance |
+| Timeout or cancellation | Runner cancellation or timeout | Nonzero or cancelled | Never green |
+
+Install failure and assurance diagnostic failure are explicitly mapped to
+`exit 2`, never to findings `exit 1`. A failed assurance diagnostic cannot be
+silently green even when the CLI reports an unexpected `1` from a traceback or
+broken pipe.
+
+### Primary negative traces
+
+The recipe test plan uses one positive trace and three primary negative
+traces:
+
+- **A, changed metric (findings, exit `1`):** change
+  `runs/tuned/metrics.json` `accuracy` from `1.0` to `0.75` in the experiment
+  copy, or change a member metric in the workspace copy. The check is red with
+  exit `1`, naming `hash-mismatch`, `result-value-mismatch` and the affected
+  `claim-at-risk` claims, or workspace `FAIL: exit 1`. The log is a findings
+  failure, not an install or usage failure.
+- **B, missing manifest (could-not-check, exit `2`):** delete
+  `runevidence.json` from the experiment copy or `rungraph.json` or a member
+  manifest from the workspace copy. The check is red with exit `2`; experiment
+  logs show `manifest-not-found` and
+  `INVALID: manifest could not be checked (exit 2)`, while workspace logs show
+  the `rungraph-error` envelope.
+- **C, failed install (could-not-check, exit `2`):** set `FLAGMARK_VERSION` to
+  a nonexistent valid version such as `999.999.999`. Raw pip commonly exits
+  `1`, so the fixed install wrapper maps any nonzero pip exit to exit `2` with
+  a fixed error. The install step fails before validation; the job is red and
+  never reports a validation result. This is exit `2` could-not-check, not
+  findings exit `1`.
+
+Supplementary error rows are documented above: usage errors and omitted CLI
+paths exit `2`, an invalid or missing `rungraph.json` or missing member
+manifest is a `rungraph-error` envelope with exit `2`, and a present corrupt
+member manifest is findings exit `1` with `load_error`. A CLI-only
+`workspace validate` with omitted `ROOT` defaults to `.` and is not an argparse
+usage error; this recipe always passes one explicit absolute path and does not
+use that default. An unsupported platform feature such as a POSIX-only adapter
+on Windows or directory artifacts on a non-Linux/ext4 filesystem keeps the
+existing CLI refusal or warning and is never silently skipped. The recipe does
+not pass `--directory-artifacts`.
+
+## Trust boundary and base-branch governance
+
+Under `pull_request`, GitHub runs the workflow definition from the pull request
+merge commit. The pull request author therefore controls the workflow file,
+`FLAGMARK_VERSION`, `FLAGMARK_SCOPE`, `FLAGMARK_PATH`, the `uses:` action
+SHAs and `--strict`, and can change evidence bytes and rehash the manifest so
+that validation stays green. This check catches accidental or unreviewed
+evidence drift, not a pull request author who edits the workflow or rehashes
+the manifest. Its integrity depends on base-branch governance: a required
+status check, code-owner review or protected workflow paths for
+`.github/workflows/**`, and reviewers reading `runevidence.json` and
+`rungraph.json` diffs. Reviewers also verify that the workflow satisfies the
+dedicated verification job rule and has no earlier same-job step outside the
+named pinned steps.
+
+The workflow grants only `contents: read` at workflow and job level, uses
+`persist-credentials: false`, contains no secret expressions or write tokens,
+does not use `pull_request_target` or `issue_comment` commands, does not
+comment on pull requests, does not upload artifacts and does not write to the
+repository. The only network access is the package install step from the
+configured HTTPS package index; validation and assurance run offline inside
+FlagMark. The package index, runner image, its global pip configuration, the
+pinned action commits and the Python interpreter are trusted under that
+base-branch governance. Pull request contents, manifests, claim text, metadata,
+artifact bytes, filenames and checkout files that could shadow Python imports
+or commands (`pip.py`, `pip/`, `flagmark/`, `runevidence/`, `sitecustomize.py`,
+fake `flagmark` shims and `PYTHONPATH` values) are untrusted. In the dedicated
+job, isolated install and entry point resolution do not import or execute
+those checkout files.
+
+## Linux and Windows support
+
+The example uses `ubuntu-latest` and Python `3.12`. Python 3.10 or newer is
+supported. `windows-latest` is supported for generic and workspace checks by
+changing `runs-on`: every `run:` step in the recipe sets explicit
+`shell: bash`, which uses Git Bash on `windows-latest`. There is no PowerShell
+or CMD recipe variant in this version; Windows PowerShell and CMD users are
+not covered by the workflow recipe, and Git Bash path behaviour is called out
+here rather than implied. Treat `FLAGMARK_PATH` as a repository-relative path
+using forward slashes; absolute Windows drive paths, UNC paths and `..`
+components are refused.
+
+Platform limitations of the CLI still apply and are not hidden by the recipe:
+
+- `generic`, `hydra`, `mlflow` and `tensorboard` adapters are available on
+  Linux and Windows.
+- `keras`, `lightning`, `sacred` and `wandb` are POSIX-only adapters and are
+  refused on Windows because they need POSIX directory-descriptor reads. A
+  workflow that needs one of them on Windows will be red under the existing
+  CLI/platform contract, not silently skipped.
+- Directory artifacts are Linux/ext4 only and are not enabled by this recipe.
+- The recipe promises Linux and Windows; macOS is not qualified or promised for
+  this integration.
+
+The existing CLI may print an absolute manifest path under
+`$GITHUB_WORKSPACE` in its job log, for example in `Checking ...` and in the
+assurance report. That is runner workspace log data, not an action output,
+comment or annotation.
+
+## Workspace provenance limitation
+
+`flagmark workspace validate --strict` checks member manifests, member evidence
+and workspace claims, and fails on workspace errors, member `load_error`
+findings and strict warnings. It has no workspace-level assurance command or
+equivalent diagnostic in this recipe. Declared-only provenance pins or legacy
+locator-less results in member experiments are therefore not surfaced by a
+workspace check, and a green workspace check is not a full workspace provenance
+survey. An opt-in assurance policy gate is separate work; it is not part of
+this recipe.
