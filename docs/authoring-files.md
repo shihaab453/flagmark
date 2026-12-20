@@ -347,29 +347,45 @@ against the existing manifest.
   not accepted; they are not in the allowed key set.
 - `results` accepts `id`, `run_id`, `name`, optional `value`, `artifact_id`, `locator`, `metadata`
   and `metric_definition`. A non-null locator may be a JSON Pointer string (empty or starting
-  with `/`) naming a `.json` artifact, or an exact existing `jsonl` locator object
-  `{"kind": "jsonl", "line": 1, "pointer": "/val"}` on manifest schema 0.3 through 0.11.
-  `csv-cell`, TensorBoard and every other structured locator object are still refused with a
-  fixed unsupported-kind message; `jsonl` on schema 0.1 or 0.2 is refused with the fixed
-  `migrate PATH --to 0.3` hint. Extra or missing locator fields, a non-integer or out-of-range
-  `line`, and an invalid JSON Pointer receive fixed redacted messages with no submitted payload.
+  with `/`) naming a `.json` artifact, an exact existing `jsonl` locator object
+  `{"kind": "jsonl", "line": 1, "pointer": "/val"}` on manifest schema 0.3 through 0.11, or an
+  exact existing `csv-cell` locator object
+  `{"kind": "csv-cell", "row": 1, "column": 2, "header": "val_rmse"}` on manifest schema 0.4
+  through 0.11. TensorBoard and every other structured locator object are refused with a fixed
+  unsupported-kind message; `jsonl` on schema 0.1 or 0.2 is refused with the fixed
+  `migrate PATH --to 0.3` hint and `csv-cell` on schema 0.1, 0.2 or 0.3 is refused with the
+  fixed `migrate PATH --to 0.4` hint. Extra or missing locator fields, a non-integer or
+  out-of-range `line`, `row` or `column`, an invalid JSON Pointer, and an empty or oversized
+  `header` receive fixed redacted messages with no submitted payload.
   A `jsonl` result value must be a JSON scalar (`null`, boolean, integer, finite number or
   string). An omitted value behaves like `null` during verification (it matches only a selected
-  null) and stays omitted when written. `artifact_id` is required with a non-null locator.
+  null) and stays omitted when written. A `csv-cell` result value is required and must be an
+  integer or finite number, not a boolean; string, boolean, null, omitted and container values
+  are refused at normalisation. `artifact_id` is required with a non-null locator.
   The pointer must resolve to a single scalar equal to the recorded `value` (using FlagMark's
   normal value comparator) before anything is written. A `jsonl` locator is verified against a
   `.jsonl` source through the existing strict JSONL profile (BOM and CRLF accepted, bare CR,
   NUL, invalid UTF-8, malformed selected lines and cap violations refused), one protected read
-  and one reader per artifact, and the shared checker comparator and selection rules. When the
+  and one reader per artifact, and the shared checker comparator and selection rules. A
+  `csv-cell` locator is verified against a `.csv` source through the existing strict CSV profile
+  (BOM, LF and CRLF accepted, quoted commas/newlines and doubled quotes accepted, bare CR, NUL,
+  invalid UTF-8, empty/duplicate headers, ragged or blank records, quote errors and the 50 MiB
+  file, 1 MiB record, 64 KiB field, 1,024-column, 1,000,000-row and 10,000,000-cell caps
+  refused), one protected read and one CSV profile per artifact, the shared row, column, header
+  and numeric-cell selection order, and the shared numeric comparator. A batch that adds at
+  least one new `csv-cell` result is refused before write when the candidate manifest would
+  exceed the 10,000-entry or 16 MiB header-metadata csv-cell verification limit; a pointer-only
+  or JSONL-only batch on an already-capped manifest keeps its existing behavior. When the
   artifact has a `run_id`, the result's `run_id` must match it. Existing artifacts re-verify
-  that current bytes still match their recorded digest; a `jsonl` locator on a missing,
+  that current bytes still match their recorded digest; a structured locator on a missing,
   directory, volatile or digestless existing artifact is refused, as is an extension mismatch
   or a source profile, selection or value mismatch. Refusals use fixed messages with safe IDs
-  and a bounded locator display and echo no source line content. New artifacts are read once
-  and their digest and size come from that protected snapshot; JSON-pointer locator validation
-  and messages are unchanged. Results on existing artifacts also verify that their current
-  bytes still match the recorded digest unless volatile; a missing file is refused even
-  without a locator, and a pointer on an existing artifact with no recorded digest is refused.
+  and a bounded locator display and echo no source line, cell or header content. New artifacts
+  are read once and their digest and size come from that protected snapshot; JSON-pointer
+  locator validation and messages are unchanged. Results on existing artifacts also verify that
+  their current bytes still match the recorded digest unless volatile; a missing file is refused
+  even without a locator, and a pointer on an existing artifact with no recorded digest is
+  refused.
 - `evidence` accepts the existing claim shape (`id`, `claim`, optional `supports`, `contradicts`,
   `source`, `metadata`). Every support/contradicts ID must exist in the final manifest after the
   batch is applied, and the existing link-kind rules are enforced.
@@ -424,8 +440,9 @@ A refusal before the replacement emits `{"format": "runevidence-author-batch-v1"
 construction and final manifest validation) and the structured locator refusals (unsupported
 kind, schema version, shape, source state, profile, selection and value comparison) use fixed
 messages and repeat no raw validation text, pydantic details, manifest content, paths, source
-line content or unsafe or oversized candidate IDs. If the staged replacement itself fails after
-the backup generation was written, the manifest is unchanged and the failure object adds
+line, cell or header content or unsafe or oversized candidate IDs. If the staged replacement
+itself fails after the backup generation was written, the manifest is unchanged and the failure
+object adds
 `"backup": "PATH"` naming the saved previous manifest; the text form says the manifest was not
 replaced and names the backup. The text form on success prints one proposed line per new entity,
 `Wrote PATH`, the backup path when written, and `Next: flagmark experiment validate PATH`; exit
