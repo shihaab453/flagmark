@@ -760,6 +760,8 @@ def test_size_mismatch_refuses_artifact_stale_without_write(tmp_path, capsys):
 def test_not_verifiable_artifact_matrix_refuses_without_write(
     tmp_path, capsys, monkeypatch, case
 ):
+    if case == "symlinked-parent" and os.name != "posix":
+        pytest.skip("parent symlink detection needs POSIX directory-descriptor support")
     folder = tmp_path / f"case-{case}"
     document = base_document()
     artifact_rel = "data/plan.json"

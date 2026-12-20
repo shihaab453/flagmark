@@ -341,6 +341,14 @@ Limits of this v1 command:
   check and replacement. The pre-backup stale-byte recheck and `save_raw` stale-byte check
   still refuse ordinary intervening changes, every backup generation is kept, and no Windows
   parity is newly claimed beyond the existing single-writer save path.
+- **Parent-symlink refusal and the parent-component race check are POSIX-only.** The
+  protected reader walks parent components through directory descriptors only where
+  `os.open`, `os.stat` and `os.readlink` support directory descriptors (POSIX); there a
+  parent directory symbolic link is refused as `symlinked-parent`. On Windows and other
+  hosts without that support, the leaf keeps the no-follow, non-blocking open, but the
+  parent-component race and post-read re-stat are unavailable and a parent directory
+  symbolic link is followed instead of refused as `symlinked-parent`. No Windows or macOS
+  parity is claimed for parent-symlink detection.
 - **No broad resolution.** The command never fetches URLs or remote resources, never searches
   for files by filename, never rewrites declared or recorded digests, never executes artifact
   contents and never claims scientific truth. Hash agreement only records local byte
