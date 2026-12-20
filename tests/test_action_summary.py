@@ -495,6 +495,29 @@ def test_q09_golden_real_fixture_summaries(runner_env, tmp_path: Path) -> None:
             assert '"format": "rungraph-validate"' in result.stdout
         else:
             assert '"manifest"' in result.stdout
+    workspace_file_output = tmp_path / "output-workspace-file.txt"
+    workspace_file_result = _run_launcher(
+        python,
+        _direct_env(
+            workspace,
+            runner_temp,
+            home,
+            workspace_file_output,
+            scope="workspace",
+            path="fixtures/clean-workspace/rungraph.json",
+        ),
+        workspace,
+    )
+    assert workspace_file_result.returncode == 0, (
+        workspace_file_result.stdout + workspace_file_result.stderr
+    )
+    workspace_file_summary = _summary_frames(workspace_file_result.stdout)[0]
+    assert (
+        "| baseline | [fixtures/clean-workspace/baseline]"
+        "(fixtures/clean-workspace/baseline) | 0 | 0 | none |"
+        in workspace_file_summary
+    )
+    assert "rungraph.json/baseline" not in workspace_file_summary
     assert _snapshot(workspace) == before
     assert clean_experiment.is_dir() and clean_workspace.is_dir()
 
@@ -551,6 +574,7 @@ def test_q09_golden_usage_error_and_startup_invalid_output(runner_env, tmp_path:
             "GITHUB_OUTPUT must be an absolute path outside GITHUB_WORKSPACE; exit code 2."
             in result_unsafe.stderr
         )
+        assert "Could not write the Action step summary; exit code 2." in result_unsafe.stderr
         _assert_canonical_summary(result_unsafe.stdout, "startup-invalid-output")
         assert not unsafe_step.exists()
         assert "FlagMark Action: OS=" not in result_unsafe.stdout
@@ -575,6 +599,7 @@ def test_q09_golden_usage_error_and_startup_invalid_output(runner_env, tmp_path:
         "GITHUB_OUTPUT must be an absolute path outside GITHUB_WORKSPACE; exit code 2."
         in nul.stderr
     )
+    assert "Could not write the Action step summary; exit code 2." in nul.stderr
     _assert_canonical_summary(nul.stdout, "startup-invalid-output")
     assert not unsafe_step.exists()
 
@@ -644,6 +669,43 @@ def test_q09_golden_assurance_failure_partial_and_tricky(runner_env, tmp_path: P
     assert "Assurance diagnostic: completed (non-gating)" in partial_summary
     assert "## Findings" not in partial_summary
     assert "## Affected claims" not in partial_summary
+
+    _write_raw_entry(
+        venv,
+        python,
+        '{"manifest": "x", "ok": tr',
+        exit_code=0,
+        assurance_exit=2,
+        script_name="q09_assurance_partial_entry.py",
+    )
+    output_both = tmp_path / "assurance-partial-output.txt"
+    both = _run_launcher(
+        python,
+        _direct_env(
+            workspace,
+            runner_temp,
+            home,
+            output_both,
+            path="fixtures/clean-experiment",
+        ),
+        workspace,
+    )
+    assert both.returncode == 2, both.stdout + both.stderr
+    assert _read_outputs(output_both) == {
+        "exit-code": "2",
+        "status": "error",
+        "flagmark-version": EXPECTED_VERSION,
+    }
+    both_summary = _summary_frames(both.stdout)[0]
+    assert "- Assurance diagnostic: failed" in both_summary
+    assert (
+        "Validation exited 0, but the non-gating assurance diagnostic failed."
+        in both_summary
+    )
+    assert "FlagMark assurance diagnostic failed; exit code 2." in both_summary
+    assert MALFORMED_JSON_REASON not in both_summary
+    assert "could not verify a complete and consistent result" not in both_summary
+    assert "## Findings" not in both_summary
 
     tricky_document = {
         "manifest": str(tricky_root / "runevidence.json"),
@@ -956,7 +1018,7 @@ def test_q09_truncation_goldens_and_bounds(runner_env, tmp_path: Path) -> None:
     assert "finding(s)" in unicode_summary.splitlines()[-1]
 
 
-def test_q09_sanitizer_and_safe_link_helpers(tmp_path: Path) -> None:
+def test_q09_sanitizer_and_safe_link_helpers(tmp_path: Path, monkeypatch) -> None:
     module = _load_launcher_module()
     assert CORRECTION_LINE.encode("utf-8") == CORRECTION_BYTES
     assert len(CORRECTION_BYTES) == 112
@@ -1033,12 +1095,33 @@ def test_q09_sanitizer_and_safe_link_helpers(tmp_path: Path) -> None:
     assert module._render_path("https://example.invalid/x", workspace_real, exact_paths, "exp") == (
         "exp/https\\://example.invalid/x"
     )
-    assert module._render_path("C:\\Temp\\x", workspace_real, exact_paths, "exp") == (
-        "<redacted-path>"
+    untrusted_absolute_paths = (
+        "C:\\Temp\\x",
+        "\\\\server\\share\\x",
+        "//server/share/x",
+        "\\\\?\\C:\\x",
+        "\\\\.\\C:\\x",
+        "//?/C:/x",
+        "//./C:/x",
+        "/home/runner/secret.txt",
     )
-    assert module._render_path("\\\\server\\share\\x", workspace_real, exact_paths, "exp") == (
-        "<redacted-path>"
-    )
+    for raw_path in untrusted_absolute_paths:
+        assert module._render_path(raw_path, workspace_real, exact_paths, "exp") == (
+            "<redacted-path>"
+        )
+    with monkeypatch.context() as patched:
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError(f"unexpected filesystem probe: {args!r}")
+
+        patched.setattr(module.os.path, "realpath", forbidden)
+        patched.setattr(module.os.path, "exists", forbidden)
+        patched.setattr(module.os, "stat", forbidden)
+        patched.setattr(module.os, "lstat", forbidden)
+        for raw_path in untrusted_absolute_paths:
+            assert module._render_path(raw_path, workspace_real, exact_paths, "exp") == (
+                "<redacted-path>"
+            )
     assert module._render_path("", workspace_real, exact_paths, "exp") == "<redacted-path>"
     assert module._render_path(None, workspace_real, exact_paths, "exp") == "none"
     assert module._render_path(
@@ -1089,6 +1172,359 @@ def test_q09_sanitizer_and_safe_link_helpers(tmp_path: Path) -> None:
     assert runner_temp not in runner_redacted
     assert "<runner-temp>" in runner_redacted
     assert "<workspace>" in runner_redacted
+
+    delimiter_cases = (
+        ("config=/home/runner/secret.txt", "config=<absolute-path>"),
+        ("path:/home/runner/secret.txt", "path:<absolute-path>"),
+        (",/home/runner/secret.txt", ",<absolute-path>"),
+        ("`/home/runner/secret.txt`", "`<absolute-path>`"),
+        ("=/opt/secret.txt", "=<absolute-path>"),
+        ('"/Users/runner/secret.txt"', '"<absolute-path>"'),
+        ("(/var/runner/secret.txt)", "(<absolute-path>)"),
+        ("{/tmp/runner/secret.txt}", "{<absolute-path>}"),
+        ("=C:\\Users\\runner\\secret.txt", "=<absolute-path>"),
+        ("=\\\\server.invalid\\share\\x", "=<absolute-path>"),
+        ("=\\\\?\\C:\\secret", "=<absolute-path>"),
+        ("=\\\\.\\C:\\secret", "=<absolute-path>"),
+        ("=//server.invalid/share/x", "=<absolute-path>"),
+        ("=//?/C:/secret", "=<absolute-path>"),
+        ("=//./C:/secret", "=<absolute-path>"),
+    )
+    for raw_text, expected in delimiter_cases:
+        assert module._redact_text(raw_text, [], []) == expected
+    pointer_text = module._redact_text(
+        "locators /eval/accuracy /metrics/test/accuracy /data/0/loss stay; "
+        "config=/home/runner/secret.txt",
+        [],
+        [],
+    )
+    assert "/eval/accuracy" in pointer_text
+    assert "/metrics/test/accuracy" in pointer_text
+    assert "/data/0/loss" in pointer_text
+    assert "config=<absolute-path>" in pointer_text
+    assert "/home/runner/secret.txt" not in pointer_text
+
+
+def test_q09_path_rendering_never_probes_untrusted_absolute_paths(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_launcher_module()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    untrusted_paths = (
+        "\\\\server.invalid\\share\\x",
+        "//server.invalid/share/x",
+        "\\\\?\\C:\\secret",
+        "\\\\.\\C:\\secret",
+        "//?/C:/secret",
+        "//./C:/secret",
+        "/home/runner/secret.txt",
+        "/opt/secret.txt",
+        "C:\\Users\\runner\\secret.txt",
+    )
+    exact_paths: list[str] = []
+    calls: list[object] = []
+    real_realpath = os.path.realpath
+    real_exists = os.path.exists
+    real_stat = os.stat
+    real_lstat = os.lstat
+
+    def forbidden_if_untrusted(name: str, original):
+        def wrapped(path, *args, **kwargs):
+            text = os.fspath(path) if isinstance(path, (str, bytes, os.PathLike)) else str(path)
+            if isinstance(text, bytes):
+                text = text.decode("utf-8", "replace")
+            if text in untrusted_paths:
+                calls.append((name, text))
+                raise AssertionError(f"unexpected filesystem probe: {name} {text!r}")
+            return original(path, *args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(
+        module.os.path, "realpath", forbidden_if_untrusted("realpath", real_realpath)
+    )
+    monkeypatch.setattr(
+        module.os.path, "exists", forbidden_if_untrusted("exists", real_exists)
+    )
+    monkeypatch.setattr(module.os, "stat", forbidden_if_untrusted("stat", real_stat))
+    monkeypatch.setattr(module.os, "lstat", forbidden_if_untrusted("lstat", real_lstat))
+    for raw_path in untrusted_paths:
+        assert module._render_path(raw_path, str(workspace), exact_paths, "exp") == (
+            "<redacted-path>"
+        )
+    assert calls == []
+    assert exact_paths == list(untrusted_paths)
+
+
+def test_q09_summary_redacts_all_fields_and_preserves_pointers(tmp_path: Path) -> None:
+    module = _load_launcher_module()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    findings_member = [
+        {
+            "code": "code=/home/runner/code",
+            "severity": "error",
+            "message": (
+                "config=/home/runner/secret.txt path:/home/runner/second.txt "
+                ",/opt/third.txt `/var/runner/fourth.txt` =C:\\Users\\runner\\secret.txt "
+                "\\\\server.invalid\\share\\x /eval/accuracy /metrics/test/accuracy "
+                "/data/0/loss"
+            ),
+            "subject": "subject=/home/runner/subject.txt",
+            "path": "runs/metrics.json",
+            "hint": "hint=/tmp/runner/hint.txt and /opt/secret.txt",
+        },
+        {
+            "code": "other",
+            "severity": "error",
+            "message": "value.json at /eval/accuracy and /data/0/loss",
+            "subject": "plain",
+            "path": "/home/runner/secret-finding.txt",
+            "hint": None,
+        },
+    ]
+    parsed_document = {
+        "format": "rungraph-validate",
+        "version": "0.1",
+        "check_policy": {"directory_artifacts": False},
+        "baseline": None,
+        "members": [
+            {
+                "id": "member=/home/runner/member-id",
+                "path": "/opt/member-path",
+                "schema_version": "0.1",
+                "load_error": "load=/tmp/runner/load-error.txt and C:\\Users\\runner\\load.txt",
+                "counts": {"error": 2, "warning": 0},
+                "findings": findings_member,
+            }
+        ],
+        "claims": [
+            {
+                "id": "claim=/home/runner/claim-id",
+                "member": "member=/home/runner/member-id",
+                "text": "claim text /home/runner/claim.txt",
+                "labels": ["/home/runner/label"],
+                "label": "/home/runner/label",
+            }
+        ],
+        "impact": [],
+        "exit_code": 1,
+    }
+    bundle = {
+        "workspace_real": str(workspace),
+        "workspace_raw": str(workspace),
+        "runner_temp": str(tmp_path / "runner-temp"),
+        "work_root": str(tmp_path / "work-root"),
+        "install_dir": str(tmp_path / "install"),
+        "run_dir": str(tmp_path / "run"),
+        "target_rel": "fixtures/ws",
+        "experiment_base_rel": "fixtures/ws",
+        "scope": "workspace",
+        "path": "fixtures/ws",
+        "strict": True,
+        "flagmark_version": EXPECTED_VERSION,
+        "action_exit_code": 1,
+        "action_status": "findings",
+        "assurance_status": "not_run",
+        "failure_reason": None,
+        "validation": {
+            "ran": True,
+            "returncode": 1,
+            "stdout": b"",
+            "capture_overflow": False,
+        },
+        "evaluation": ("workspace", parsed_document, None),
+    }
+    summary = module._build_summary(bundle)
+    for leaked in (
+        "/home/runner",
+        "/opt/member-path",
+        "/opt/third.txt",
+        "/opt/secret.txt",
+        "/tmp/runner",
+        "/var/runner",
+        "C:\\Users",
+        "server.invalid",
+        "=C:",
+    ):
+        assert leaked not in summary, f"leaked {leaked!r} in {summary!r}"
+    assert "fixtures/ws/runs/metrics.json" in summary
+    assert "fixtures/ws/&lt;redacted-path&gt;/runs" not in summary
+    assert "fixtures/ws/<redacted-path>/runs" not in summary
+    assert "/eval/accuracy" in summary
+    assert "/metrics/test/accuracy" in summary
+    assert "/data/0/loss" in summary
+    assert summary.count("&lt;absolute-path&gt;") >= 8
+    assert "<redacted-path>" in summary
+    assert str(workspace) not in summary
+    assert str(tmp_path / "runner-temp") not in summary
+
+    error_document = {
+        "format": "rungraph-error",
+        "version": "0.1",
+        "command": "validate",
+        "error": {
+            "code": "code=/home/runner/error-code",
+            "message": "config=/home/runner/error.txt at /eval/accuracy and /data/0/loss",
+        },
+        "exit_code": 2,
+    }
+    error_bundle = {
+        **bundle,
+        "action_exit_code": 2,
+        "action_status": "error",
+        "validation": {
+            "ran": True,
+            "returncode": 2,
+            "stdout": b"",
+            "capture_overflow": False,
+        },
+        "evaluation": ("workspace-error", error_document, None),
+    }
+    error_summary = module._build_summary(error_bundle)
+    assert "/home/runner" not in error_summary
+    assert "config=&lt;absolute-path&gt; at /eval/accuracy and /data/0/loss" in error_summary
+    assert "code=&lt;absolute-path&gt;" in error_summary
+
+    failure_bundle = {
+        **bundle,
+        "action_exit_code": 2,
+        "action_status": "error",
+        "failure_reason": "config=/home/runner/failure.txt and /opt/failure.txt",
+        "validation": {
+            "ran": False,
+            "returncode": None,
+            "stdout": b"",
+            "capture_overflow": False,
+        },
+        "evaluation": (None, None, None),
+    }
+    failure_summary = module._build_summary(failure_bundle)
+    assert "/home/runner" not in failure_summary
+    assert "/opt/failure.txt" not in failure_summary
+    assert "config=&lt;absolute-path&gt; and &lt;absolute-path&gt;" in failure_summary
+
+
+def test_q09_full_summary_probe_never_touches_untrusted_paths(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_launcher_module()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    untrusted_paths = (
+        "\\\\server.invalid\\share\\x",
+        "//server.invalid/share/x",
+        "\\\\?\\C:\\secret",
+        "\\\\.\\C:\\secret",
+        "/home/runner/secret.txt",
+        "/opt/secret.txt",
+        "/tmp/runner/hint.txt",
+        "C:\\Users\\runner\\secret.txt",
+    )
+    parsed_document = {
+        "format": "rungraph-validate",
+        "version": "0.1",
+        "check_policy": {"directory_artifacts": False},
+        "baseline": None,
+        "members": [
+            {
+                "id": "member=/home/runner/member-id",
+                "path": untrusted_paths[0],
+                "schema_version": "0.1",
+                "load_error": f"load={untrusted_paths[6]} and ={untrusted_paths[7]}",
+                "counts": {"error": 1, "warning": 0},
+                "findings": [
+                    {
+                        "code": "code=/home/runner/code",
+                        "severity": "error",
+                        "message": (
+                            f"subject={untrusted_paths[4]} hint={untrusted_paths[5]} "
+                            "config=//server.invalid/share/x =C:\\Users\\runner\\secret.txt"
+                        ),
+                        "subject": f"subject={untrusted_paths[4]}",
+                        "path": untrusted_paths[2],
+                        "hint": f"hint={untrusted_paths[3]}",
+                    }
+                ],
+            }
+        ],
+        "claims": [],
+        "impact": [],
+        "exit_code": 1,
+    }
+    bundle = {
+        "workspace_real": str(workspace),
+        "workspace_raw": str(workspace),
+        "runner_temp": str(tmp_path / "runner-temp"),
+        "work_root": str(tmp_path / "work-root"),
+        "install_dir": str(tmp_path / "install"),
+        "run_dir": str(tmp_path / "run"),
+        "target_rel": "fixtures/ws",
+        "experiment_base_rel": "fixtures/ws",
+        "scope": "workspace",
+        "path": "fixtures/ws",
+        "strict": True,
+        "flagmark_version": EXPECTED_VERSION,
+        "action_exit_code": 1,
+        "action_status": "findings",
+        "assurance_status": "not_run",
+        "failure_reason": None,
+        "validation": {
+            "ran": True,
+            "returncode": 1,
+            "stdout": b"",
+            "capture_overflow": False,
+        },
+        "evaluation": ("workspace", parsed_document, None),
+    }
+    real_realpath = os.path.realpath
+    real_exists = os.path.exists
+    real_stat = os.stat
+    real_lstat = os.lstat
+    probe_calls: list[tuple[str, str]] = []
+    marker_list = (
+        *untrusted_paths,
+        "server.invalid",
+        "\\\\?\\",
+        "\\\\.\\",
+        "/home/runner",
+        "/opt/",
+        "/tmp/runner",
+        "C:\\Users",
+    )
+
+    def guard(name: str, original):
+        def wrapped(path, *args, **kwargs):
+            text = os.fspath(path) if isinstance(path, (str, bytes, os.PathLike)) else str(path)
+            if isinstance(text, bytes):
+                text = text.decode("utf-8", "replace")
+            if any(marker in text for marker in marker_list):
+                probe_calls.append((name, text))
+                raise AssertionError(f"{name} probed untrusted path {text!r}")
+            return original(path, *args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(module.os.path, "realpath", guard("realpath", real_realpath))
+    monkeypatch.setattr(module.os.path, "exists", guard("exists", real_exists))
+    monkeypatch.setattr(module.os, "stat", guard("stat", real_stat))
+    monkeypatch.setattr(module.os, "lstat", guard("lstat", real_lstat))
+    summary = module._build_summary(bundle)
+    assert probe_calls == []
+    for marker in (
+        "server.invalid",
+        "\\\\?\\",
+        "\\\\.\\",
+        "/home/runner",
+        "/opt/secret",
+        "/tmp/runner",
+        "C:\\Users",
+    ):
+        assert marker not in summary
+    assert "could not verify a complete and consistent result" not in summary
+    assert "&lt;absolute-path&gt;" in summary
+    assert "<redacted-path>" in summary
 
 
 def test_q09_validation_consistency_matrix() -> None:
@@ -1738,6 +2174,11 @@ def test_q09_validation_capture_limit_and_malformed_states(
         malformed_summary = _summary_frames(result_malformed.stdout)[0]
         assert f"- Validation CLI exit code: {exit_code}" in malformed_summary
         assert MALFORMED_JSON_REASON in malformed_summary
+        assert (
+            f"Validation exited {exit_code}, but the Action could not verify a complete and consistent result."
+            in malformed_summary
+        )
+        assert "Validation could not check the evidence" not in malformed_summary
         assert "## Findings" not in malformed_summary
         assert "## Affected claims" not in malformed_summary
         assert MALFORMED_JSON_REASON in result_malformed.stderr
@@ -1970,6 +2411,13 @@ def test_q09_docs_and_action_metadata_describe_summary_contract() -> None:
         "named prefixes",
         "JSON Pointer",
         "no clean status",
+        "safe token boundaries",
+        "device spellings",
+        "parent directory",
+        "hosted run check for relative links is still pending",
+        "missing or non-clean",
+        "fixed assurance failure reason takes precedence",
+        "Could not write the Action step summary; exit code 2.",
     ):
         assert needle in normalized, f"docs/ci-verification.md is missing {needle!r}"
     launcher_text = LAUNCHER.read_text(encoding="utf-8")

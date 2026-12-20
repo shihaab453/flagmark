@@ -277,26 +277,41 @@ GFM email, `mailto:`, `xmpp:` and `www.` autolinks do not form. Colon escaping
 blocks workflow-command `::` sequences and the tested direct `http:`,
 `https:` and `javascript:` schemes, but is not a general scheme guard; removing
 `@` blocks the email, `mailto:` and `xmpp:` forms. Absolute local and runner
-paths are redacted. Workspace and runner temporary roots are replaced with
-`<workspace>` or `<runner-temp>`, absolute finding paths outside the workspace
-with `<redacted-path>`, and named local or system prefixes, Windows drives and
-UNC spellings with `<absolute-path>`. Generic JSON Pointer locators such as
-`/eval/accuracy` and `/metrics/test/accuracy` stay readable because redaction
-uses named prefixes only.
+paths are redacted before text escaping. Workspace and runner temporary roots
+are replaced with `<workspace>` or `<runner-temp>`, absolute finding and member
+paths outside the workspace with `<redacted-path>`, and named local or system
+prefixes, Windows drives, UNC and device spellings with `<absolute-path>`.
+Redaction matches those spellings at safe token boundaries and after
+delimiters such as `=`, `:`, comma, backtick, braces, quotes and parentheses,
+so an embedded path in `config=/home/runner/secret.txt`,
+`path:/home/runner/secret.txt`, `=/opt/secret.txt` or
+`=C:\Users\runner\secret.txt` is also replaced. Redaction uses named prefixes
+and path shape only: generic slash-rooted JSON Pointer locators that do not
+start with a named local or system prefix, such as `/eval/accuracy` and
+`/metrics/test/accuracy`, stay readable, and a `/data/` token with JSON Pointer
+shape and a numeric segment such as `/data/0/loss` also stays readable.
+Redaction is applied to every untrusted summary field, including finding
+subjects, codes, member and claim IDs, labels, paths, messages, hints, load
+errors and failure text.
 
 Relative links render only when the combined workspace-relative path passes
 strict segment and character checks, resolves to an existing path inside the
 workspace and is not a symlink escape. The label is the sanitized relative path
 and the target percent-encodes each segment with only `-._~` unescaped while
-preserving `/`. Missing paths, traversal, backslashes, colons, drives, UNC
-paths, schemes, controls, absolute outside-workspace paths and symlink escapes
-are refused as links and render as sanitized plain text or `<redacted-path>`.
-No link is invented from a claim source field and no `blob/<commit-sha>` or
-remote URL is synthesized. GitHub rendered run pages may resolve relative
-hrefs against the run page URL rather than the repository tree, so Q09 requires
-a check on a hosted run before claiming relative links work there; if that
-check shows broken relative links, the documented fallback is sanitized plain
-relative path text with no link.
+preserving `/`. When the workspace target is a `rungraph.json` file, the
+relative base is its parent directory. Member paths are validated as relative
+paths before they are appended to workspace finding paths; an absolute,
+traversal or otherwise unsafe member path is not combined and renders as
+refused plain text or `<redacted-path>`. Missing paths, traversal, backslashes,
+colons, drives, UNC paths, schemes, controls, absolute outside-workspace paths
+and symlink escapes are refused as links and render as sanitized plain text or
+`<redacted-path>`. No link is invented from a claim source field and no
+`blob/<commit-sha>` or remote URL is synthesized. The hosted run check for
+relative links is still pending: GitHub rendered run pages may resolve relative
+hrefs against the run page URL rather than the repository tree, so relative
+links must not be claimed to work on GitHub run pages until that check passes.
+If the pending check shows broken relative links, the documented fallback is
+sanitized plain relative path text with no link.
 
 Bounds are `50` finding rows, `25` workspace member rows, `25` affected claim
 rows, `32768` summary UTF-8 bytes, `2097152` bytes of validation stdout capture
@@ -318,7 +333,14 @@ precedence, impact and `rungraph-error` consistency checks maps to Action error
 A CLI exit `1` whose JSON exceeds the capture limit or fails consistency
 deliberately becomes Action exit `2`; the original CLI exit stays visible and
 no findings or clean summary is claimed. The capture-limit reason is distinct
-from malformed JSON and from shape or consistency failure.
+from malformed JSON and from shape or consistency failure. Malformed,
+capture-limited or inconsistent structured output uses the incomplete and
+inconsistent Result wording for any original CLI exit, including exit `2`, so
+a malformed exit-2 document is not described only as a generic could-not-check
+result. When a failed non-gating assurance diagnostic and malformed or
+incomplete validation JSON both occur, the fixed assurance failure reason takes
+precedence in the Failure section; the Action still reports error exit `2`,
+shows the original CLI exit and makes no success claim.
 
 `GITHUB_STEP_SUMMARY` safety is checked before writing. When set, the path must
 be absolute, free of NUL and ASCII controls, have an existing parent, resolve
@@ -361,7 +383,11 @@ leading LF when the non-empty file does not end in LF or its tail cannot be
 read safely). If the override append also fails, the fixed sanitized error
 `Could not append GITHUB_OUTPUT error overrides; exit code 2.` is logged and
 the process still exits `2`. A failed override still cannot expose a clean
-status because `status` was written last. If a stdout or step-summary
+status because `status` was written last, but a partial write followed by a
+failed override append can leave `exit-code=0` in the output file with the
+`status` line missing. Consumers must rely on the `status` output and the step
+exit code, not on `exit-code` alone; a missing or non-clean `status` is never
+success. If a stdout or step-summary
 correction also fails, a fixed sanitized error is logged and exit `2` with
 error outputs or overrides remains authoritative even though an
 already-written clean summary may remain uncorrected. A clean summary is final
@@ -375,7 +401,10 @@ fixed sanitized error
 `GITHUB_OUTPUT must be an absolute path outside GITHUB_WORKSPACE; exit code 2.`,
 emits the fixed canonical error summary to stdout inside its stop-commands
 frame when writable and writes no step summary because runner path containment
-has not been checked yet. Startup `Scope`, `Path` and `Strict` are
+has not been checked yet. If `GITHUB_STEP_SUMMARY` is set on that startup
+refusal, the launcher also logs the fixed sanitized error
+`Could not write the Action step summary; exit code 2.` and still writes no
+step summary. Startup `Scope`, `Path` and `Strict` are
 `not validated` and the version is `not installed`. Input, platform, install,
 version and entry-point failures emit an error summary with `not run` and no
 clean claim. The fixed correction line is

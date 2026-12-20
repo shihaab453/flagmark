@@ -126,12 +126,16 @@ LOCAL_PREFIXES = (
     "srv",
     "data",
 )
+_PATH_TOKEN = r"[^\s'\"`(){}\[\],;<>|=]+"
 ABS_PREFIX_RE = re.compile(
-    r"(?:(?<=^)|(?<=[\s'\"(]))(?:"
-    r"[A-Za-z]:[\\/]|\\\\|"
-    r"/(?:" + "|".join(re.escape(prefix) for prefix in LOCAL_PREFIXES) + r")/"
-    r")[^\s'\")]+"
+    r"(?<![A-Za-z0-9_.~-])(?:"
+    r"[A-Za-z]:[\\/]" + _PATH_TOKEN + r"|"
+    r"\\\\" + _PATH_TOKEN + r"|"
+    r"(?<![:/])//" + _PATH_TOKEN + r"|"
+    r"/(?:" + "|".join(re.escape(prefix) for prefix in LOCAL_PREFIXES) + r")/" + _PATH_TOKEN +
+    r")"
 )
+_POINTER_SEGMENT_RE = re.compile(r"[A-Za-z0-9_~-]+\Z")
 _STDOUT_BROKEN = False
 
 
@@ -881,6 +885,24 @@ def _safe_text(value: object, limit: int) -> str:
     return result
 
 
+def _is_json_pointer_like_data_path(token: str) -> bool:
+    if not token.startswith("/data/"):
+        return False
+    segments = token[1:].split("/")
+    if len(segments) < 3:
+        return False
+    if any(_POINTER_SEGMENT_RE.fullmatch(segment) is None for segment in segments):
+        return False
+    return any(segment.isdigit() for segment in segments[1:])
+
+
+def _redact_abs_match(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if _is_json_pointer_like_data_path(token):
+        return token
+    return "<absolute-path>"
+
+
 def _redact_text(value: str, roots: list[tuple[str, str]], exact_paths: list[str]) -> str:
     text = value
     for needle, replacement in sorted(roots, key=lambda item: len(item[0]), reverse=True):
@@ -889,7 +911,7 @@ def _redact_text(value: str, roots: list[tuple[str, str]], exact_paths: list[str
     for path in sorted(set(exact_paths), key=len, reverse=True):
         if path:
             text = text.replace(path, "<redacted-path>")
-    return ABS_PREFIX_RE.sub("<absolute-path>", text)
+    return ABS_PREFIX_RE.sub(_redact_abs_match, text)
 
 
 def _is_abs_like(raw: str) -> bool:
@@ -898,6 +920,34 @@ def _is_abs_like(raw: str) -> bool:
         or bool(re.match(r"^[A-Za-z]:", raw))
         or raw.startswith("//")
     )
+
+
+def _is_unc_or_device_path(raw: str) -> bool:
+    return len(raw) >= 2 and raw[0] in "/\\" and raw[1] in "/\\"
+
+
+def _lexically_inside(path: str, root: str) -> bool:
+    try:
+        normalized_path = os.path.normcase(os.path.normpath(path))
+        normalized_root = os.path.normcase(os.path.normpath(root))
+        return os.path.commonpath([normalized_path, normalized_root]) == normalized_root
+    except (OSError, ValueError):
+        return False
+
+
+def _safe_relative_member(raw: object) -> str:
+    if not isinstance(raw, str) or not raw:
+        return ""
+    if _is_abs_like(raw) or any(not ch.isprintable() for ch in raw):
+        return ""
+    if "\\" in raw or ":" in raw:
+        return ""
+    if raw == ".":
+        return ""
+    segments = raw.split("/")
+    if any(segment in ("", ".", "..") for segment in segments):
+        return ""
+    return raw
 
 
 def _encode_segment(segment: str) -> str:
@@ -917,6 +967,7 @@ def _render_path(
     exact_paths: list[str],
     base_rel: str = "",
     member_rel: str = "",
+    roots: list[tuple[str, str]] | None = None,
 ) -> str:
     if raw is None:
         return "none"
@@ -924,32 +975,40 @@ def _render_path(
         raw = str(raw)
     if not raw:
         return "<redacted-path>"
+    if any(not ch.isprintable() for ch in raw):
+        return "<redacted-path>"
     if _is_abs_like(raw):
-        rel: str | None = None
-        try:
-            if _inside(raw, workspace_real):
-                candidate_rel = os.path.relpath(os.path.realpath(raw), workspace_real)
-                posix = candidate_rel.replace(os.sep, "/")
-                if (
-                    not _is_abs_like(posix)
-                    and ".." not in posix.split("/")
-                    and not any(not ch.isprintable() for ch in posix)
-                ):
-                    rel = posix
-            else:
-                exact_paths.append(raw)
-        except (OSError, ValueError):
+        if _is_unc_or_device_path(raw):
             exact_paths.append(raw)
+            return "<redacted-path>"
+        rel: str | None = None
+        if _lexically_inside(raw, workspace_real):
+            try:
+                resolved = os.path.realpath(raw)
+                if _lexically_inside(resolved, workspace_real):
+                    candidate_rel = os.path.relpath(resolved, workspace_real)
+                    posix = candidate_rel.replace(os.sep, "/")
+                    if (
+                        not _is_abs_like(posix)
+                        and ".." not in posix.split("/")
+                        and not any(not ch.isprintable() for ch in posix)
+                    ):
+                        rel = posix
+            except (OSError, ValueError):
+                pass
         if rel is None:
+            exact_paths.append(raw)
             return "<redacted-path>"
     else:
-        if any(not ch.isprintable() for ch in raw):
-            return "<redacted-path>"
         parts = [part for part in (base_rel, member_rel, raw) if part]
         rel = "/".join(parts)
+        if any(not ch.isprintable() for ch in rel):
+            return "<redacted-path>"
+    redacted_rel = _redact_text(rel, roots or [], exact_paths)
     segments = rel.split("/")
     link_ok = (
         bool(rel)
+        and redacted_rel == rel
         and not rel.startswith("/")
         and "\\" not in rel
         and ":" not in rel
@@ -958,8 +1017,8 @@ def _render_path(
         and not any(not ch.isprintable() for ch in rel)
     )
     if not link_ok:
-        if rel and not any(not ch.isprintable() for ch in rel):
-            return _safe_text(rel, MAX_PATH)
+        if redacted_rel and not any(not ch.isprintable() for ch in redacted_rel):
+            return _safe_text(redacted_rel, MAX_PATH)
         return "<redacted-path>"
     display = _safe_text(rel, MAX_PATH)
     candidate = os.path.join(workspace_real, *segments)
@@ -1349,8 +1408,8 @@ def _build_summary(bundle: dict) -> str:
     scope = bundle.get("scope")
     path_input = bundle.get("path")
     target_rel = bundle.get("target_rel", "")
-    if scope == "experiment" and isinstance(bundle.get("experiment_base_rel"), str):
-        base_rel = bundle["experiment_base_rel"]
+    if isinstance(bundle.get("experiment_base_rel"), str):
+        base_rel = bundle["experiment_base_rel"].strip("/")
     elif isinstance(target_rel, str):
         base_rel = target_rel.strip("/")
     else:
@@ -1377,17 +1436,19 @@ def _build_summary(bundle: dict) -> str:
             validation,
         )
 
-    if parsed_kind == "experiment" and parsed is not None:
-        for finding in parsed["findings"]:
-            finding_path = finding.get("path")
-            if isinstance(finding_path, str) and _is_abs_like(finding_path):
-                exact_paths.append(finding_path)
-    elif parsed_kind == "workspace" and parsed is not None:
-        for member in parsed["members"]:
-            for finding in member["findings"]:
-                finding_path = finding.get("path")
-                if isinstance(finding_path, str) and _is_abs_like(finding_path):
-                    exact_paths.append(finding_path)
+    if parsed_kind in ("experiment", "workspace") and parsed is not None:
+        path_candidates: list[object] = []
+        if parsed_kind == "experiment":
+            for finding in parsed["findings"]:
+                path_candidates.append(finding.get("path"))
+        else:
+            for member in parsed["members"]:
+                path_candidates.append(member.get("path"))
+                for finding in member["findings"]:
+                    path_candidates.append(finding.get("path"))
+        for candidate_path in path_candidates:
+            if isinstance(candidate_path, str) and _is_abs_like(candidate_path):
+                exact_paths.append(candidate_path)
 
     header: list[str] = ["# FlagMark verification summary", ""]
     header.append(
@@ -1402,7 +1463,9 @@ def _build_summary(bundle: dict) -> str:
     else:
         header.append("- Scope: not validated")
     if isinstance(path_input, str) and path_input:
-        header.append(f"- Path: {_safe_text(path_input, MAX_PATH)}")
+        header.append(
+            f"- Path: {_safe_text(_redact_text(path_input, roots, exact_paths), MAX_PATH)}"
+        )
     else:
         header.append("- Path: not validated")
     if isinstance(strict, bool):
@@ -1410,7 +1473,10 @@ def _build_summary(bundle: dict) -> str:
     else:
         header.append("- Strict: not validated")
     if version:
-        header.append(f"- FlagMark version: {_safe_text(version, MAX_METADATA_LENGTH)}")
+        header.append(
+            f"- FlagMark version: "
+            f"{_safe_text(_redact_text(version, roots, exact_paths), MAX_METADATA_LENGTH)}"
+        )
     else:
         header.append("- FlagMark version: not installed")
     assurance_labels = {
@@ -1454,15 +1520,15 @@ def _build_summary(bundle: dict) -> str:
                 "Validation exited 0, but the non-gating assurance diagnostic failed. The Action reports error "
                 "(exit 2) and does not claim success. Scientific validity: not evaluated."
             )
-        elif valid_returncode == 2:
-            header.append(
-                "Validation could not check the evidence (exit 2). This is a could-not-check result, not a clean "
-                "result. Scientific validity: not evaluated."
-            )
         elif parse_error is not None:
             header.append(
                 f"Validation exited {returncode_label}, but the Action could not verify a complete and consistent result. "
                 "The Action reports error (exit 2) and does not claim success. Scientific validity: not evaluated."
+            )
+        elif valid_returncode == 2:
+            header.append(
+                "Validation could not check the evidence (exit 2). This is a could-not-check result, not a clean "
+                "result. Scientific validity: not evaluated."
             )
         else:
             header.append(
@@ -1472,7 +1538,7 @@ def _build_summary(bundle: dict) -> str:
 
     if parsed_kind == "workspace-error" and parsed is not None:
         error = parsed["error"]
-        code = _safe_text(error["code"], MAX_CODE)
+        code = _safe_text(_redact_text(error["code"], roots, exact_paths), MAX_CODE)
         message = _safe_text(
             _redact_text(error["message"], roots, exact_paths), MAX_MESSAGE
         )
@@ -1483,7 +1549,14 @@ def _build_summary(bundle: dict) -> str:
         )
         header.extend(["## Failure", "", reason, ""])
     elif parse_error is not None and outcome_status == "error" and parsed_kind is None:
-        header.extend(["## Failure", "", _safe_text(parse_error, MAX_MESSAGE), ""])
+        header.extend(
+            [
+                "## Failure",
+                "",
+                _safe_text(_redact_text(parse_error, roots, exact_paths), MAX_MESSAGE),
+                "",
+            ]
+        )
 
     member_lines: list[str] = []
     total_members = 0
@@ -1496,9 +1569,11 @@ def _build_summary(bundle: dict) -> str:
             "| --- | --- | --- | --- | --- |",
         ]
         for member in shown_members_for_lines:
-            member_id = _safe_text(member["id"], MAX_ID)
+            member_id = _safe_text(
+                _redact_text(member["id"], roots, exact_paths), MAX_ID
+            )
             member_path = _render_path(
-                member["path"], workspace_real, exact_paths, base_rel
+                member["path"], workspace_real, exact_paths, base_rel, roots=roots
             )
             errors = member["counts"]["error"]
             warnings = member["counts"]["warning"]
@@ -1522,8 +1597,9 @@ def _build_summary(bundle: dict) -> str:
                 rows.append(("", "", finding))
         else:
             for member in parsed["members"]:
+                member_rel = _safe_relative_member(member["path"])
                 for finding in member["findings"]:
-                    rows.append((member["id"], member["path"], finding))
+                    rows.append((member["id"], member_rel, finding))
         total_findings = len(rows)
         shown_rows = rows[:MAX_FINDING_ROWS]
         if shown_rows:
@@ -1537,17 +1613,26 @@ def _build_summary(bundle: dict) -> str:
                     "| Member | Severity | Code | Subject | Path | Message | Hint |",
                     "| --- | --- | --- | --- | --- | --- | --- |",
                 ]
-            for member_id, member_path, finding in shown_rows:
+            for member_id, member_rel, finding in shown_rows:
                 severity = finding["severity"]
-                code = _safe_text(finding["code"], MAX_CODE)
+                code = _safe_text(
+                    _redact_text(finding["code"], roots, exact_paths), MAX_CODE
+                )
                 subject = finding.get("subject")
-                subject_text = "none" if subject is None else _safe_text(subject, MAX_SUBJECT)
+                subject_text = (
+                    "none"
+                    if subject is None
+                    else _safe_text(
+                        _redact_text(subject, roots, exact_paths), MAX_SUBJECT
+                    )
+                )
                 path_text = _render_path(
                     finding.get("path"),
                     workspace_real,
                     exact_paths,
                     base_rel,
-                    member_path if parsed_kind == "workspace" else "",
+                    member_rel if parsed_kind == "workspace" else "",
+                    roots=roots,
                 )
                 message_text = _safe_text(
                     _redact_text(finding["message"], roots, exact_paths), MAX_MESSAGE
@@ -1563,8 +1648,11 @@ def _build_summary(bundle: dict) -> str:
                         f"| {severity} | {code} | {subject_text} | {path_text} | {message_text} | {hint_text} |"
                     )
                 else:
+                    member_text = _safe_text(
+                        _redact_text(member_id, roots, exact_paths), MAX_ID
+                    )
                     finding_lines.append(
-                        f"| {_safe_text(member_id, MAX_ID)} | {severity} | {code} | {subject_text} | "
+                        f"| {member_text} | {severity} | {code} | {subject_text} | "
                         f"{path_text} | {message_text} | {hint_text} |"
                     )
         else:
@@ -1582,7 +1670,9 @@ def _build_summary(bundle: dict) -> str:
                 if subject in seen_claims:
                     continue
                 seen_claims.add(subject)
-                claim_lines.append(f"- {_safe_text(subject, MAX_ID)}: at-risk")
+                claim_lines.append(
+                    f"- {_safe_text(_redact_text(subject, roots, exact_paths), MAX_ID)}: at-risk"
+                )
         else:
             for claim in parsed["claims"]:
                 labels = claim["labels"]
@@ -1590,16 +1680,20 @@ def _build_summary(bundle: dict) -> str:
                 if label == "supported":
                     continue
                 label_text = ", ".join(
-                    _safe_text(item, MAX_LABEL) for item in labels
-                ) or _safe_text(label, MAX_LABEL)
+                    _safe_text(_redact_text(item, roots, exact_paths), MAX_LABEL)
+                    for item in labels
+                ) or _safe_text(
+                    _redact_text(label, roots, exact_paths), MAX_LABEL
+                )
                 member = claim.get("member")
                 where = (
                     "workspace"
                     if member is None
-                    else f"member {_safe_text(member, MAX_ID)}"
+                    else f"member {_safe_text(_redact_text(member, roots, exact_paths), MAX_ID)}"
                 )
                 claim_lines.append(
-                    f"- {_safe_text(claim['id'], MAX_ID)} ({where}): {label_text}"
+                    f"- {_safe_text(_redact_text(claim['id'], roots, exact_paths), MAX_ID)} "
+                    f"({where}): {label_text}"
                 )
         total_claims = len(claim_lines)
         claim_lines = claim_lines[:MAX_CLAIM_ROWS]
@@ -1891,7 +1985,9 @@ def _experiment_base_rel(target: str, workspace_real: str) -> tuple[str, str]:
         target_rel = ""
     if target_rel in (".", ""):
         target_rel = ""
-    if os.path.isdir(target):
+    basename = os.path.basename(target_rel)
+    looks_like_manifest = basename in {"runevidence.json", "rungraph.json"}
+    if os.path.isdir(target) or (not os.path.isfile(target) and not looks_like_manifest):
         base_rel = target_rel
     else:
         base_rel = os.path.dirname(target_rel).replace(os.sep, "/")
@@ -2092,6 +2188,8 @@ def main() -> int:
     output_path = _output_path()
     if output_path is None:
         _log_error(STARTUP_OUTPUT_ERROR)
+        if os.environ.get("GITHUB_STEP_SUMMARY", ""):
+            _log_error(STEP_SUMMARY_ERROR)
         state["failure_reason"] = STARTUP_OUTPUT_ERROR
         outcome = Outcome(2, "error", "")
         summary = _summary_for_state(state, outcome)
