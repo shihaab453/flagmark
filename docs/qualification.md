@@ -1,9 +1,15 @@
 # RunGraph qualification record
 
-This page records the evidence behind the statuses in
-[docs/product-completion.md](product-completion.md). It is an engineering record, not a
-release announcement. RunGraph remains an alpha: nothing here is published to a package
-index, tagged or version-bumped.
+This page records the engineering evidence behind the statuses in
+[docs/product-completion.md](product-completion.md). It is not a release announcement.
+The completion contract was qualified before any release: when this record was first
+written, nothing was tagged or published to a package index, and that historical completion
+scope is preserved here. Release state is separate. FlagMark remains an alpha: FlagMark
+`0.2.0a2` is currently a public GitHub prerelease, and eight distributions (`flagmark` plus
+the seven `flagmark-*` adapters) are published on PyPI at `0.2.0a2`. See the
+[0.2.0a2 release notes](release-notes-0.2.0a2.md) and the [README](../README.md) for
+installation. Frozen schemas 0.1 through 0.11 and the limits below are unchanged by that
+release.
 
 ## Capability status
 
@@ -28,7 +34,7 @@ platform bounds, F3 and B6, listed under Limitations.
 | D0–D6 workspace composition | COMPLETE | `rungraph` CLI; workspace tests, examples, `stats`, `runs` |
 | E1 every route documented | COMPLETE | [docs/cli-reference.md](cli-reference.md); docs-contract route test |
 | E2 TensorBoard, W&B and workspace examples | COMPLETE | `examples/tensorboard-scalars`, `examples/wandb-summary`, `examples/workspace-study` |
-| E3 packaging and fresh install | COMPLETE | packaging advisory + `wheel-smoke` job |
+| E3 packaging and fresh install | COMPLETE | `packaging (advisory)` + `wheel smoke (advisory)` job |
 | E4 platform behaviour stated | COMPLETE | [docs/limits-and-platform.md](limits-and-platform.md) Platform behaviour |
 | E5 machine-readable output documented | COMPLETE | [docs/limits-and-platform.md](limits-and-platform.md) Machine-readable output |
 | E6 end-to-end acceptance | COMPLETE | `tests/test_e2e_qualification.py` |
@@ -113,10 +119,16 @@ these gaps.
   `docs/scale-measurement.md` records the method,
   its Linux-only limit and the budgets (F4 acceptance: `docs/product-completion.md:129`). The
   vectors run in the separate advisory `scale memory` job, not in the default suite.
-- **Monorepo CI**: Ubuntu and Windows × Python 3.10 and 3.14, plus minimum dependencies on
-  3.10; the packaging advisory and the install-and-run wheel smoke run on every pull request.
-- **Wheel smoke**: all eight wheels build, install into a clean venv, and run
-  `runevidence init/validate` and `rungraph discover/init/validate`.
+- **Monorepo CI**: the six required `pytest` contexts cover Ubuntu and Windows on Python
+  3.10 and 3.14 with the newest dependencies, and Ubuntu and Windows on Python 3.10 with
+  the pinned minimum dependencies. An additional, non-required macOS matrix entry runs
+  Python 3.12 with the newest dependencies. The workflow also runs Ubuntu-only jobs
+  outside those six required contexts: scale memory (advisory), packaging (advisory), wheel
+  smoke (advisory), durability mutations (not a required ruleset context), and
+  pull-request-only mutation proofs (advisory) and public text (advisory).
+- **Wheel smoke (advisory)**: all eight wheels build, install into a clean venv, and the
+  installed `runevidence`, `rungraph` and `flagmark` console scripts run init, validate,
+  discovery, a Sacred/Lightning workspace lifecycle and workspace compare.
 - **TensorBoard byte refresh, phase 1**: `rehash --refresh-locators` verifies every
   recorded schema-0.5 to 0.11 scalar locator from one protected snapshot with the
   schema-keyed scanner `validate` uses, updates only artifact digest/size,
@@ -302,7 +314,7 @@ cycles, over-cap readers, malformed hooks, stale documents, refused writes and e
 | 4. Guarantees fail when broken | 12 mutation probes for RE-10/ML-1; negative-path suites; the false-clean probe above |
 | 5. Known correctness problems resolved or bounded | RE-10 and ML-1 fixed; F3 and directory artifacts bounded as stated |
 | 6. Realistic multi-run, multi-tool experiment with corruption and propagation | `examples/dogfood-sklearn` (two real models), `examples/dogfood-mlp-sweep` (three-job Hydra sweep with two claims), `examples/workspace-study` (composition); the end-to-end harness corrupts a value and follows the claim-at-risk propagation |
-| 7. Clean install, packaging and platform matrix | `wheel-smoke` (clean venv, eight wheels, both console scripts); seven CI jobs on Ubuntu, Windows and macOS, Python 3.10/3.12/3.14, minimum dependencies on 3.10 |
+| 7. Clean install, packaging and platform matrix | `wheel smoke (advisory)` (clean venv, eight wheels, installed console scripts); six required `pytest` matrix jobs on Ubuntu and Windows, Python 3.10/3.14 with latest and minimum dependencies, plus the additional non-required macOS Python 3.12 matrix entry |
 | 8. Evidence recorded and reproducible | this page, the exact commands below, and the full suite counts |
 | 9. Limitations distinguished | the Limitations section, the platform section in [docs/limits-and-platform.md](limits-and-platform.md), and the experimental comparability verdict |
 | 10. No blocker contradicts the statuses | no unresolved blocker is recorded; the false-clean probe is closed |
@@ -327,10 +339,22 @@ cycles, over-cap readers, malformed hooks, stale documents, refused writes and e
 - **Accepted changes**: `rehash` records the new bytes and value; it does not re-adjudicate
   whether a claim's wording is still true. `supported` remains an evidence state, not a truth
   judgement.
-- **Release**: no tag, version bump or package-index publication. Installation is from the
-  repository or a locally built wheel.
+- **Release**: the completion contract was written before publication, and its historical
+  statement that no tag, version bump or package-index publication was part of the contract
+  remains true of that contract. Current release state is separate: FlagMark `0.2.0a2` is a
+  public GitHub prerelease, with eight distributions (`flagmark` and the seven
+  `flagmark-*` adapters) published on PyPI at that version. Install the published core with
+  `pip install "flagmark==0.2.0a2"`, optionally adding any `flagmark-<tool>==0.2.0a2`
+  adapter; installing from a repository checkout or a locally built wheel remains supported.
+  The release does not remove the platform, comparability, writer or other limitations listed
+  above, and frozen schemas 0.1 through 0.11 are unchanged.
 
 ## Reproducing the baseline
+
+The commands below reproduce the qualification suite from a source checkout with every
+adapter installed editable. To use the published release instead, install the pinned
+`flagmark==0.2.0a2` and optional `flagmark-*==0.2.0a2` packages from PyPI as described in the
+[README](../README.md).
 
 ```bash
 python -m venv .venv && source .venv/bin/activate

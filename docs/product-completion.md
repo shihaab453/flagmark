@@ -4,6 +4,13 @@ Status: **living document, first issue 2026-11-16.** This is the authoritative r
 "complete" means for the primary RunGraph product, what is implemented today, and what
 evidence is required before a capability is called done. It records engineering facts only.
 
+This contract records completion scope and historical provenance; it was first issued before
+the FlagMark alpha releases and does not itself record publication state. FlagMark `0.2.0a2`
+is a public GitHub prerelease, with eight distributions (`flagmark` plus the seven
+`flagmark-*` adapters) published on PyPI at `0.2.0a2`; see the
+[0.2.0a2 release notes](release-notes-0.2.0a2.md). That release does not alter the statuses,
+frozen schemas 0.1 through 0.11 or limits recorded in this contract.
+
 The repository ships **RunEvidence** as the evidence-verification layer and grows it into
 **RunGraph**, the offline-first ML experiment evidence, provenance and analysis product.
 RunEvidence being feature-rich does not make RunGraph complete: the product is complete only
@@ -119,8 +126,8 @@ committed examples and the scripted lifecycles in `tests/test_e2e_qualification.
 | --- | --- | --- | --- | --- |
 | E1 | Discoverability for every public route | COMPLETE | every route appears in the README reference with purpose, inputs, outputs, exit codes and experimental status; a docs-contract test enforces it | every route is named in the README reference; `test_docs_contract.py::test_readme_names_every_public_cli_route`, `::test_readme_names_every_workspace_route` |
 | E2 | Examples covering every adapter and the composition layer | COMPLETE | each adapter and each product workflow has a runnable example, and a test keeps it clean | `examples/tensorboard-scalars`, `examples/workspace-study`; `tests/test_examples.py` |
-| E3 | Packaging | COMPLETE | distributions build, contents and metadata are checked, and entry points resolve; a fresh-install run of the CLI and adapters is part of E6 | packaging advisory plus `wheel-smoke` (clean venv, installed wheels, both console scripts) |
-| E4 | Declared platform behaviour | COMPLETE | every platform-specific guarantee and its exclusion is stated; Windows CI stays green | README Platform behaviour; Windows/Ubuntu CI |
+| E3 | Packaging | COMPLETE | distributions build, contents and metadata are checked, and entry points resolve; a fresh-install run of the CLI and adapters is part of E6 | `packaging (advisory)` plus `wheel smoke (advisory)` (clean venv, eight installed wheels, installed `runevidence`, `rungraph` and `flagmark` console scripts) |
+| E4 | Declared platform behaviour | COMPLETE | every platform-specific guarantee and its exclusion is stated; Windows CI stays green | README Platform behaviour; required Ubuntu/Windows CI contexts plus the additional macOS Python 3.12 matrix entry |
 | E5 | Machine-readable output | COMPLETE | every analysis route that offers JSON documents the envelope and keeps it stable; the sole text-only analysis mode, `comparability --preflight`, stays text-only by its frozen contract and must not gain JSON; write and diagnostic commands state whether they have a machine-readable form | README Machine-readable output; every route that emits JSON documents its envelope (`graph` through `--format`, `impact` always JSON); preflight stays text-only |
 | E6 | End-to-end acceptance harness | COMPLETE | a scripted, reproducible scenario exercises record → verify → analyse → compare → change → propagate → accept → revalidate → fresh install, with recorded commands, exit codes and expected versus observed results, plus negative paths; one lifecycle composes Sacred and Lightning members, and the wheel smoke repeats a multi-adapter workspace from installed wheels | `tests/test_e2e_qualification.py` (including the multi-adapter lifecycle) plus the per-slice clean-clone wheel smokes |
 | F1 | MLflow summary freshness (RE-10) | COMPLETE | accepting changed MLflow bytes must not leave a recorded summary silently stale: on schema 0.1/0.2, `validate` verifies the summary against the file and `rehash` refreshes it, including repairing a stale summary with an unchanged digest; absent/ambiguous adapters, volatile files and unreadable histories warn instead of passing | `tests/test_mlflow_summary_verification.py`, `tests/test_mlflow_end_to_end.py`, full suite |
@@ -286,4 +293,9 @@ These are the workflows acceptance tests must exercise together.
 No experiment tracker, dashboard, web UI or server. No training, job launching, GPU use or
 network access. No model-weight loading or execution. No claim that structural consistency
 establishes scientific truth. Publication, tagging and version bumps are outside this
-contract. No change to a frozen, pinned schema's meaning.
+contract; that was the contract's scope when it was written before the alpha releases, not a
+current statement that nothing is published. Current release state is FlagMark `0.2.0a2`, a
+public GitHub prerelease with eight distributions (`flagmark` plus the seven `flagmark-*`
+adapters) published on PyPI at `0.2.0a2`; see the
+[0.2.0a2 release notes](release-notes-0.2.0a2.md). No change to a frozen, pinned schema's
+meaning.
