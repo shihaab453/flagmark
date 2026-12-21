@@ -931,17 +931,6 @@ def _safe_relative_member(raw: object) -> str:
     return raw
 
 
-def _encode_segment(segment: str) -> str:
-    out: list[str] = []
-    for ch in segment:
-        if ch.isascii() and (ch.isalnum() or ch in "-._~"):
-            out.append(ch)
-        else:
-            for byte in ch.encode("utf-8"):
-                out.append("%%%02X" % byte)
-    return "".join(out)
-
-
 def _render_path(
     raw: object,
     workspace_real: str,
@@ -950,6 +939,12 @@ def _render_path(
     member_rel: str = "",
     roots: list[tuple[str, str]] | None = None,
 ) -> str:
+    """Render a member or finding path as sanitized plain relative text.
+
+    GitHub-hosted run pages resolve relative Markdown hrefs against the run URL,
+    so workspace-relative paths are deliberately rendered without a link. They
+    still pass the same segment, character, containment and redaction checks.
+    """
     if raw is None:
         return "none"
     if not isinstance(raw, str):
@@ -987,7 +982,7 @@ def _render_path(
             return "<redacted-path>"
     redacted_rel = _redact_text(rel, roots or [], exact_paths)
     segments = rel.split("/")
-    link_ok = (
+    plain_ok = (
         bool(rel)
         and redacted_rel == rel
         and not rel.startswith("/")
@@ -997,20 +992,11 @@ def _render_path(
         and not any(seg in ("", ".", "..") for seg in segments)
         and not any(not ch.isprintable() for ch in rel)
     )
-    if not link_ok:
+    if not plain_ok:
         if redacted_rel and not any(not ch.isprintable() for ch in redacted_rel):
             return _safe_text(redacted_rel, MAX_PATH)
         return "<redacted-path>"
-    display = _safe_text(rel, MAX_PATH)
-    candidate = os.path.join(workspace_real, *segments)
-    try:
-        exists = os.path.exists(candidate) and _inside(candidate, workspace_real)
-    except OSError:
-        exists = False
-    if not exists:
-        return display
-    target = "/".join(_encode_segment(segment) for segment in segments)
-    return f"[{display}]({target})"
+    return _safe_text(rel, MAX_PATH)
 
 
 def _valid_finding_shape(

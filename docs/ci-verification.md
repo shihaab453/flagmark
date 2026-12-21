@@ -302,24 +302,29 @@ Redaction is applied to every untrusted summary field, including finding
 subjects, codes, member and claim IDs, labels, paths, messages, hints, load
 errors and failure text.
 
-Relative links render only when the combined workspace-relative path passes
-strict segment and character checks, resolves to an existing path inside the
-workspace and is not a symlink escape. The label is the sanitized relative path
-and the target percent-encodes each segment with only `-._~` unescaped while
-preserving `/`. When the workspace target is a `rungraph.json` file, the
+Finding, claim and member path fields render as sanitized plain
+workspace-relative text with no Markdown link in every case. The combined
+workspace-relative path must pass strict segment and character checks before
+it is displayed, and no filesystem existence or symlink probe is performed for
+relative paths. When the workspace target is a `rungraph.json` file, the
 relative base is its parent directory. Member paths are validated as relative
 paths before they are appended to workspace finding paths; an absolute,
 traversal or otherwise unsafe member path is not combined and renders as
-refused plain text or `<redacted-path>`. Missing paths, traversal, backslashes,
-colons, drives, UNC paths, schemes, controls, absolute outside-workspace paths
-and symlink escapes are refused as links and render as sanitized plain text or
-`<redacted-path>`. No link is invented from a claim source field and no
-`blob/<commit-sha>` or remote URL is synthesized. The hosted run check for
-relative links is still pending: GitHub rendered run pages may resolve relative
-hrefs against the run page URL rather than the repository tree, so relative
-links must not be claimed to work on GitHub run pages until that check passes.
-If the pending check shows broken relative links, the documented fallback is
-sanitized plain relative path text with no link.
+refused plain text or `<redacted-path>`. Traversal, backslashes, colons,
+drives, UNC paths, schemes, controls, absolute outside-workspace paths and
+symlink escapes render as sanitized plain text or `<redacted-path>`, never as
+links. No link is invented from a claim source field and no `blob/<commit-sha>`
+or remote URL is synthesized. A hosted consumer verification run recorded at
+https://github.com/shihaab453/flagmark-action-consumer-20261221/actions/runs/50819436250
+emitted `[fixtures/findings-experiment/runs/tuned/metrics.json](fixtures/findings-experiment/runs/tuned/metrics.json)`;
+GitHub-hosted run pages resolved that relative href against the job URL as
+`/actions/runs/.../job/fixtures/findings-experiment/runs/tuned/metrics.json`
+and returned 404, and repository-root resolution also returned 404. GitHub
+resolves relative Markdown hrefs against the run URL rather than the
+repository tree, so the summary always emits sanitized plain relative path
+text for finding, claim and member paths instead of relative Markdown links.
+This verification covers the hosted consumer run summary link behavior only;
+hosted Windows Action execution remains unverified as stated below.
 
 Bounds are `50` finding rows, `25` workspace member rows, `25` affected claim
 rows, `32768` summary UTF-8 bytes, `2097152` bytes of validation stdout capture

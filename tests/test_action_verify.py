@@ -997,6 +997,9 @@ def test_docs_describe_the_action_contract_and_limitations() -> None:
         "last-value-wins",
         "mid-line",
         "hosted run",
+        "hosted consumer verification",
+        "sanitized plain relative path text",
+        "no Markdown link",
         "Could not write the Action step summary; exit code 2.",
         "Validation output was not complete JSON.",
     )
