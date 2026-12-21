@@ -96,6 +96,105 @@ overridden, and a plugin that fails to import is skipped rather than
 breaking the CLI. The legacy `runevidence` commands remain supported with the
 same routes and arguments.
 
+## Diagnosing adapter discovery
+
+The default `adapters` listing only shows adapters that imported successfully,
+so an installed plugin that failed to import looks the same as one that was
+never installed. The opt-in diagnostic reports installed entry points that are
+missing from the listing:
+
+```bash
+flagmark experiment adapters --diagnose [--json] [--adapter NAME]
+runevidence adapters --diagnose [--json] [--adapter NAME]
+```
+
+Diagnosis is read-only and opt-in. Default `adapters` and `adapters --json`
+keep their exact output, exit codes and code path, and diagnosis is imported
+only by the diagnostic branch. It enumerates the interpreter's installed
+`runevidence.adapters` entry points, imports each one that the normal registry
+would attempt, and prints fixed text or one `runevidence-adapters-diagnosis-v1`
+JSON document. It never auto-installs, uninstalls, resolves dependencies,
+uses the network, takes a lock, writes a file or calls adapter methods such as
+`discover`, `extract`, `claims_summary`, `read_summary` or `_tag_inventory`.
+Exit `0` means every reported row is healthy. Exit `1` means at least one row
+has a problem status, or `--adapter NAME` reported `absent`. Exit `2` means the
+diagnosis could not run: `--adapter` without `--diagnose`
+(`diagnose-required`), an unsafe requested name (`invalid-adapter-name`), entry
+point enumeration failed (`entry-point-enumeration-failed`), or more than 256
+entry points are installed (`too-many-entry-points`, counted before
+`--adapter` filtering and before any plugin import). `diagnose-required` is
+checked before requested-name validation, so an unsafe `--adapter` value
+without `--diagnose` reports `diagnose-required`, not `invalid-adapter-name`.
+The JSON error document uses the same format string and `error` code with
+`exit_code: 2`; without `--json` the fixed single-line error goes to standard
+error.
+
+Statuses and fixed next-step guidance:
+
+| Status | Meaning | Fixed next step |
+| --- | --- | --- |
+| `healthy` | Built-in present, or entry point imported and resolved to an `Adapter` subclass. | None needed. This is not a claim of platform support or that any adapter method works. |
+| `missing-dependency` | Installed entry point raised `ModuleNotFoundError` during import. This is a best-effort guess: it can also mean the plugin's own module or a submodule is missing. | Reinstall the exact-pinned adapter package and its dependencies in this Python environment; do not rely on `--no-deps`. |
+| `import-failed` | Installed entry point raised another `Exception` or `SystemExit` during import. | Reinstall the exact-pinned adapter package in this Python environment and check its Python version compatibility; inspect the package only as trusted local code. |
+| `malformed-entry-point` | Entry point value does not match the standard library `EntryPoint.pattern`, or required shape attributes are missing or raise. | Reinstall the adapter package from its wheel, or its author should correct the entry point declaration. |
+| `invalid-adapter` | Entry point imported, but resolved to a non-class, a class not subclassing `runevidence.adapters.Adapter`, or the class check raised. | Install an adapter version compatible with this FlagMark; the package must point at an `Adapter` subclass. |
+| `built-in-conflict` | Installed entry point uses a built-in name (`generic`) and is ignored. | Rename or remove the conflicting plugin entry point; built-in names always win. |
+| `duplicate-name` | Another entry point with the same raw name loaded successfully earlier and is active. One row is kept per entry point. Test fixtures for this state need two installed distributions with distinct normalized distribution names that both declare the same adapter entry point name, because `importlib.metadata` keeps at most one distribution per normalized name. | Uninstall one of the conflicting distributions so one provider remains. |
+| `absent` | Only with `--adapter NAME`: no built-in or installed entry point has that name. | Check the spelling, install the exact-pinned adapter package in the same interpreter, or choose another installed adapter. |
+
+Output is built from closed status values and bounded safe labels:
+`[A-Za-z0-9][A-Za-z0-9._-]{0,79}` for adapter and distribution names and
+`[A-Za-z0-9][A-Za-z0-9._+!-]{0,39}` for versions. It never prints an exception
+message, class name, traceback, raw entry point value, module path, interpreter
+path, environment value or raw `--adapter` input, and there is no raw detail
+or verbose mode. Metadata access is guarded per record: a missing `ep.dist`,
+a missing attribute, a non-string or a raising property becomes null without
+changing the load status. An unsafe entry point name is display-only: it is
+still loaded and classified exactly as the normal registry would classify it,
+with JSON `name` null and text `<invalid-name>`, and it still counts for
+duplicate detection. Because `--adapter NAME` must itself be a safe name, an
+unsafe raw entry point name cannot be queried with `--adapter`; that request is
+refused as `invalid-adapter-name`. Built-in conflicts and duplicates follow
+the registry order, and only a successful valid load reserves a raw name, so a
+failed or invalid earlier entry lets a later same-name entry be attempted.
+Records sort in codepoint order by safe name (null names last), then kind,
+status, distribution and version. `--adapter` includes the built-in record
+only for a built-in name and reports one `absent` row when nothing matches.
+
+Diagnosis imports plugin modules, so it is the same execution boundary as
+normal discovery and is not a sandbox, signature check or package provenance
+check: an installed plugin runs with the user's process permissions and can
+read, write, spawn processes or use the network during import. Only install
+trusted adapter distributions. During each `ep.load()` call only, Python-level
+`sys.stdout` and `sys.stderr` are redirected to bounded discard streams that
+retain no captured text and are restored in a `finally` block, including when
+load raises `Exception`, `SystemExit` or a propagated `BaseException`. That
+prevents ordinary prints and warnings during import from corrupting the JSON
+or text envelope. The following remain accepted residual limits and are not
+suppressed: output after load such as `atexit` handlers, background threads,
+object finalizers or class checks during the subclass check; tracebacks
+printed after restoration for a propagated `KeyboardInterrupt` or custom
+`BaseException`; direct writes to file descriptors 1 or 2, native extension
+output, or saved stream references such as `sys.__stdout__` or
+`sys.__stderr__`; and `os._exit()`. The discard stream exposes `encoding`,
+`isatty()` false and a `fileno()` pointing at the platform null device.
+Diagnosis catches `SystemExit` during `ep.load()` as `import-failed` and
+continues to later entries, whereas normal discovery catches only `Exception`,
+so later imports can differ after a `SystemExit` or class-check failure. A
+full diagnosis mirrors discovery's import order, but with `--adapter NAME`
+unrelated entries are not imported, so import order and plugin side effects may
+differ from a full diagnosis or normal discovery. Failed imports can leave
+partial modules in `sys.modules`; diagnosis cleans nothing up, matching normal
+discovery.
+
+Status describes entry point import only. It does not probe host capabilities:
+on Windows the POSIX-only adapter names can still import as `healthy`, while
+their existing `init`/`extract` platform refusal is unchanged. See
+[platform behaviour](platform.md) for the adapter matrix. Diagnosis adds no
+new platform refusal and no route; it has no schema or persisted-format
+impact. The optional `--adapter` query is included; there is no raw detail
+mode.
+
 ## Testing an adapter
 
 Build a tiny fake folder in a pytest `tmp_path`, run `discover` and

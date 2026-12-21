@@ -4767,6 +4767,10 @@ def cmd_schema(args: argparse.Namespace) -> int:
 
 
 def cmd_adapters(args: argparse.Namespace) -> int:
+    if getattr(args, "diagnose", False) or getattr(args, "adapter", None) is not None:
+        from .adapters import diagnosis
+
+        return diagnosis.run(args)
     adapters = available_adapters()
     if args.json:
         print(json.dumps(
@@ -5388,6 +5392,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("adapters", help="list installed adapters")
     p.add_argument("--json", action="store_true", help="machine-readable adapter list")
+    p.add_argument(
+        "--diagnose",
+        action="store_true",
+        help="read-only diagnosis of installed adapter entry points",
+    )
+    p.add_argument(
+        "--adapter",
+        metavar="NAME",
+        help="with --diagnose, report one adapter name (fixed error without --diagnose)",
+    )
     p.set_defaults(func=cmd_adapters)
 
     p = sub.add_parser(

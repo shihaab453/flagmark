@@ -242,18 +242,22 @@ Two envelope families are stable:
 
 - `runevidence-*`: `validate`/`inspect` reports, the comparability result and error
   documents, the `assess` document, fingerprints, the review/diff routes, the
-  `adapter-tags` inventory and the `rescan` merge report. `--json` is available on
-  every analysis route, on `adapter-tags` and on `rescan`; `comparability --preflight`
-  is deliberately text-only.
+  `adapter-tags` inventory, the `adapters --diagnose` diagnosis document and the `rescan`
+  merge report. `--json` is available on every analysis route, on `adapter-tags`, on
+  `adapters --diagnose` and on `rescan`; `comparability --preflight` is deliberately
+  text-only.
 - `rungraph-*`: `discover`, `init`, `validate`, `report`, `compare`, `matrix`, `leaderboard`,
   `stats`, `member`, `claim`, `relationship` and `patch` accept `--json`; `graph` selects JSON or DOT
   with `--format`; `impact` always emits JSON. Errors use the shared `rungraph-error`
   document.
 
-Write and diagnostic commands (`init`, `rehash`, `add`, `schema`, `adapters`, `capture` unless
-`--json`) print text only and say so in their help. `rescan` is the exception among the
-writers: it prints the text report, or one `runevidence-rescan-v1` document with `--json`,
-including on a refusal.
+Write commands (`init`, `rehash`, `add`, `schema`, `capture` unless `--json`)
+print text only and say so in their help. `adapters` prints its text list by
+default, its existing `--json` list, or with `--diagnose` the fixed diagnosis
+text or `runevidence-adapters-diagnosis-v1` document with `--json`; it writes
+nothing. `rescan` is the exception among the writers: it prints the text
+report, or one `runevidence-rescan-v1` document with `--json`, including on a
+refusal. Adapter diagnosis never auto-installs.
 
 ## Non-goals (V1)
 
