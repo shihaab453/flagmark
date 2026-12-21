@@ -31,10 +31,16 @@ that accept the new form, such as `flagmark experiment validate` and
 preserve exit status and side effects.
 
 The `flagmark` command delegates in process without rewriting general output.
-While it delegates, human-readable command hints and footers use FlagMark
-spellings, for example `Next: flagmark experiment validate PATH`, a
-`flagmark experiment rehash` finding hint, `flagmark experiment result edit`
-or `flagmark experiment migrate` error text and report footers naming
+For experiment commands that print a legacy command hint, the published
+`0.2.0a2` packages still use the legacy `runevidence` hint and `Next:` spellings
+under both entry points, except that `author-batch` already printed
+`Next: flagmark experiment validate` under both entry points; workspace
+commands have no `Next:` hint lines. In the current source tree (proposed
+`0.2.0a3`, unpublished), while it delegates, human-readable command hints and
+footers use FlagMark spellings, for example
+`Next: flagmark experiment validate PATH`, a `flagmark experiment rehash`
+finding hint, `flagmark experiment result edit` or
+`flagmark experiment migrate` error text and report footers naming
 `flagmark experiment validate`. Legacy `runevidence` and `rungraph` human output
 stays byte-identical to earlier releases, including its legacy hint spellings.
 Only fixed literal command tokens in the enumerated human hints are changed;
@@ -67,8 +73,8 @@ matches the legacy help byte for byte.
   adapter requires `flagmark>=0.2.0a2,<0.3.0` and no adapter requires the old
   `runevidence` distribution.
 - **New README.** The README is now a short FlagMark front door with a working
-  checkout install, a mismatch demonstration and links to the long-form
-  reference pages under `docs/`.
+  pinned PyPI install, a checkout alternative, a mismatch demonstration and
+  links to the long-form reference pages under `docs/`.
 - **Repository URLs.** The repository is now
   `https://github.com/shihaab453/flagmark`; repository, badge, citation and
   issue URLs use the new name, and old `shihaab453/rungraph` URLs redirect to

@@ -56,10 +56,14 @@ ERROR claim-at-risk [claim-tuning-helps]: Claim 'claim-tuning-helps' rests on ev
 FAIL: 4 errors, 0 warnings (exit 1)
 ```
 
-This capture is from the published `0.2.0a1` package. Current
-`flagmark experiment validate` prints the same hint with the FlagMark spelling
-`flagmark experiment rehash <folder> tuned-metrics`; the legacy `runevidence`
-command keeps the captured text.
+The capture above is from the published `0.2.0a1` package. The published
+`0.2.0a2` package still prints the same legacy hint spelling
+(`runevidence rehash <folder> tuned-metrics`) under both
+`flagmark experiment validate` and `runevidence validate`. The current source
+tree (proposed `0.2.0a3`) switches the remaining enumerated legacy human hint
+and `Next:` spellings to FlagMark wording under `flagmark` invocations, so it
+prints `flagmark experiment rehash <folder> tuned-metrics`; the legacy
+`runevidence` command keeps its historical text.
 
 Read it top to bottom: `hash-mismatch` says the metrics file's bytes changed,
 `result-value-mismatch` shows the recorded value `1.0` against the `0.75` now
@@ -87,15 +91,23 @@ authoring, plus read-only `claim-review` and `assurance` reports. The
 [Celeste-RL tutorial](https://github.com/shihaab453/flagmark/blob/main/docs/tutorial-celeste-rl.md)
 builds a real public research fixture from five pinned Celeste-RL files with one batch command,
 then demonstrates stale claim prose after an intended metric change and declared-versus-verified
-provenance pins. The current source tree also includes `flagmark experiment claim-correct
-PATH --plan PLAN.json` for deliberate human-supplied claim prose updates after `rehash`: it
-previews by default and with `--apply` checks the reviewed manifest digest, saves a backup
-generation and replaces exactly one claim text while leaving `scientific_validity` as
-`not_evaluated`; see
-[Deliberate claim-text correction](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md#deliberate-claim-text-correction).
-For CI, `flagmark experiment assurance-gate PATH --policy POLICY` is an opt-in read-only policy
-gate over the same assurance categories; see
-[Claim review and provenance assurance](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md#assurance-policy-gate).
+provenance pins. That tutorial uses `scripts/make_celeste_fixture.py`, which lives in the
+FlagMark repository checkout and is not shipped in the published wheel; pip-only readers need a
+repository checkout for that generator step.
+
+The current source tree (proposed `0.2.0a3`, unpublished) also includes these commands, none of
+which is in the published `0.2.0a2` package:
+
+- `flagmark experiment claim-correct PATH --plan PLAN.json` for deliberate human-supplied claim
+  prose updates after `rehash`: it previews by default and with `--apply` checks the reviewed
+  manifest digest, saves a backup generation and replaces exactly one claim text while leaving
+  `scientific_validity` as `not_evaluated`; see
+  [Deliberate claim-text correction](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md#deliberate-claim-text-correction).
+- `flagmark experiment pin-bind PATH --plan PLAN.json` for local provenance-pin binding; see
+  [Local provenance-pin binding](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md#local-provenance-pin-binding).
+- `flagmark experiment assurance-gate PATH --policy POLICY`, an opt-in read-only CI policy gate
+  over the same assurance categories; see
+  [Claim review and provenance assurance](https://github.com/shihaab453/flagmark/blob/main/docs/claim-review-and-assurance.md#assurance-policy-gate).
 
 ## Install
 
@@ -158,8 +170,9 @@ published on PyPI as `flagmark-hydra`, `flagmark-mlflow`,
 `flagmark-lightning` and `flagmark-wandb` at `0.2.0a2`. There is deliberately
 no `all-adapters` extra: each adapter is installed with its own pin.
 
-If an installed adapter does not appear, `flagmark experiment adapters --diagnose`
-reports whether it is missing, failed to import or conflicts with a built-in name.
+If an installed adapter does not appear, `flagmark experiment adapters --diagnose` (current
+source tree, proposed `0.2.0a3`; not in the published `0.2.0a2` package) reports whether it is
+missing, failed to import or conflicts with a built-in name.
 See [Diagnosing adapter discovery](docs/adapters.md#diagnosing-adapter-discovery).
 
 Published alpha distributions: `flagmark`, `flagmark-hydra`,
@@ -197,9 +210,12 @@ workspace document composes several experiment manifests and adds
 cross-member claims and relationships. `flagmark experiment ...` delegates to
 the legacy `runevidence` command and `flagmark workspace ...` delegates to
 `rungraph`, with the same arguments, exit codes, JSON output and file effects.
-Human hint lines under `flagmark` use `flagmark experiment ...` or
-`flagmark workspace ...` spellings; the legacy commands keep their exact
-historical text. Both legacy commands remain supported. Schema 0.2 is stable;
+In the current source tree (proposed `0.2.0a3`), human hint lines under `flagmark` use
+`flagmark experiment ...` or `flagmark workspace ...` spellings where a command emits them; the
+legacy commands keep their exact historical text. The published `0.2.0a2` package generally still
+prints the legacy `runevidence` spellings under both commands, except that `author-batch` already
+printed `Next: flagmark experiment validate` under both entry points, and workspace commands have
+no `Next:` hint lines to reword. Both legacy commands remain supported. Schema 0.2 is stable;
 the comparability verdict CLI remains experimental, with a read-only readiness
 preflight.
 

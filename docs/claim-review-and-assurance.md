@@ -7,6 +7,10 @@ referenced files, or declares a claim scientifically valid. The separate opt-in 
 reviewed manifest edit after checking an expected manifest digest. For a worked example, see
 the [Celeste-RL tutorial](tutorial-celeste-rl.md).
 
+**Availability.** `claim-review` and `assurance` are included in the published `0.2.0a2`
+package. `assurance-gate`, `claim-correct` and `pin-bind` are available in the current source
+tree (proposed `0.2.0a3`, unpublished; not in published `0.2.0a2`).
+
 ## Claim review after evidence changes
 
 `flagmark experiment claim-review PATH [--before BEFORE.json] [--json] [--gate]` (also
@@ -57,6 +61,9 @@ The report separately states:
 Existing `supported` semantics in `claim`, `coverage` and other commands are unchanged.
 
 ## Deliberate claim-text correction
+
+`claim-correct` is available in the current source tree (proposed `0.2.0a3`, unpublished; not in
+the published `0.2.0a2` package).
 
 `flagmark experiment claim-correct PATH --plan PLAN.json [--apply] [--dry-run] [--json]` (also
 `runevidence claim-correct`) is an opt-in writer for one exact, human-supplied claim text
@@ -187,6 +194,9 @@ schema field or version, and does not change JSON or SQLite authority. It never 
 source artifact files; an artifact mutation remains for `validate` and `claim-review` to report.
 
 ## Local provenance-pin binding
+
+`pin-bind` is available in the current source tree (proposed `0.2.0a3`, unpublished; not in the
+published `0.2.0a2` package).
 
 `flagmark experiment pin-bind PATH --plan PLAN.json [--apply] [--dry-run] [--json]` (also
 `runevidence pin-bind`) is an opt-in local writer that binds one existing recorded artifact to
@@ -395,6 +405,9 @@ The command never fetches the absent upstream source, never executes scripts or 
 checkpoints, and leaves JSON authority and SQLite read-only cache behaviour untouched.
 
 ## Assurance policy gate
+
+`assurance-gate` is available in the current source tree (proposed `0.2.0a3`, unpublished; not
+in the published `0.2.0a2` package).
 
 `flagmark experiment assurance-gate PATH --policy POLICY [--policy POLICY ...]` (also
 `runevidence assurance-gate`) is an opt-in, read-only CI policy gate over the same existing

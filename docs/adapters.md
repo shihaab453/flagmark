@@ -98,6 +98,10 @@ same routes and arguments.
 
 ## Diagnosing adapter discovery
 
+`--diagnose` is available in the current source tree (proposed `0.2.0a3`, unpublished; not in
+the published `0.2.0a2` package, where it exits `2` as an unrecognized argument). The default
+`adapters` listing and `--json` are included in published `0.2.0a2`.
+
 The default `adapters` listing only shows adapters that imported successfully,
 so an installed plugin that failed to import looks the same as one that was
 never installed. The opt-in diagnostic reports installed entry points that are

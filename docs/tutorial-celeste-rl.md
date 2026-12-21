@@ -16,6 +16,10 @@ shows the verified-match, mismatch and source-absent outcomes.
 > flagmark --version    # prints flagmark 0.2.0a2
 > ```
 
+The fixture generator `scripts/make_celeste_fixture.py` used in section 2 lives in the FlagMark
+repository checkout and is not shipped in the published wheel. A pip-only reader needs a FlagMark
+repository checkout for that generator step.
+
 The bash walkthrough was run on Linux with Python 3.12 from a clean wheel install. Section 7
 gives the complete PowerShell 7 walkthrough for Windows, including its unsupported and
 untested cases. `tests/test_celeste_windows.py` runs the PowerShell init, batch, claim-review,
@@ -38,7 +42,9 @@ checkpoints or runs the game. It copies no game assets and no private files.
 
 ## 2. Generate the public fixture
 
-From the FlagMark checkout, run the fixture generator:
+`scripts/make_celeste_fixture.py` lives in the FlagMark repository checkout and is not shipped
+in the published wheel, so a pip-only reader needs a checkout for this generator step. From the
+FlagMark checkout, run the fixture generator:
 
 ```bash
 python scripts/make_celeste_fixture.py --source /tmp/celeste-rl --out /tmp/flagmark-celeste
@@ -252,10 +258,16 @@ claim until the saved baseline is refreshed. To verify the updated current text,
 `claim-review` without `--before`; it reports the new claim prose and `Scientific validity: not
 evaluated`, not a scientific verdict.
 
-Human-readable plan, check and footer messages from `flagmark experiment ...` use FlagMark command
-spellings (for example `Next: flagmark experiment validate` and `flagmark experiment rehash`
-hints). Legacy `runevidence` output keeps its historical spellings, and JSON `hint` and `note`
-fields stay byte-identical to legacy JSON. Behavior and exit codes are unchanged.
+In the current source tree (proposed `0.2.0a3`, unpublished), human-readable plan, check and
+footer messages from `flagmark experiment ...` use FlagMark command spellings where a command
+prints a command hint (for example `Next: flagmark experiment validate` and
+`flagmark experiment rehash` hints). In the published `0.2.0a2` package, experiment commands
+that print legacy command hints still use the `runevidence` spellings under both entry points,
+so the capture in section 5.2 shows `Next: runevidence validate ...`; `author-batch` already
+printed `Next: flagmark experiment validate` under both entry points, and workspace commands
+have no `Next:` hint lines. Legacy `runevidence` output keeps its historical spellings, and JSON
+`hint` and `note` fields stay byte-identical to legacy JSON. Behavior and exit codes are
+unchanged.
 
 After this intended change, `flagmark experiment assurance` also shows the PPO summary's
 `clone_analysis` pin as `declared_mismatch` (the recorded clone digest changed while the
@@ -507,6 +519,10 @@ pin reason: None
 pin mismatch: None
 scientific_validity: not_evaluated
 ```
+
+The capture above is from the published `0.2.0a2` flow, so its `Next:` line shows the legacy
+`runevidence validate` spelling; in the current source tree (proposed `0.2.0a3`) the same line
+under `flagmark experiment ...` reads `Next: flagmark experiment validate`.
 
 The pin is now `verified_present_bytes` because the present artifact's bytes were checked and
 its recorded digest equals the declared pin. That upgrade is limited to hash agreement: it does
