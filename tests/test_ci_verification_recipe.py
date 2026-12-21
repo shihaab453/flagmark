@@ -740,6 +740,50 @@ def test_docs_cover_the_recipe_contract_and_limitations() -> None:
     ):
         assert needle in _docs_adapter_step()["run"], f"adapter example is missing {needle!r}"
 
+    policy_heading = "## Validation plus an opt-in assurance policy (experiment scope only)"
+    assert policy_heading in text
+    policy_text = text.split(policy_heading, 1)[1].split(
+        "## Dedicated verification job rule", 1
+    )[0]
+    policy_normalized = " ".join(policy_text.split())
+    for needle in (
+        "Action has no policy input",
+        "experiment scope only",
+        "no workspace-level assurance policy gate",
+        "verified-results",
+        "verified-artifacts",
+        "verified-provenance-pins",
+        "EMPTY_SCOPE",
+        "runevidence-assurance-gate-v1",
+        "runevidence-assurance-gate-error-v1",
+        "0.2.0a2",
+        "0.2.0a3",
+        "1f3ebf33960243270cae2026f9f0ce29fde0db47",
+        "source-revision",
+        "Do not add a policy step or policy input",
+    ):
+        assert needle in policy_normalized, (
+            f"docs/ci-verification.md policy section is missing {needle!r}"
+        )
+    for command in (
+        '"$FLAGMARK_BIN" experiment validate --strict -- "$FLAGMARK_TARGET"',
+        '"$FLAGMARK_BIN" experiment assurance-gate --policy verified-results -- "$FLAGMARK_TARGET"',
+    ):
+        assert command in policy_text, f"docs policy example is missing {command!r}"
+
+    action = yaml.safe_load(
+        (ROOT / ".github" / "actions" / "flagmark-verify" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert set(action["inputs"]) == {
+        "scope",
+        "path",
+        "strict",
+        "version",
+        "source-revision",
+    }
+
 
 def test_new_recipe_and_docs_pass_the_public_text_checker() -> None:
     result = subprocess.run(
