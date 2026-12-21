@@ -6,8 +6,9 @@ Runs the Celeste-RL bulk-authoring tutorial sequence on Windows PowerShell 7.
 .DESCRIPTION
 Executes the Windows walkthrough from docs/tutorial-celeste-rl.md against a
 read-only Celeste-RL checkout and disposable copies under WorkDir. The script
-refuses any WorkDir or Fixture inside the Celeste-RL checkout, verifies the
-five copied files against the source, runs init, author-batch, validate,
+refuses any WorkDir or Fixture overlapping the Celeste-RL checkout in either
+containment direction after resolving existing symlink or junction targets,
+verifies the five copied files against the source, runs init, author-batch, validate,
 claim-review, assurance, the intended metric variation, rehash, before/after
 claim review, optional claim-correct, restore, and the optional provenance-pin
 binding outcomes. It never writes inside CelesteSource.
@@ -52,10 +53,60 @@ function Get-PowerShellFullPath {
     return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
 
+function Resolve-ContainmentPath {
+    param([string]$Path, [int]$Depth = 0)
+    if ($Depth -gt 32) {
+        throw "Too many link levels while resolving containment path: $Path"
+    }
+    $full = [System.IO.Path]::GetFullPath((Get-PowerShellFullPath $Path))
+    $pathRoot = [System.IO.Path]::GetPathRoot($full)
+    if ([string]::IsNullOrEmpty($pathRoot)) {
+        throw "Cannot determine the root of containment path: $Path"
+    }
+    $remainder = $full.Substring($pathRoot.Length)
+    $parts = @($remainder -split '[\\/]' | Where-Object { $_ -ne '' })
+    $current = $pathRoot
+    for ($index = 0; $index -lt $parts.Count; $index++) {
+        $next = Join-Path $current $parts[$index]
+        $exists = Test-Path -LiteralPath $next
+        if (-not $exists) {
+            $linkCandidate = Get-Item -LiteralPath $next -Force -ErrorAction SilentlyContinue
+            if ($null -ne $linkCandidate -and (
+                ([int]$linkCandidate.Attributes -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0
+            )) {
+                throw "Cannot resolve containment path link: $next"
+            }
+        }
+        if ($exists) {
+            try {
+                if (Test-Path -LiteralPath $next -PathType Container) {
+                    $info = [System.IO.DirectoryInfo]::new($next)
+                } else {
+                    $info = [System.IO.FileInfo]::new($next)
+                }
+                $target = $info.ResolveLinkTarget($true)
+            } catch {
+                throw "Cannot resolve containment path component ${next}: $($_.Exception.Message)"
+            }
+            if ($null -ne $target) {
+                $combined = [System.IO.Path]::GetFullPath($target.FullName)
+                for ($tail = $index + 1; $tail -lt $parts.Count; $tail++) {
+                    $combined = Join-Path $combined $parts[$tail]
+                }
+                return Resolve-ContainmentPath $combined ($Depth + 1)
+            }
+            $current = [System.IO.Path]::GetFullPath($info.FullName)
+        } else {
+            $current = [System.IO.Path]::GetFullPath((Join-Path $current $parts[$index]))
+        }
+    }
+    return [System.IO.Path]::GetFullPath($current)
+}
+
 function Test-PathInside {
     param([string]$Candidate, [string]$Root)
-    $candidateFull = Get-PowerShellFullPath $Candidate
-    $rootFull = Get-PowerShellFullPath $Root
+    $candidateFull = [System.IO.Path]::GetFullPath($Candidate)
+    $rootFull = [System.IO.Path]::GetFullPath($Root)
     $separator = [System.IO.Path]::DirectorySeparatorChar
     $trimChars = [char[]]@($separator)
     $candidateTrimmed = $candidateFull.TrimEnd($trimChars)
@@ -129,17 +180,29 @@ foreach ($requiredPath in @($CelesteSource, $FlagmarkCheckout, $Python, $Flagmar
 if (-not (Test-Path -LiteralPath $CelesteSource -PathType Container)) {
     throw "CelesteSource is not a directory: $CelesteSource"
 }
-$celesteFull = (Resolve-Path -LiteralPath $CelesteSource).Path
+$celesteFull = Resolve-ContainmentPath $CelesteSource
 $checkoutFull = (Resolve-Path -LiteralPath $FlagmarkCheckout).Path
 $pythonFull = (Resolve-Path -LiteralPath $Python).Path
 $flagmarkFull = (Resolve-Path -LiteralPath $Flagmark).Path
-$workFull = Get-PowerShellFullPath $WorkDir
+$workFull = Resolve-ContainmentPath $WorkDir
 
-if (Test-PathInside $workFull $celesteFull) {
-    throw "WorkDir must be outside the Celeste-RL checkout; refusing writes into $celesteFull"
+if ((Test-PathInside $workFull $celesteFull) -or (Test-PathInside $celesteFull $workFull)) {
+    throw "WorkDir must be outside the Celeste-RL checkout; overlapping paths are refused: $workFull"
 }
 if (Test-Path -LiteralPath $workFull) {
     throw "WorkDir already exists: $workFull"
+}
+
+if ($Fixture -ne "") {
+    $fixtureFull = Resolve-ContainmentPath $Fixture
+} else {
+    $fixtureFull = Resolve-ContainmentPath (Join-Path $workFull "flagmark-celeste")
+}
+if ((Test-PathInside $fixtureFull $celesteFull) -or (Test-PathInside $celesteFull $fixtureFull)) {
+    throw "Fixture must be outside the Celeste-RL checkout; overlapping paths are refused: $fixtureFull"
+}
+if ($Fixture -ne "") {
+    Assert-Condition (Test-Path -LiteralPath $fixtureFull -PathType Container) "Fixture directory not found: $fixtureFull"
 }
 
 $sourceTreeBefore = Get-TreeDigest $celesteFull
@@ -149,14 +212,7 @@ $sourcePlanHashBefore = (Get-FileHash -Algorithm SHA256 -LiteralPath $sourcePlan
 
 New-Item -ItemType Directory -Path $workFull | Out-Null
 
-if ($Fixture -ne "") {
-    $fixtureFull = Get-PowerShellFullPath $Fixture
-    if (Test-PathInside $fixtureFull $celesteFull) {
-        throw "Fixture must be outside the Celeste-RL checkout; refusing writes into $celesteFull"
-    }
-    Assert-Condition (Test-Path -LiteralPath $fixtureFull -PathType Container) "Fixture directory not found: $fixtureFull"
-} else {
-    $fixtureFull = Join-Path $workFull "flagmark-celeste"
+if ($Fixture -eq "") {
     $generator = Join-Path $checkoutFull "scripts\make_celeste_fixture.py"
     Assert-Condition (Test-Path -LiteralPath $generator -PathType Leaf) "Fixture generator not found: $generator"
     $generated = Invoke-Checked "make_celeste_fixture.py" $pythonFull @($generator, "--source", $celesteFull, "--out", $fixtureFull)

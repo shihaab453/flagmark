@@ -1004,8 +1004,9 @@ if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Experiment "runevid
 ```
 
 Both checks pass. The shared script requires `WorkDir` and `Fixture` to be outside the
-Celeste-RL checkout before creating files and compares a recursive source-tree digest before
-and after the run.
+Celeste-RL checkout in either containment direction, resolves existing symlink and junction
+targets before those checks, rejects overlaps before creating files, and compares a recursive
+source-tree digest before and after the run.
 
 ### 7.6 What the Windows test verifies and what remains unsupported
 

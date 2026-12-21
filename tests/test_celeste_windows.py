@@ -149,10 +149,13 @@ def _synthetic_source(tmp_path: Path):
 def _find_powershell() -> str:
     pwsh = shutil.which("pwsh")
     if pwsh is None:
-        pytest.skip(
+        message = (
             "PowerShell 7 (pwsh) is required; Windows PowerShell 5.1 is not "
             "supported by the tutorial JSON plan commands"
         )
+        if sys.platform == "win32":
+            pytest.fail(message)
+        pytest.skip(message)
     return pwsh
 
 
@@ -160,11 +163,17 @@ def _installed_flagmark() -> tuple[str, Path]:
     try:
         version = importlib.metadata.version("flagmark")
     except importlib.metadata.PackageNotFoundError:
-        pytest.skip("flagmark is not installed in the test interpreter")
+        message = "flagmark is not installed in the test interpreter"
+        if sys.platform == "win32":
+            pytest.fail(message)
+        pytest.skip(message)
     scripts = Path(sysconfig.get_path("scripts"))
     executable = scripts / "flagmark.exe"
     if not executable.exists():
-        pytest.skip("the installed flagmark.exe console entry point is absent")
+        message = "the installed flagmark.exe console entry point is absent"
+        if sys.platform == "win32":
+            pytest.fail(message)
+        pytest.skip(message)
     return version, executable
 
 
@@ -312,10 +321,21 @@ def test_windows_walkthrough_script_and_blocks_have_safe_quoting_and_commands() 
         assert not re.search(r"(?m)^\s*\$Flagmark\s+(?!=)", source), (
             f"{label} invokes $Flagmark without the call operator"
         )
-        assert not re.search(
-            r"(?i)(?:Set-Content|Copy-Item|New-Item)[^\n]*(?:-Path|-Destination|-LiteralPath)\s+\$Celeste(?:Source)?\b",
-            source,
-        ), f"{label} may write into the Celeste-RL checkout"
+        write_guard = re.compile(
+            r"(?i)(?:Set-Content|Copy-Item|New-Item)[^\n]*"
+            r"\$(?:Celeste(?:Source)?|celesteFull)\b"
+        )
+        assert not write_guard.search(source), (
+            f"{label} may write into the Celeste-RL checkout"
+        )
+        for unsafe_line in (
+            'Set-Content -LiteralPath (Join-Path $celesteFull "x") -Value "x" -Encoding utf8',
+            'Copy-Item -LiteralPath "x" -Destination (Join-Path $CelesteSource "x")',
+            'New-Item -ItemType File -Path (Join-Path $Celeste "x") | Out-Null',
+        ):
+            assert write_guard.search(unsafe_line), (
+                f"write guard did not detect {unsafe_line!r}"
+            )
 
     for needle in (
         "make_celeste_fixture.py",
@@ -343,12 +363,19 @@ def test_windows_walkthrough_script_and_blocks_have_safe_quoting_and_commands() 
         "not_evaluated",
         "outside the Celeste-RL checkout",
         "Get-TreeDigest",
+        "Resolve-ContainmentPath",
+        "ResolveLinkTarget",
+        "Test-PathInside $fixtureFull $celesteFull",
+        "Test-PathInside $celesteFull $fixtureFull",
     ):
         assert needle in script, f"shared Windows script is missing {needle!r}"
     assert "Get-FileHash -Algorithm SHA256" in script
     assert "Copy-Item -LiteralPath" in script
     assert "[System.IO.File]::WriteAllText" in script or "Set-Content" in script
     assert "PSVersionTable.PSVersion.Major -lt 7" in script
+    test_source = Path(__file__).read_text(encoding="utf-8")
+    assert test_source.count("pytest.fail(") >= 2
+    assert 'sys.platform == "win32"' in test_source
 
 
 @WINDOWS_ONLY
@@ -521,3 +548,90 @@ def test_windows_powershell_script_refuses_workdir_inside_celeste_source(
     assert "outside the Celeste-RL checkout" in combined
     assert not forbidden_work.exists()
     assert _snapshot_tree(source) == before
+
+
+@WINDOWS_ONLY
+def test_windows_powershell_script_refuses_fixture_overlap_with_celeste_source(
+    tmp_path: Path,
+) -> None:
+    pwsh = _find_powershell()
+    _version, flagmark_exe = _installed_flagmark()
+    _generator, _documents, _hashes, _plan_bytes = _synthetic_source(tmp_path)
+    source = tmp_path / "celeste-rl"
+    before = _snapshot_tree(source)
+
+    def run_case(
+        label: str, fixture: Path, work: Path
+    ) -> None:
+        result = _run_script(
+            pwsh,
+            [
+                "-CelesteSource",
+                str(source),
+                "-WorkDir",
+                str(work),
+                "-Fixture",
+                str(fixture),
+                "-FlagmarkCheckout",
+                str(ROOT),
+                "-Python",
+                sys.executable,
+                "-Flagmark",
+                str(flagmark_exe),
+            ],
+            timeout=120,
+        )
+        assert result.returncode != 0, label
+        combined = result.stdout + result.stderr
+        assert "Fixture must be outside the Celeste-RL checkout" in combined, (
+            label + ": " + combined
+        )
+        assert not work.exists(), f"{label} left WorkDir behind: {work}"
+        assert _snapshot_tree(source) == before, f"{label} changed source"
+
+    inside_fixture = source / "generated-fixture"
+    run_case(
+        "fixture-inside-source",
+        inside_fixture,
+        tmp_path / "work-fixture-inside",
+    )
+    assert not inside_fixture.exists()
+    run_case(
+        "source-inside-fixture",
+        tmp_path,
+        tmp_path / "work-source-inside-fixture",
+    )
+    run_case(
+        "fixture-equals-source",
+        source,
+        tmp_path / "work-fixture-equals-source",
+    )
+
+    junction = tmp_path / "fixture-junction"
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(junction), str(source)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert created.returncode == 0, created.stdout + created.stderr
+    try:
+        run_case(
+            "junction-pointing-to-source",
+            junction,
+            tmp_path / "work-fixture-junction",
+        )
+    finally:
+        removed = False
+        try:
+            os.rmdir(junction)
+            removed = True
+        except OSError:
+            pass
+        if not removed:
+            subprocess.run(
+                ["cmd", "/c", "rmdir", str(junction)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
