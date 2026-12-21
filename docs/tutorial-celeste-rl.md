@@ -16,9 +16,12 @@ shows the verified-match, mismatch and source-absent outcomes.
 > flagmark --version    # prints flagmark 0.2.0a2
 > ```
 
-The tutorial was run on Linux with Python 3.12 from a clean wheel install. Windows
-PowerShell paths and commands are not tested in this programme; translate `/tmp/...` paths and
-use `python -m venv`, `.\venv\Scripts\Activate.ps1` and `flagmark` the same way.
+The bash walkthrough was run on Linux with Python 3.12 from a clean wheel install. Section 7
+gives the complete PowerShell 7 walkthrough for Windows, including its unsupported and
+untested cases. `tests/test_celeste_windows.py` runs the PowerShell init, batch, claim-review,
+variation, restore and pin-binding sequence on the Windows CI matrix with a synthetic five-file
+Celeste-shaped fixture and the current candidate package installed by CI; the public Celeste-RL
+GitHub clone and the published `0.2.0a2` PyPI install line are not executed in CI.
 
 ## 1. Get the pinned public Celeste-RL checkout
 
@@ -281,9 +284,11 @@ Keep four ideas separate:
 - **Scientific validity**: always `not_evaluated`. Matching bytes do not prove that the plan
   was executed, that commit history is intact, or that a research claim is true.
 
-The optional section uses POSIX `cp`, `mkdir`, `sha256sum` and here-docs. On Windows
-PowerShell, use `Copy-Item`, `New-Item -ItemType Directory`, `Get-FileHash -Algorithm SHA256`
-and write the JSON files directly; Windows paths are not tested in this programme.
+The optional section uses POSIX `cp`, `mkdir`, `sha256sum` and here-docs. Section 7.5 gives
+the Windows PowerShell 7 equivalent for the current candidate using `Copy-Item`,
+`New-Item -ItemType Directory`, `Get-FileHash -Algorithm SHA256`, `pin-bind` and direct JSON
+writes. The published `0.2.0a2` manual `run --edit` helper below is not separately executed on
+Windows.
 
 The published `0.2.0a2` alpha uses the manual helper and `run --edit` shown below because it
 predates the explicit command. The current source tree also includes
@@ -638,3 +643,394 @@ sha256sum -c /tmp/flagmark-pin-source-before.sha256
 Related documentation: [Authoring JSON files](authoring-files.md),
 [Claim review and provenance assurance](claim-review-and-assurance.md) and
 [CLI reference](cli-reference.md).
+
+## 7. Windows PowerShell walkthrough
+
+This is the PowerShell 7 (`pwsh`) walkthrough for sections 1 to 5. It uses disposable copies
+under `$env:TEMP`, copies only the five pinned public Celeste-RL files, and never writes inside
+the Celeste-RL checkout. The shared script `scripts/tutorial_celeste_windows.ps1` implements
+the same commands and is executed by `tests/test_celeste_windows.py` on the Windows CI matrix.
+That test pre-generates a synthetic five-file Celeste-shaped fixture in Python with
+`write_fixture(..., expected_commit=None, expected_hashes=...)`, passes it to the shared script
+with `-Fixture`, and uses the current candidate package installed by CI. The script's generator
+branch is therefore not run in CI, and CI does not clone the public Celeste-RL repository or
+run the published `0.2.0a2` PyPI install; both reader install choices are shown below and that
+limit is stated explicitly.
+
+Use PowerShell 7 (`pwsh`) so `Set-Content -Encoding utf8` writes UTF-8 without a byte order
+mark. Windows PowerShell 5.1 writes a BOM for that encoding, and FlagMark JSON readers do not
+accept a BOM in batch or plan JSON files, so the plan-writing steps below are not supported on
+Windows PowerShell 5.1.
+
+### 7.1 Install FlagMark in a fresh virtual environment
+
+Run the walkthrough from the FlagMark checkout root. The generator script path is resolved from
+that root.
+
+```powershell
+$ErrorActionPreference = "Stop"
+$TutorialRoot = Join-Path $env:TEMP "flagmark-celeste-windows"
+if (Test-Path -LiteralPath $TutorialRoot) {
+    throw "Choose a new tutorial folder; $TutorialRoot already exists."
+}
+New-Item -ItemType Directory -Path $TutorialRoot | Out-Null
+$Venv = Join-Path $TutorialRoot "venv"
+$VenvPython = Join-Path $Venv "Scripts\python.exe"
+$Flagmark = Join-Path $Venv "Scripts\flagmark.exe"
+$Celeste = Join-Path $TutorialRoot "celeste-rl"
+$Fixture = Join-Path $TutorialRoot "flagmark-celeste"
+$Experiment = Join-Path $Fixture "experiment"
+python -m venv $Venv
+# Published alpha:
+& $VenvPython -m pip install "flagmark==0.2.0a2"
+# Or install the current checkout instead of the published alpha:
+# & $VenvPython -m pip install .
+& $Flagmark --version
+```
+
+`flagmark --version` prints `flagmark 0.2.0a2` for the published alpha and the current
+checkout version when installed from source.
+
+### 7.2 Get the pinned Celeste-RL checkout and generate the fixture
+
+Celeste-RL is read-only input. Never pass a path under `$Celeste` as `--out`.
+
+```powershell
+git clone https://github.com/shihaab453/celeste-rl.git $Celeste
+git -C $Celeste checkout 750a166dff1cc4fd796c3e328dd26dd77d2e76eb
+$Generator = Join-Path (Get-Location).Path "scripts\make_celeste_fixture.py"
+& $VenvPython $Generator --source $Celeste --out $Fixture
+if ($LASTEXITCODE -ne 0) { throw "Fixture generation failed" }
+```
+
+The generator refuses an existing `$Fixture`, an output path inside `$Celeste`, a different
+commit, or any changed source file. It writes `batch.json` and copies the five public files
+under `$Experiment\docs\`. In CI the synthetic fixture is pre-generated in Python and passed
+with `-Fixture`; the generator command itself is covered separately by
+`tests/test_celeste_fixture.py`.
+
+### 7.3 Initialize, author in one batch, validate, review and check assurance
+
+```powershell
+& $Flagmark experiment init $Experiment --id celeste-rl-case-study --name "Celeste-RL FlagMark case study"
+if ($LASTEXITCODE -ne 0) { throw "init failed" }
+& $Flagmark experiment author-batch $Experiment --file (Join-Path $Fixture "batch.json") --json
+if ($LASTEXITCODE -ne 0) { throw "author-batch failed" }
+& $Flagmark experiment validate $Experiment --strict
+if ($LASTEXITCODE -ne 0) { throw "clean validation failed" }
+& $Flagmark experiment claim-review $Experiment
+if ($LASTEXITCODE -ne 0) { throw "clean claim-review failed" }
+& $Flagmark experiment assurance $Experiment
+if ($LASTEXITCODE -ne 0) { throw "clean assurance failed" }
+```
+
+Every command exits `0`. `author-batch` reports 7 changed runs, 17 changed results, 3 changed
+evidence entries and 5 unchanged artifacts. `validate --strict` prints
+`OK: 0 errors, 0 warnings (exit 0)`, `claim-review` reports `Claim review outstanding: 0 of 3`
+and `Scientific validity: not evaluated`, and `assurance` reports 5 byte-verified artifacts,
+17 verified result values, 8 declared unverified provenance pins and
+`Scientific validity: not evaluated`. The `clone_analysis` pin is `verified_present_bytes`;
+the other eight remain declarations only.
+
+### 7.4 Change a metric, review the claim prose and restore
+
+Make a disposable copy so the clean fixture stays intact:
+
+```powershell
+$Variation = Join-Path $TutorialRoot "flagmark-celeste-variation"
+Copy-Item -LiteralPath $Fixture -Destination $Variation -Recurse
+$VariationExperiment = Join-Path $Variation "experiment"
+$Before = Join-Path $Variation "before.json"
+$VariationManifest = Join-Path $VariationExperiment "runevidence.json"
+Copy-Item -LiteralPath $VariationManifest -Destination $Before
+$CloneJson = Join-Path $VariationExperiment "docs\results\mixed-self-distillation-clone.json"
+$CloneText = [System.IO.File]::ReadAllText($CloneJson)
+$OldLiteral = '"median_sd_retained_share": 0.7772'
+$NewLiteral = '"median_sd_retained_share": 0.7773'
+if (([regex]::Matches($CloneText, [regex]::Escape($OldLiteral))).Count -ne 1) {
+    throw "The copied clone JSON does not contain the expected 0.7772 value once."
+}
+$CloneText = $CloneText.Replace($OldLiteral, $NewLiteral)
+[System.IO.File]::WriteAllText($CloneJson, $CloneText, [System.Text.UTF8Encoding]::new($false))
+& $Flagmark experiment validate $VariationExperiment --strict
+if ($LASTEXITCODE -ne 1) { throw "validate should exit 1 after the metric change" }
+& $Flagmark experiment rehash $VariationExperiment id:docs-results-mixed-self-distillation-clone.json
+if ($LASTEXITCODE -ne 0) { throw "rehash failed" }
+& $Flagmark experiment validate $VariationExperiment --strict
+if ($LASTEXITCODE -ne 0) { throw "validate should exit 0 after rehash" }
+& $Flagmark experiment claim-review $VariationExperiment --before $Before --gate
+if ($LASTEXITCODE -ne 1) { throw "claim-review --before --gate should exit 1 while the claim awaits review" }
+```
+
+The first `validate --strict` exits `1` with `hash-mismatch`,
+`result-value-mismatch [clone-retained-share-median]` and
+`claim-at-risk [claim-mixed-copy-retention]`. `rehash` reports `0.7772 -> 0.7773` and names
+`claim-mixed-copy-retention`. Validation then exits `0`, and `claim-review --before --gate`
+exits `1` with `Claim review outstanding: 1 of 3` and
+`Scientific validity: not evaluated`.
+
+Optionally, bind the same human-supplied claim wording change to the reviewed manifest bytes
+with the current candidate `claim-correct` command, which is newer than the published
+`0.2.0a2` alpha. This is illustrative human-supplied wording, not a scientific correction or
+verdict, and the command reports `human_review: "human_supplied_claim_text"`,
+`evidence_verification: "not_performed"` and `scientific_validity: "not_evaluated"`:
+
+```powershell
+$ManifestSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $VariationManifest).Hash.ToLowerInvariant()
+$ClaimPlan = @"
+{
+  "format": "runevidence-claim-text-correction-plan-v1",
+  "claim_id": "claim-mixed-copy-retention",
+  "expected_manifest_sha256": "$ManifestSha",
+  "claim": "The mixed self-distillation copy stage recorded per-lineage Room 1 retained shares of 0.8078, 0.7726, 0.7819 and 0.7232, with a median retained share of 0.7773."
+}
+"@
+$ClaimPlanPath = Join-Path $Variation "claim-correct-plan.json"
+Set-Content -LiteralPath $ClaimPlanPath -Value $ClaimPlan -Encoding utf8
+& $Flagmark experiment claim-correct $VariationExperiment --plan $ClaimPlanPath --dry-run --json
+if ($LASTEXITCODE -ne 0) { throw "claim-correct preview failed" }
+& $Flagmark experiment claim-correct $VariationExperiment --plan $ClaimPlanPath --apply --json
+if ($LASTEXITCODE -ne 0) { throw "claim-correct apply failed" }
+& $Flagmark experiment validate $VariationExperiment --strict
+if ($LASTEXITCODE -ne 0) { throw "validate after claim-correct failed" }
+```
+
+Preview writes nothing and creates no backup; `--apply` checks the manifest digest, saves a
+backup generation and replaces exactly that claim text. Restore both the original clone JSON
+and the saved pre-change manifest, then confirm the clean state again:
+
+```powershell
+Copy-Item -LiteralPath (Join-Path $Experiment "docs\results\mixed-self-distillation-clone.json") -Destination $CloneJson -Force
+Copy-Item -LiteralPath $Before -Destination $VariationManifest -Force
+& $Flagmark experiment validate $VariationExperiment --strict
+if ($LASTEXITCODE -ne 0) { throw "validate restored fixture failed" }
+& $Flagmark experiment claim-review $VariationExperiment
+if ($LASTEXITCODE -ne 0) { throw "claim-review restored fixture failed" }
+```
+
+The restored copy matches the clean fixture: validation exits `0`, `claim-review` reports
+`Claim review outstanding: 0 of 3` and `Scientific validity: not evaluated`.
+
+### 7.5 Optional provenance pin resolution on Windows
+
+This Windows section uses the current candidate `pin-bind` command, which is newer than the
+published `0.2.0a2` alpha. The manual `run --edit` route in section 5 remains available for the
+published alpha. Every copy stays under `$TutorialRoot`; the plan file is only read from
+`$Celeste`, never written there.
+
+Record the source plan and clean fixture digests, then inspect the source-absent baseline:
+
+```powershell
+$PlanSource = Join-Path $Celeste "config\campaign-mixed-self-distillation-ppo-eval.json"
+$SourcePlanHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $PlanSource).Hash
+$CleanManifestHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Experiment "runevidence.json")).Hash
+$AssuranceBase = & $Flagmark experiment assurance $Experiment --json
+if ($LASTEXITCODE -ne 0) { throw "assurance base failed" }
+$AssuranceBasePath = Join-Path $TutorialRoot "assurance-base.json"
+Set-Content -LiteralPath $AssuranceBasePath -Value $AssuranceBase -Encoding utf8
+$BaseReport = (Get-Content -Raw -LiteralPath $AssuranceBasePath) | ConvertFrom-Json
+$BaseReport.summary
+$BasePin = @($BaseReport.provenance_pins | Where-Object {
+    $_.run_id -eq "ppo-control-summary" -and $_.name -eq "evaluation_plan"
+})[0]
+$BasePin | Select-Object status, artifact_id, assurance_level
+$BaseReport.scientific_validity
+```
+
+The baseline reports 5 byte-verified artifacts, 9 provenance pins total, 1
+`verified_present_bytes` pin, 8 `declared_unverified` pins and 0 mismatches. The
+`evaluation_plan` pin on `ppo-control-summary` is `declared_unverified` with no `artifact_id`
+and `scientific_validity` is `not_evaluated`.
+
+Copy the clean fixture and the public local plan file into an isolated copy, record the plan
+as an artifact, then preview and apply the pin binding:
+
+```powershell
+$PinRoot = Join-Path $TutorialRoot "flagmark-celeste-pin"
+Copy-Item -LiteralPath $Fixture -Destination $PinRoot -Recurse
+$PinExperiment = Join-Path $PinRoot "experiment"
+$PinUpstream = Join-Path $PinExperiment "upstream"
+New-Item -ItemType Directory -Path $PinUpstream | Out-Null
+$PinPlanCopy = Join-Path $PinUpstream "campaign-mixed-self-distillation-ppo-eval.json"
+Copy-Item -LiteralPath $PlanSource -Destination $PinPlanCopy
+(Get-FileHash -Algorithm SHA256 -LiteralPath $PinPlanCopy).Hash
+$AddPlan = @'
+{
+  "format": "runevidence-author-batch-v1",
+  "artifacts": [
+    {
+      "id": "ppo-evaluation-plan",
+      "path": "upstream/campaign-mixed-self-distillation-ppo-eval.json",
+      "kind": "config"
+    }
+  ]
+}
+'@
+$AddPlanPath = Join-Path $PinRoot "add-plan-artifact.json"
+Set-Content -LiteralPath $AddPlanPath -Value $AddPlan -Encoding utf8
+& $Flagmark experiment author-batch $PinExperiment --file $AddPlanPath --json
+if ($LASTEXITCODE -ne 0) { throw "author-batch add plan failed" }
+$PinManifest = Join-Path $PinExperiment "runevidence.json"
+$PinManifestSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $PinManifest).Hash.ToLowerInvariant()
+$PinPlan = @"
+{
+  "format": "runevidence-provenance-pin-binding-plan-v1",
+  "run_id": "ppo-control-summary",
+  "pin_name": "evaluation_plan",
+  "artifact_id": "ppo-evaluation-plan",
+  "expected_manifest_sha256": "$PinManifestSha"
+}
+"@
+$PinPlanPath = Join-Path $PinRoot "pin-bind-plan.json"
+Set-Content -LiteralPath $PinPlanPath -Value $PinPlan -Encoding utf8
+& $Flagmark experiment pin-bind $PinExperiment --plan $PinPlanPath --dry-run --json
+if ($LASTEXITCODE -ne 0) { throw "pin-bind preview failed" }
+& $Flagmark experiment pin-bind $PinExperiment --plan $PinPlanPath --apply --json
+if ($LASTEXITCODE -ne 0) { throw "pin-bind apply failed" }
+& $Flagmark experiment validate $PinExperiment --strict
+if ($LASTEXITCODE -ne 0) { throw "validate bound pin failed" }
+$PinAssurance = & $Flagmark experiment assurance $PinExperiment --json
+if ($LASTEXITCODE -ne 0) { throw "assurance bound pin failed" }
+$PinAssurancePath = Join-Path $PinRoot "assurance.json"
+Set-Content -LiteralPath $PinAssurancePath -Value $PinAssurance -Encoding utf8
+$PinReport = (Get-Content -Raw -LiteralPath $PinAssurancePath) | ConvertFrom-Json
+$PinReport.summary
+$MatchedPin = @($PinReport.provenance_pins | Where-Object {
+    $_.run_id -eq "ppo-control-summary" -and $_.name -eq "evaluation_plan"
+})[0]
+$MatchedPin | Select-Object status, artifact_id, assurance_level
+$PinReport.scientific_validity
+```
+
+For a matching copy the digest printed by `Get-FileHash` equals the declared pin digest. The
+batch reports one changed artifact, `pin-bind --dry-run` writes nothing, `pin-bind --apply`
+exits `0`, and `validate --strict` exits `0`. Assurance then reports 6 byte-verified artifacts,
+2 `verified_present_bytes` pins, 7 `declared_unverified` pins, 0 mismatches, pin status
+`verified_present_bytes`, artifact `ppo-evaluation-plan` and
+`scientific_validity: not_evaluated`.
+
+For a mismatching copy, change one byte of the local plan copy only, record it, and let
+`pin-bind` refuse before writing:
+
+```powershell
+$MismatchRoot = Join-Path $TutorialRoot "flagmark-celeste-pin-mismatch"
+Copy-Item -LiteralPath $Fixture -Destination $MismatchRoot -Recurse
+$MismatchExperiment = Join-Path $MismatchRoot "experiment"
+$MismatchUpstream = Join-Path $MismatchExperiment "upstream"
+New-Item -ItemType Directory -Path $MismatchUpstream | Out-Null
+$MismatchPlanCopy = Join-Path $MismatchUpstream "campaign-mixed-self-distillation-ppo-eval.json"
+Copy-Item -LiteralPath $PlanSource -Destination $MismatchPlanCopy
+[System.IO.File]::AppendAllText($MismatchPlanCopy, "`n", [System.Text.UTF8Encoding]::new($false))
+(Get-FileHash -Algorithm SHA256 -LiteralPath $MismatchPlanCopy).Hash
+& $Flagmark experiment author-batch $MismatchExperiment --file $AddPlanPath --json
+if ($LASTEXITCODE -ne 0) { throw "author-batch mismatch plan failed" }
+$MismatchManifest = Join-Path $MismatchExperiment "runevidence.json"
+$MismatchManifestBefore = (Get-FileHash -Algorithm SHA256 -LiteralPath $MismatchManifest).Hash
+$MismatchManifestSha = $MismatchManifestBefore.ToLowerInvariant()
+$MismatchPlan = @"
+{
+  "format": "runevidence-provenance-pin-binding-plan-v1",
+  "run_id": "ppo-control-summary",
+  "pin_name": "evaluation_plan",
+  "artifact_id": "ppo-evaluation-plan",
+  "expected_manifest_sha256": "$MismatchManifestSha"
+}
+"@
+$MismatchPlanPath = Join-Path $MismatchRoot "pin-bind-plan.json"
+Set-Content -LiteralPath $MismatchPlanPath -Value $MismatchPlan -Encoding utf8
+& $Flagmark experiment pin-bind $MismatchExperiment --plan $MismatchPlanPath --apply --json
+if ($LASTEXITCODE -ne 2) { throw "pin-bind should refuse with PIN_DIGEST_MISMATCH and exit 2" }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $MismatchManifest).Hash -ne $MismatchManifestBefore) {
+    throw "Mismatch refusal changed the manifest"
+}
+& $Flagmark experiment validate $MismatchExperiment --strict
+if ($LASTEXITCODE -ne 0) { throw "validate mismatch copy failed" }
+$MismatchAssurance = & $Flagmark experiment assurance $MismatchExperiment --json
+if ($LASTEXITCODE -ne 0) { throw "assurance mismatch copy failed" }
+$MismatchAssurancePath = Join-Path $MismatchRoot "assurance.json"
+Set-Content -LiteralPath $MismatchAssurancePath -Value $MismatchAssurance -Encoding utf8
+$MismatchReport = (Get-Content -Raw -LiteralPath $MismatchAssurancePath) | ConvertFrom-Json
+$MismatchReport.summary
+$MismatchPin = @($MismatchReport.provenance_pins | Where-Object {
+    $_.run_id -eq "ppo-control-summary" -and $_.name -eq "evaluation_plan"
+})[0]
+$MismatchPin | Select-Object status, artifact_id, assurance_level
+$MismatchReport.scientific_validity
+```
+
+The digest printed for the mismatched copy differs from the declared pin, and `$Celeste` is
+unchanged. `pin-bind --apply` refuses with `PIN_DIGEST_MISMATCH` and exit `2`, leaving the
+manifest bytes unchanged. Validation still exits `0`; assurance reports 6 byte-verified
+artifacts, 1 verified pin, 8 declared unverified pins and 0 mismatches, with this copy's
+`evaluation_plan` pin still `declared_unverified`. That is the honest difference from the
+manual `run --edit` route in section 5.3, which records the mismatched artifact and displays
+`declared_mismatch`: `pin-bind` refuses before binding instead of recording the mismatch.
+
+A caller-supplied digest in batch artifact input is also refused with exit `2` and no write:
+
+```powershell
+$RefusedBatch = @"
+{
+  "format": "runevidence-author-batch-v1",
+  "artifacts": [
+    {
+      "id": "ppo-evaluation-plan-copy",
+      "path": "upstream/campaign-mixed-self-distillation-ppo-eval.json",
+      "sha256": "$($BasePin.declared_sha256)"
+    }
+  ]
+}
+"@
+$RefusedBatchPath = Join-Path $PinRoot "refused-batch.json"
+Set-Content -LiteralPath $RefusedBatchPath -Value $RefusedBatch -Encoding utf8
+$MatchManifestBeforeRefusal = (Get-FileHash -Algorithm SHA256 -LiteralPath $PinManifest).Hash
+& $Flagmark experiment author-batch $PinExperiment --file $RefusedBatchPath --json
+if ($LASTEXITCODE -ne 2) { throw "author-batch should refuse a caller-supplied sha256 with exit 2" }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $PinManifest).Hash -ne $MatchManifestBeforeRefusal) {
+    throw "Caller digest refusal changed the manifest"
+}
+```
+
+`author-batch` reports `artifacts[0] has unknown key(s): 'sha256'` and exit `2`. Finally confirm
+the source plan file and the clean fixture manifest stayed unchanged:
+
+```powershell
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $PlanSource).Hash -ne $SourcePlanHash) {
+    throw "The Celeste-RL evaluation plan changed"
+}
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Experiment "runevidence.json")).Hash -ne $CleanManifestHash) {
+    throw "The clean fixture manifest changed"
+}
+```
+
+Both checks pass. The shared script requires `WorkDir` and `Fixture` to be outside the
+Celeste-RL checkout in either containment direction, resolves existing symlink and junction
+targets before those checks, rejects overlaps before creating files, and compares a recursive
+source-tree digest before and after the run.
+
+### 7.6 What the Windows test verifies and what remains unsupported
+
+`tests/test_celeste_windows.py` runs the shared PowerShell sequence on `windows-latest` with a
+synthetic five-file Celeste-shaped fixture and the current candidate package installed by CI.
+It checks exact exit codes, the documented claim-review and assurance fields,
+`scientific_validity: not_evaluated`, fixture and source SHA-256 values before and after, and
+that the Celeste-shaped source tree and clean fixture are unchanged. It runs on native Windows
+only and skips with an explicit reason elsewhere.
+
+These cases are not claimed as passed on Windows:
+
+- The public Celeste-RL GitHub clone and the published `0.2.0a2` PyPI install are not executed
+  by CI; CI generates the synthetic fixture locally in Python and launches the current
+  candidate package that the test job installed.
+- Windows PowerShell 5.1 is not supported for the JSON plan-writing steps because
+  `Set-Content -Encoding utf8` writes a UTF-8 BOM there. Use PowerShell 7 (`pwsh`).
+- Directory artifacts remain Linux and ext4 only and are not checked or authored on Windows;
+  this tutorial uses ordinary file artifacts only.
+- The Keras, Lightning, Sacred and W&B adapters are refused on Windows because they require
+  POSIX directory-descriptor reads. This tutorial uses the generic adapter only and claims no
+  adapter parity.
+- Windows has no POSIX directory `flock`; built-in writers keep the unlocked writer behavior
+  with stale-byte checks and do not claim concurrent-writer serialization parity.
+- The optional `claim-correct` and `pin-bind` PowerShell steps target the current candidate
+  package and are not available in the published `0.2.0a2` alpha. The published-alpha manual
+  `run --edit` route in section 5.2 and 5.3 has no separately executed Windows helper.
