@@ -482,9 +482,10 @@ def test_q09_golden_real_fixture_summaries(runner_env, tmp_path: Path) -> None:
             assert "claim-tuned-perfect" not in summary
             assert "run-baseline" not in summary and "run-tuned" not in summary
             assert (
-                "[fixtures/changed-baseline-metric/runs/baseline/metrics.json]"
-                "(fixtures/changed-baseline-metric/runs/baseline/metrics.json)" in summary
+                "| baseline-metrics | fixtures/changed-baseline-metric/runs/baseline/metrics.json |"
+                in summary
             )
+            assert "](" not in summary
         if name == "missing-manifest":
             assert "&lt;workspace&gt;" in summary
             assert "fixtures/missing-manifest/runevidence.json" in summary
@@ -513,10 +514,10 @@ def test_q09_golden_real_fixture_summaries(runner_env, tmp_path: Path) -> None:
     )
     workspace_file_summary = _summary_frames(workspace_file_result.stdout)[0]
     assert (
-        "| baseline | [fixtures/clean-workspace/baseline]"
-        "(fixtures/clean-workspace/baseline) | 0 | 0 | none |"
+        "| baseline | fixtures/clean-workspace/baseline | 0 | 0 | none |"
         in workspace_file_summary
     )
+    assert "](" not in workspace_file_summary
     assert "rungraph.json/baseline" not in workspace_file_summary
     assert _snapshot(workspace) == before
     assert clean_experiment.is_dir() and clean_workspace.is_dir()
@@ -789,9 +790,9 @@ def test_q09_golden_assurance_failure_partial_and_tricky(runner_env, tmp_path: P
     assert tricky.returncode == 1, tricky.stdout + tricky.stderr
     assert _read_outputs(output_tricky)["status"] == "findings"
     tricky_summary = _assert_canonical_summary(tricky.stdout, "tricky-strings")
-    assert len(tricky_summary.encode("utf-8")) == 2773
+    assert len(tricky_summary.encode("utf-8")) == 2708
     assert hashlib.sha256(tricky_summary.encode("utf-8")).hexdigest() == (
-        "ec053b4ee8221bd45ae35821c77dbe230d7ab31326347e530fcd2e65b7c37425"
+        "d16ac9aa315b6d8b4f55d15f75178cc125832af859c9439f3677e9a4457476aa"
     )
     assert "@" not in tricky_summary
     assert "\\x40" in tricky_summary
@@ -803,8 +804,10 @@ def test_q09_golden_assurance_failure_partial_and_tricky(runner_env, tmp_path: P
     assert "\u202e" not in tricky_summary and "\u200b" not in tricky_summary
     assert "\\u202e" in tricky_summary and "\\u200b" in tricky_summary
     assert "/metrics/test/accuracy" in tricky_summary
-    assert "](fixtures/tricky/runs/%C3%A9%20%E6%B5%8B%E8%AF%95/metrics.json)" in tricky_summary
-    assert len(re.findall(r"(?<!\\)\]\(", tricky_summary)) == 1
+    assert "fixtures/tricky/runs/é 测试/metrics.json" in tricky_summary
+    assert "](fixtures/tricky/runs/" not in tricky_summary
+    assert "](fixtures%2F" not in tricky_summary
+    assert len(re.findall(r"(?<!\\)\]\(", tricky_summary)) == 0
     assert "http\\://example.invalid/path" in tricky_summary
     assert "mailto\\:user\\x40example.invalid" in tricky_summary
     assert "xmpp\\:user\\x40example.invalid" in tricky_summary
@@ -904,7 +907,7 @@ def test_q09_truncation_goldens_and_bounds(runner_env, tmp_path: Path) -> None:
     )
     assert compact_result.returncode == 1
     compact_summary = _assert_canonical_summary(compact_result.stdout, "truncation-compact")
-    assert len(compact_summary.encode("utf-8")) == 11962
+    assert len(compact_summary.encode("utf-8")) == 8962
     assert compact_summary.splitlines()[-1] == (
         "_Summary truncated: omitted 5 finding(s); see the job log for the complete output._"
     )
@@ -1076,12 +1079,9 @@ def test_q09_sanitizer_and_safe_link_helpers(tmp_path: Path, monkeypatch) -> Non
     exact_paths: list[str] = []
     assert module._render_path(
         "runs/é 测试/metrics.json", workspace_real, exact_paths, "exp"
-    ) == (
-        "[exp/runs/é 测试/metrics.json]"
-        "(exp/runs/%C3%A9%20%E6%B5%8B%E8%AF%95/metrics.json)"
-    )
+    ) == "exp/runs/é 测试/metrics.json"
     assert module._render_path("with space.json", workspace_real, exact_paths, "exp") == (
-        "[exp/with space.json](exp/with%20space.json)"
+        "exp/with space.json"
     )
     assert module._render_path("runs/missing.json", workspace_real, exact_paths, "exp") == (
         "exp/runs/missing.json"
@@ -1122,14 +1122,14 @@ def test_q09_sanitizer_and_safe_link_helpers(tmp_path: Path, monkeypatch) -> Non
             assert module._render_path(raw_path, workspace_real, exact_paths, "exp") == (
                 "<redacted-path>"
             )
+        assert module._render_path(
+            "runs/é 测试/metrics.json", workspace_real, exact_paths, "exp"
+        ) == "exp/runs/é 测试/metrics.json"
     assert module._render_path("", workspace_real, exact_paths, "exp") == "<redacted-path>"
     assert module._render_path(None, workspace_real, exact_paths, "exp") == "none"
     assert module._render_path(
         str(existing_file), workspace_real, exact_paths
-    ) == (
-        "[exp/runs/é 测试/metrics.json]"
-        "(exp/runs/%C3%A9%20%E6%B5%8B%E8%AF%95/metrics.json)"
-    )
+    ) == "exp/runs/é 测试/metrics.json"
     assert module._render_path(str(outside / "secret.txt"), workspace_real, exact_paths) == (
         "<redacted-path>"
     )
@@ -1146,10 +1146,7 @@ def test_q09_sanitizer_and_safe_link_helpers(tmp_path: Path, monkeypatch) -> Non
     )
     assert module._render_path(
         "metrics.json", workspace_real, exact_paths, "exp", "runs/é 测试"
-    ) == (
-        "[exp/runs/é 测试/metrics.json]"
-        "(exp/runs/%C3%A9%20%E6%B5%8B%E8%AF%95/metrics.json)"
-    )
+    ) == "exp/runs/é 测试/metrics.json"
 
     redacted = module._redact_text(
         "path /home/runner/work/repo/file.txt and C:\\Users\\runner\\file.txt and "
@@ -2420,12 +2417,21 @@ def test_q09_docs_and_action_metadata_describe_summary_contract() -> None:
         "safe token boundaries",
         "device spellings",
         "parent directory",
-        "hosted run check for relative links is still pending",
+        "hosted consumer verification",
+        "sanitized plain relative path text",
+        "no Markdown link",
+        "resolves relative Markdown hrefs against the run URL",
         "missing or non-clean",
         "fixed assurance failure reason takes precedence",
         "Could not write the Action step summary; exit code 2.",
     ):
         assert needle in normalized, f"docs/ci-verification.md is missing {needle!r}"
+    for stale in (
+        "hosted run check for relative links is still pending",
+        "If the pending check shows broken relative links",
+        "Relative links render only when",
+    ):
+        assert stale not in normalized, f"docs/ci-verification.md still says {stale!r}"
     launcher_text = LAUNCHER.read_text(encoding="utf-8")
     for needle in (
         "MAX_JSON_CAPTURE_BYTES",

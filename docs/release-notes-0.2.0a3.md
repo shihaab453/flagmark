@@ -145,9 +145,11 @@ Earlier release details remain available in the
   and has no workspace-level policy gate in v1. Existing validation, assurance
   and Action diagnostic outputs remain non-gating.
 - **Action limits.** The composite Action is opt-in and not referenced by this
-  repository's workflows. Workspace scope skips the assurance diagnostic, and
-  relative link behavior on hosted run pages remains subject to a pending
-  hosted check as documented in
+  repository's workflows. Workspace scope skips the assurance diagnostic.
+  GitHub-hosted run pages resolve relative Markdown hrefs against the run URL
+  rather than the repository tree, so the summary renders sanitized plain
+  relative path text for finding, claim and member paths and emits no relative
+  links, as documented in
   [Running FlagMark in GitHub Actions CI](ci-verification.md).
 - **Input and platform limits remain documented.** Streamed and compact-state
   work did not widen the documented memory, cap, recursion, CSV, JSONL or
