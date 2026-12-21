@@ -465,14 +465,18 @@ wants an explicit assurance policy can use the existing experiment-scope CLI
 command:
 
 ```text
-flagmark experiment assurance-gate PATH --policy POLICY [--policy POLICY ...] [--json]
+flagmark experiment assurance-gate PATH --policy POLICY [--policy POLICY ...]
+    [--run RUN_ID ... | --result RESULT_ID ... | --artifact ARTIFACT_ID ... | --claim CLAIM_ID ...]
+    [--json]
 ```
 
-(also `runevidence assurance-gate`). It is read-only, writes nothing, takes no
-lock, uses no database and makes no network access. `--policy` is required and
-repeatable; there is no default or inferred policy, and duplicate names are
-deduplicated. Each value must be an exact, case-sensitive member of this fixed
-set:
+(also `runevidence assurance-gate`). See the existing
+[assurance policy gate](claim-review-and-assurance.md#assurance-policy-gate)
+contract for the complete selection grammar. It is read-only, writes nothing,
+takes no lock, uses no database and makes no network access. `--policy` is
+required and repeatable; there is no default or inferred policy, and duplicate
+names are deduplicated. Each value must be an exact, case-sensitive member of
+this fixed set:
 
 - `verified-results`: every selected result is `value_verified` with
   `value_verified: true`; a locator-less result fails.
@@ -497,12 +501,36 @@ Gate exit codes are separate from validation consistency:
 - `1`: one or more selected rows failed a requested policy, or manifest
   integrity reported errors. A manifest integrity failure fails the gate even
   when selected rows look verified.
-- `2`: the gate could not evaluate the request, including missing or unknown
-  `--policy`, an invalid or conflicting selector, an unknown ID, empty
-  selection, manifest load failure, usage error or unexpected failure. `--json`
-  emits one `runevidence-assurance-gate-v1` result document or one
-  `runevidence-assurance-gate-error-v1` error envelope; text errors are fixed
-  `ERROR (<CODE>): ...` lines that do not echo submitted values.
+- `2`: the gate could not evaluate the request. This includes missing or
+  unknown `--policy`, an invalid or conflicting selector, an unknown ID, empty
+  selection, manifest load failure, argparse usage errors and unexpected
+  failures.
+
+The output shape depends on the failure class, matching the existing
+[assurance policy gate](claim-review-and-assurance.md#assurance-policy-gate)
+contract:
+
+- Successful evaluation with `--json` prints one
+  `runevidence-assurance-gate-v1` result document; without `--json` it prints
+  the bounded text gate report.
+- Semantic gate refusals using the fixed codes `INVALID_POLICY`,
+  `INVALID_SELECTION`, `CONFLICTING_SELECTION`, `UNKNOWN_ID`, `EMPTY_SCOPE`
+  and `ASSURANCE_ERROR` are the only errors that print one
+  `runevidence-assurance-gate-error-v1` document with `--json`, or one fixed
+  `ERROR (<CODE>): ...` line without `--json`. They do not echo submitted
+  values.
+- Missing, unreadable, corrupt or schema-invalid manifest load failures reuse
+  the existing loader report exactly as `assurance` does: with `--json` they
+  print validate-shaped loader JSON with top-level `manifest`, `ok: false`,
+  `exit_code: 2`, `counts` and `findings`, and no gate format document or
+  policy evaluation; without `--json` text prints loader findings such as
+  `ERROR manifest-not-found: ...` followed by
+  `INVALID: manifest could not be checked (exit 2)`.
+- Missing `PATH`, missing `--policy`, unknown options and missing option values
+  are ordinary argparse usage errors printed to stderr with stdout empty and
+  exit `2`, even when `--json` is passed; they emit no JSON document.
+- Unexpected report-building errors and a broken output pipe map to the fixed
+  `ASSURANCE_ERROR` semantic refusal, exit `2`.
 
 ### Combine validation and a policy in CI
 
