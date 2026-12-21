@@ -238,6 +238,10 @@ Read these before relying on a green `validate` for anything important.
 
 ## Machine-readable output
 
+The `adapters --diagnose` option and the `runevidence-adapters-diagnosis-v1` diagnosis document
+are in the current source tree (proposed `0.2.0a3`, unpublished; not in the published
+`0.2.0a2` package).
+
 Two envelope families are stable:
 
 - `runevidence-*`: `validate`/`inspect` reports, the comparability result and error
@@ -253,11 +257,11 @@ Two envelope families are stable:
 
 Write commands (`init`, `rehash`, `add`, `schema`, `capture` unless `--json`)
 print text only and say so in their help. `adapters` prints its text list by
-default, its existing `--json` list, or with `--diagnose` the fixed diagnosis
-text or `runevidence-adapters-diagnosis-v1` document with `--json`; it writes
-nothing. `rescan` is the exception among the writers: it prints the text
-report, or one `runevidence-rescan-v1` document with `--json`, including on a
-refusal. Adapter diagnosis never auto-installs.
+default, its existing `--json` list, or with `--diagnose` (current source tree, proposed
+`0.2.0a3`; not in published `0.2.0a2`) the fixed diagnosis text or
+`runevidence-adapters-diagnosis-v1` document with `--json`; it writes nothing. `rescan` is the
+exception among the writers: it prints the text report, or one `runevidence-rescan-v1` document
+with `--json`, including on a refusal. Adapter diagnosis never auto-installs.
 
 ## Non-goals (V1)
 

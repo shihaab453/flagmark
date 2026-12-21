@@ -7,10 +7,15 @@ output, streams and disk effects:
 - `flagmark experiment <args...>` runs the `runevidence` command with the same arguments.
 - `flagmark workspace <args...>` runs the `rungraph` command with the same arguments.
 
-Human-readable hint lines printed by `flagmark experiment ...` use
-`flagmark experiment ...` command spellings, and a future workspace hint uses
-`flagmark workspace ...`. Only fixed literal command tokens in enumerated human
-hints, Next lines, footers and error texts are re-rendered; paths and IDs are
+Availability: for experiment commands that print a legacy command hint, the
+published `0.2.0a2` packages still use the legacy `runevidence` hint and
+`Next:` spellings under both entry points, except that `author-batch` already
+printed `Next: flagmark experiment validate` under both entry points, and
+workspace commands have no `Next:` hint lines. In the current source tree
+(proposed `0.2.0a3`, unpublished), human-readable hint lines printed by
+`flagmark experiment ...` use `flagmark experiment ...` command spellings, and
+a future workspace hint uses `flagmark workspace ...`. Only fixed literal command tokens in
+enumerated human hints, Next lines, footers and error texts are re-rendered; paths and IDs are
 not rewritten or re-quoted. Legacy `runevidence` and `rungraph` output stays
 byte-identical to its historical text. Machine-readable JSON is unchanged on
 both entry points: finding `hint` and report `note` fields keep the legacy
@@ -33,9 +38,10 @@ PowerShell (Windows) and bash (macOS/Linux) where they differ.
 
 ### 1. Install (2 minutes)
 
+Install the published `0.2.0a2` alpha from PyPI with an explicit pin in a fresh virtual
+environment:
+
 ```bash
-git clone https://github.com/shihaab453/flagmark.git flagmark
-cd flagmark
 python -m venv .venv
 ```
 
@@ -51,24 +57,40 @@ source .venv/bin/activate         # bash
 Then install FlagMark and check it works:
 
 ```bash
-pip install -e .
-runevidence --version
+pip install "flagmark==0.2.0a2"
+flagmark --version
 ```
 
-`-e` ("editable") means the installed command runs the code in this folder, so edits take effect without reinstalling.
-
-If you only want the command, install it straight from GitHub without cloning:
-
-```bash
-pip install "git+https://github.com/shihaab453/flagmark.git"
-```
-
-FlagMark is licensed under [Apache-2.0](../LICENSE). Optional adapters are separate packages
-published on PyPI at `0.2.0a2` as `flagmark-<tool>` and also live in this repository.
-Install an adapter alongside the pinned core:
+The pinned command prints `flagmark 0.2.0a2`. FlagMark is licensed under
+[Apache-2.0](../LICENSE). Optional adapters are separate packages published on
+PyPI at `0.2.0a2` as `flagmark-<tool>`. Install an adapter alongside the pinned core:
 
 ```bash
 pip install "flagmark==0.2.0a2" "flagmark-mlflow==0.2.0a2"
+```
+
+See [Adapters](#adapters) for each package and its layout. There is deliberately no
+`all-adapters` extra: install each adapter distribution with its own pin.
+
+#### Optional: install from a source checkout
+
+Use a repository checkout only if you want to read or change FlagMark's source. The checkout
+stays supported. These commands use an editable install for development, so edits take effect
+without reinstalling:
+
+```bash
+git clone https://github.com/shihaab453/flagmark.git flagmark
+cd flagmark
+python -m venv .venv
+source .venv/bin/activate         # Windows: .venv\Scripts\Activate.ps1
+pip install -e .
+flagmark --version
+```
+
+If you only want the command from GitHub without cloning, install it directly:
+
+```bash
+pip install "git+https://github.com/shihaab453/flagmark.git"
 ```
 
 From the repository root, install core and one adapter together:
@@ -83,9 +105,10 @@ Or install core and every adapter from the checkout with the checked-in list:
 pip install -r requirements-adapters.txt
 ```
 
-See [Adapters](#adapters) for each package and its layout. There is deliberately no
-`all-adapters` extra: install each adapter distribution with its own pin, or use
-the repository package paths above.
+The published packages and the checkout still include the legacy `runevidence` and `rungraph`
+commands. The walkthrough below uses the legacy `runevidence` form; every command also accepts
+`flagmark experiment ...`. The example folders under `examples/` live in the repository checkout,
+so a pip-only install can use the demo archive from the README instead.
 
 ### 2. Inspect the example experiment (1 minute)
 
@@ -354,9 +377,9 @@ diverged job. Write-up: [docs/dogfood-mlp-sweep-20261025.md](dogfood-mlp-sweep-2
 | `runevidence add PATH FILE...` / `flagmark experiment add PATH FILE...` | Track new files or folders without re-running `init` (`--id`, `--kind`, `--run`, `--no-run`, `--volatile`, `--dry-run`). `add PATH DIR --directory --id ID` records one folder as a directory artifact. |
 | `runevidence author-batch PATH --file BATCH.json [--dry-run] [--json]` / `flagmark experiment author-batch PATH --file BATCH.json [--dry-run] [--json]` | Transactionally add multiple runs, existing-file artifacts, results, claims and relationships from one strict JSON object. Reads artifacts through the protected bounded reader, validates JSON-pointer locators, existing `jsonl` locator objects on schema 0.3 through 0.11 and existing `csv-cell` locator objects on schema 0.4 through 0.11 (strict JSONL and CSV profiles, shared selection and value comparison, source digest checks and the candidate csv-cell manifest cap check for added csv-cell results; other structured locator kinds remain refused) and all final references before the one atomic write, saves a backup generation, refuses duplicate/conflicting IDs and leaves the manifest untouched on any failure; repeating the same batch is a no-op. Dry run writes nothing. See [Authoring JSON files](authoring-files.md#transactional-batch-authoring-flagmark-experiment-author-batch-path---file-batchjson). |
 | `runevidence result add\|edit\|remove PATH --file RESULT\|--id ID [--dry-run] [--json]` / `flagmark experiment result add\|edit\|remove PATH --file RESULT\|--id ID [--dry-run] [--json]` | Add, edit or remove a recorded result. References must resolve; the edited manifest is validated and written atomically with a stale-byte check. |
-| `runevidence pin-bind PATH --plan PLAN.json [--apply] [--dry-run] [--json]` / `flagmark experiment pin-bind PATH --plan PLAN.json [--apply] [--dry-run] [--json]` | Opt-in local provenance-pin binding: preview attaching one existing recorded artifact to one declared `metadata.provenance_pins` entry after verifying the present bytes match both recorded and declared digests, or with explicit `--apply` take the writer admission lock where supported, verify a reviewed five-key plan bound to the exact manifest SHA-256, update only that pin's `artifact_id`, validate the candidate, reuse or create the next backup generation and perform one staged atomic replacement. Default preview and `--dry-run` take no lock, write nothing and create no backup; `--apply` and `--dry-run` are mutually exclusive grammar errors. Only target-artifact bytes are checked via the existing protected snapshot and check path; a wrong declared digest refuses `PIN_DIGEST_MISMATCH`, stale artifact bytes `ARTIFACT_STALE`, non-verifiable artifacts (including directory, volatile, digest-less, missing, unreadable or capped targets) `ARTIFACT_NOT_VERIFIABLE`, already-bound different IDs `ALREADY_BOUND` and malformed pins `INVALID_PIN`. Success JSON is `runevidence-provenance-pin-bind-v1` with `local_verification: "artifact_bytes_match_declared_pin_digest"`, `scientific_validity: "not_evaluated"` and honest `backup`/`backup_created` reporting; refusals use fixed redacted codes and exit `2`. Exit `0` or `2` only. See [Local provenance-pin binding](claim-review-and-assurance.md#local-provenance-pin-binding). |
+| `runevidence pin-bind PATH --plan PLAN.json [--apply] [--dry-run] [--json]` / `flagmark experiment pin-bind PATH --plan PLAN.json [--apply] [--dry-run] [--json]` | Current source tree (proposed `0.2.0a3`, unpublished; not in published `0.2.0a2`). Opt-in local provenance-pin binding: preview attaching one existing recorded artifact to one declared `metadata.provenance_pins` entry after verifying the present bytes match both recorded and declared digests, or with explicit `--apply` take the writer admission lock where supported, verify a reviewed five-key plan bound to the exact manifest SHA-256, update only that pin's `artifact_id`, validate the candidate, reuse or create the next backup generation and perform one staged atomic replacement. Default preview and `--dry-run` take no lock, write nothing and create no backup; `--apply` and `--dry-run` are mutually exclusive grammar errors. Only target-artifact bytes are checked via the existing protected snapshot and check path; a wrong declared digest refuses `PIN_DIGEST_MISMATCH`, stale artifact bytes `ARTIFACT_STALE`, non-verifiable artifacts (including directory, volatile, digest-less, missing, unreadable or capped targets) `ARTIFACT_NOT_VERIFIABLE`, already-bound different IDs `ALREADY_BOUND` and malformed pins `INVALID_PIN`. Success JSON is `runevidence-provenance-pin-bind-v1` with `local_verification: "artifact_bytes_match_declared_pin_digest"`, `scientific_validity: "not_evaluated"` and honest `backup`/`backup_created` reporting; refusals use fixed redacted codes and exit `2`. Exit `0` or `2` only. See [Local provenance-pin binding](claim-review-and-assurance.md#local-provenance-pin-binding). |
 | `runevidence evidence add\|edit\|remove PATH --file CLAIM\|--id ID [--dry-run] [--json]` / `flagmark experiment evidence add\|edit\|remove PATH --file CLAIM\|--id ID [--dry-run] [--json]` | Add, edit or remove a claim/evidence entry and its `supports`/`contradicts` IDs. |
-| `runevidence claim-correct PATH --plan PLAN.json [--apply] [--dry-run] [--json]` / `flagmark experiment claim-correct PATH --plan PLAN.json [--apply] [--dry-run] [--json]` | Opt-in deliberate claim-text correction: preview one human-supplied replacement claim text bound to the exact reviewed manifest SHA-256, or with explicit `--apply` take the folder admission lock where supported, verify the current manifest bytes, reuse existing evidence-edit validation, save or reuse the next backup generation and perform one staged atomic replacement. Default preview and `--dry-run` take no lock, write nothing and create no backup; `--apply` and `--dry-run` are mutually exclusive grammar errors. Reusing an applied plan without refreshing the expected digest refuses `STALE_MANIFEST`; a matching-digest no-op writes nothing. Success JSON is `runevidence-claim-correct-v1` with `human_review: "human_supplied_claim_text"`, `evidence_verification: "not_performed"`, `scientific_validity: "not_evaluated"` and `backup_created`; refusals use fixed redacted codes such as `INVALID_PLAN`, `STALE_MANIFEST`, `CLAIM_NOT_FOUND`, `AMBIGUOUS_CLAIM`, `INVALID_EDIT`, `BUSY`, `LOCK_UNAVAILABLE`, `BACKUP_FAILED` and `SAVE_FAILED`. Exit `0` or `2` only. See [Deliberate claim-text correction](claim-review-and-assurance.md#deliberate-claim-text-correction). |
+| `runevidence claim-correct PATH --plan PLAN.json [--apply] [--dry-run] [--json]` / `flagmark experiment claim-correct PATH --plan PLAN.json [--apply] [--dry-run] [--json]` | Current source tree (proposed `0.2.0a3`, unpublished; not in published `0.2.0a2`). Opt-in deliberate claim-text correction: preview one human-supplied replacement claim text bound to the exact reviewed manifest SHA-256, or with explicit `--apply` take the folder admission lock where supported, verify the current manifest bytes, reuse existing evidence-edit validation, save or reuse the next backup generation and perform one staged atomic replacement. Default preview and `--dry-run` take no lock, write nothing and create no backup; `--apply` and `--dry-run` are mutually exclusive grammar errors. Reusing an applied plan without refreshing the expected digest refuses `STALE_MANIFEST`; a matching-digest no-op writes nothing. Success JSON is `runevidence-claim-correct-v1` with `human_review: "human_supplied_claim_text"`, `evidence_verification: "not_performed"`, `scientific_validity: "not_evaluated"` and `backup_created`; refusals use fixed redacted codes such as `INVALID_PLAN`, `STALE_MANIFEST`, `CLAIM_NOT_FOUND`, `AMBIGUOUS_CLAIM`, `INVALID_EDIT`, `BUSY`, `LOCK_UNAVAILABLE`, `BACKUP_FAILED` and `SAVE_FAILED`. Exit `0` or `2` only. See [Deliberate claim-text correction](claim-review-and-assurance.md#deliberate-claim-text-correction). |
 | `runevidence relationship add\|remove PATH --file REL\|--index N [--dry-run] [--json]` / `flagmark experiment relationship add\|remove PATH --file REL\|--index N [--dry-run] [--json]` | Add or remove a recorded relationship. |
 | `runevidence artifact edit\|remove PATH --file ARTIFACT\|--id ID [--dry-run] [--json]` / `flagmark experiment artifact edit\|remove PATH --file ARTIFACT\|--id ID [--dry-run] [--json]` | Edit recorded artifact metadata, or untrack an artifact whose file should no longer be recorded. Removal refuses while a result, condition selector, claim or relationship still names it. `--with-results` also removes the results whose `artifact_id` is that artifact in the same edit; it refuses if any of those results is cited. |
 | `runevidence schema [-o FILE\|--output FILE]` / `flagmark experiment schema [-o FILE\|--output FILE]` | Print the 0.1 manifest JSON Schema (also committed at `schema/runevidence.schema.json`). The separate 0.2 schema is `schema/runevidence-0.2.schema.json`. |
@@ -364,7 +387,7 @@ diverged job. Write-up: [docs/dogfood-mlp-sweep-20261025.md](dogfood-mlp-sweep-2
 | `runevidence db-check PATH --db FILE` / `flagmark experiment db-check PATH --db FILE` | Compare a derived SQLite cache with the manifest snapshot (`--json`); exit 1 on drift. |
 | `runevidence db-query --db FILE --sql SELECT` / `flagmark experiment db-query --db FILE --sql SELECT` | Run one read-only SELECT/WITH query against the derived cache (`--limit`, JSON); writes are refused. |
 | `runevidence db-import --db FILE --output FILE` / `flagmark experiment db-import --db FILE --output FILE` | Rebuild a JSON manifest from a derived cache (`--force`, `--json`); the imported JSON is validated before writing. A new path is authored from the cache. A replaced output must be the document the cache was exported from, and the document rebuilt from the cache must be content-equal to it; otherwise the import refuses with a fixed message and writes nothing, so `--force` alone never authorizes replacement. A replaced output is kept as a new `.bak` generation verified equal to the replaced bytes, and the write takes the normal admission lock where supported. |
-| `runevidence adapters` / `flagmark experiment adapters` | List installed adapters (`--json` for names, descriptions and modules). The optional packages are Hydra, MLflow, TensorBoard, Sacred, Keras, Lightning and W&B summary. Add `--diagnose [--json] [--adapter NAME]` for read-only diagnosis of installed `runevidence.adapters` entry points: fixed text or one `runevidence-adapters-diagnosis-v1` JSON document with statuses `healthy`, `missing-dependency`, `import-failed`, `malformed-entry-point`, `invalid-adapter`, `built-in-conflict`, `duplicate-name` and `absent`; exit `0` all healthy, `1` any problem or selected absent, `2` for fixed `diagnose-required`, `invalid-adapter-name`, `too-many-entry-points` (256 cap) or `entry-point-enumeration-failed` errors; fixed envelopes, safe labels and no raw detail mode. Default output bytes and exits are unchanged; diagnosis imports plugins only at the same import boundary as normal discovery, writes nothing and never auto-installs. See [Diagnosing adapter discovery](adapters.md#diagnosing-adapter-discovery). |
+| `runevidence adapters` / `flagmark experiment adapters` | List installed adapters (`--json` for names, descriptions and modules). The optional packages are Hydra, MLflow, TensorBoard, Sacred, Keras, Lightning and W&B summary. Add `--diagnose [--json] [--adapter NAME]` (current source tree, proposed `0.2.0a3`, unpublished; not in published `0.2.0a2`) for read-only diagnosis of installed `runevidence.adapters` entry points: fixed text or one `runevidence-adapters-diagnosis-v1` JSON document with statuses `healthy`, `missing-dependency`, `import-failed`, `malformed-entry-point`, `invalid-adapter`, `built-in-conflict`, `duplicate-name` and `absent`; exit `0` all healthy, `1` any problem or selected absent, `2` for fixed `diagnose-required`, `invalid-adapter-name`, `too-many-entry-points` (256 cap) or `entry-point-enumeration-failed` errors; fixed envelopes, safe labels and no raw detail mode. Default output bytes and exits are unchanged; diagnosis imports plugins only at the same import boundary as normal discovery, writes nothing and never auto-installs. See [Diagnosing adapter discovery](adapters.md#diagnosing-adapter-discovery). |
 | `runevidence adapter-tags PATH --adapter NAME [--json]` / `flagmark experiment adapter-tags PATH --adapter NAME [--json]` | Read-only scalar tag inventory for one folder: every distinct supported scalar tag with its entry count and a literal `init --tags` pattern. Prints one listing in text or `--json` in one `runevidence-adapter-tags-v1` document; never reads or writes a manifest, produces no schema or result, and does not assess claim validity. See the [TensorBoard guide](tensorboard-guide.md). |
 | `runevidence rescan PATH [--adapter NAME] [--tags PATTERN]... [--include-strings] [--include-histograms] [--include-images] [--include-audio] [--include-tensors] [--include-tf2-media] [--include-tf2-histograms] [--accept-values] [--prune-stale] [--accept-digest] [--dry-run] [--json]` / `flagmark experiment rescan PATH [--adapter NAME] [--tags PATTERN]... [--include-strings] [--include-histograms] [--include-images] [--include-audio] [--include-tensors] [--include-tf2-media] [--include-tf2-histograms] [--accept-values] [--prune-stale] [--accept-digest] [--dry-run] [--json]` | Merge new observations into an existing schema 0.5 to 0.11 manifest without losing authored runs, results, claims or relationships: appended entries, refreshed digests, opt-in value acceptance, and uncited stale-result pruning, all under one writer lock and one atomic replacement. Every run reports ten classes plus `skipped` (`added`, `unchanged`, `changed`, digest and type conflicts, `stale`, `out_of_scope`, `orphaned`, `authored_preserved`, `not_found`); `--json` prints one `runevidence-rescan-v1` document whose counts equal its arrays. A changed artifact digest is refreshed when every result on it was compared; `--accept-digest` also accepts one that leaves a result uncompared. The `--include-*` flags must select the manifest's declared schema, and `--tags` narrows the comparison only: a result outside either selection is kept as out of scope instead of being dropped. A refusal exits `2` with one fixed line, nothing written and no backup; `--dry-run` reports the same plan without a lock, a backup or a write. No schema change and no migration. See [Resumed runs and rescan](tensorboard-guide.md#resumed-runs-and-rescan). |
 
@@ -396,7 +419,7 @@ load or usage failure.
 | `runevidence review-gate A B [--policy new-flags\|new-flags-or-removals\|any-review]` / `flagmark experiment review-gate A B [--policy new-flags\|new-flags-or-removals\|any-review]` | CI policy gate over recorded review changes; exit `1` when policy is violated. The default policy is `new-flags`. |
 | `runevidence claim-review PATH [--before BEFORE] [--json] [--gate]` / `flagmark experiment claim-review PATH [--before BEFORE] [--json] [--gate]` | Read-only post-change claim review: checks current artifact integrity/source values and reports claims needing human text review with exact claim text, source, old/new result values, changed artifact digests and heuristic literal hints. `--before` supplies authoritative old/new recorded values; `--gate` exits `1` on outstanding review or failed integrity. See [Claim review and provenance assurance](claim-review-and-assurance.md). |
 | `runevidence assurance PATH [--json]` / `flagmark experiment assurance PATH [--json]` | Read-only assurance summary categorising byte-verified present artifacts, verified locator values, declared-unverified provenance pins, analysis-summary metadata and unsupported/unknown upstream evidence. See [Claim review and provenance assurance](claim-review-and-assurance.md). |
-| `runevidence assurance-gate PATH --policy POLICY [--policy POLICY ...] [--run RUN_ID ...]\|--result RESULT_ID ...\|--artifact ARTIFACT_ID ...\|--claim CLAIM_ID ...] [--json]` / `flagmark experiment assurance-gate PATH --policy POLICY [--policy POLICY ...] [--run RUN_ID ...]\|--result RESULT_ID ...\|--artifact ARTIFACT_ID ...\|--claim CLAIM_ID ...] [--json]` | Opt-in read-only CI policy gate over the existing assurance categories. Fixed policies are `verified-results`, `verified-artifacts` and `verified-provenance-pins`; `--policy` is required and repeatable, and selectors are optional exact IDs from one family only. Exit `0` when every requested policy passes on non-empty selected rows with no manifest integrity errors; exit `1` for selected policy failures or a manifest integrity error; exit `2` when the gate cannot evaluate the request. `--json` emits `runevidence-assurance-gate-v1` or `runevidence-assurance-gate-error-v1`. See [Assurance policy gate](claim-review-and-assurance.md#assurance-policy-gate). |
+| `runevidence assurance-gate PATH --policy POLICY [--policy POLICY ...] [--run RUN_ID ...]\|--result RESULT_ID ...\|--artifact ARTIFACT_ID ...\|--claim CLAIM_ID ...] [--json]` / `flagmark experiment assurance-gate PATH --policy POLICY [--policy POLICY ...] [--run RUN_ID ...]\|--result RESULT_ID ...\|--artifact ARTIFACT_ID ...\|--claim CLAIM_ID ...] [--json]` | Current source tree (proposed `0.2.0a3`, unpublished; not in published `0.2.0a2`). Opt-in read-only CI policy gate over the existing assurance categories. Fixed policies are `verified-results`, `verified-artifacts` and `verified-provenance-pins`; `--policy` is required and repeatable, and selectors are optional exact IDs from one family only. Exit `0` when every requested policy passes on non-empty selected rows with no manifest integrity errors; exit `1` for selected policy failures or a manifest integrity error; exit `2` when the gate cannot evaluate the request. `--json` emits `runevidence-assurance-gate-v1` or `runevidence-assurance-gate-error-v1`. See [Assurance policy gate](claim-review-and-assurance.md#assurance-policy-gate). |
 
 Fingerprint formats are frozen per schema: see
 [docs/fingerprint-formats.md](fingerprint-formats.md) for both algorithms,

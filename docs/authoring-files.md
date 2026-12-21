@@ -60,6 +60,9 @@ merged. IDs name results, artifacts, runs or other evidence in the same manifest
 
 ## Claim-text correction plan (`flagmark experiment claim-correct --plan PLAN.json`)
 
+`claim-correct` is available in the current source tree (proposed `0.2.0a3`, unpublished; not in
+the published `0.2.0a2` package).
+
 `claim-correct` reads one strict UTF-8 JSON object of at most 65,536 bytes from `--plan`, with
 exactly these four keys and no others:
 
@@ -85,6 +88,9 @@ non-finite constants and over-cap files are refused. Preview is the default and 
 for the exact output and refusal contract.
 
 ## Provenance-pin binding plan (`flagmark experiment pin-bind --plan PLAN.json`)
+
+`pin-bind` is available in the current source tree (proposed `0.2.0a3`, unpublished; not in the
+published `0.2.0a2` package).
 
 `pin-bind` reads one strict UTF-8 JSON object of at most 65,536 bytes from `--plan`, with
 exactly these five keys and no others:
