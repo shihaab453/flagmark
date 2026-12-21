@@ -740,6 +740,64 @@ def test_docs_cover_the_recipe_contract_and_limitations() -> None:
     ):
         assert needle in _docs_adapter_step()["run"], f"adapter example is missing {needle!r}"
 
+    policy_heading = "## Validation plus an opt-in assurance policy (experiment scope only)"
+    assert policy_heading in text
+    policy_text = text.split(policy_heading, 1)[1].split(
+        "## Dedicated verification job rule", 1
+    )[0]
+    policy_normalized = " ".join(policy_text.split())
+    for needle in (
+        "Action has no policy input",
+        "experiment scope only",
+        "no workspace-level assurance policy gate",
+        "verified-results",
+        "verified-artifacts",
+        "verified-provenance-pins",
+        "INVALID_POLICY",
+        "INVALID_SELECTION",
+        "CONFLICTING_SELECTION",
+        "UNKNOWN_ID",
+        "EMPTY_SCOPE",
+        "ASSURANCE_ERROR",
+        "runevidence-assurance-gate-v1",
+        "runevidence-assurance-gate-error-v1",
+        "are the only errors that print one",
+        "manifest-not-found",
+        "INVALID: manifest could not be checked (exit 2)",
+        "validate-shaped loader JSON",
+        "no gate format document",
+        "argparse usage errors printed to stderr with stdout empty",
+        "even when `--json` is passed",
+        "no JSON document",
+        "0.2.0a2",
+        "0.2.0a3",
+        "1f3ebf33960243270cae2026f9f0ce29fde0db47",
+        "source-revision",
+        "Do not add a policy step or policy input",
+        "--run RUN_ID ... | --result RESULT_ID ... | --artifact ARTIFACT_ID ... | --claim CLAIM_ID ...",
+    ):
+        assert needle in policy_normalized, (
+            f"docs/ci-verification.md policy section is missing {needle!r}"
+        )
+    for command in (
+        '"$FLAGMARK_BIN" experiment validate --strict -- "$FLAGMARK_TARGET"',
+        '"$FLAGMARK_BIN" experiment assurance-gate --policy verified-results -- "$FLAGMARK_TARGET"',
+    ):
+        assert command in policy_text, f"docs policy example is missing {command!r}"
+
+    action = yaml.safe_load(
+        (ROOT / ".github" / "actions" / "flagmark-verify" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert set(action["inputs"]) == {
+        "scope",
+        "path",
+        "strict",
+        "version",
+        "source-revision",
+    }
+
 
 def test_new_recipe_and_docs_pass_the_public_text_checker() -> None:
     result = subprocess.run(
@@ -1059,6 +1117,61 @@ def test_negative_trace_b_missing_manifest_is_could_not_check_exit_two(runner_en
     assert "INVALID: manifest could not be checked (exit 2)" in output
     assert result["assurance"] is None
     assert result["final_exit"] == 2
+
+    scripts = Path(sysconfig.get_path("scripts"))
+    entry = scripts / ("flagmark.exe" if os.name == "nt" else "flagmark")
+    missing = workspace / "examples" / "generic-experiment"
+
+    def gate(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(entry), "experiment", "assurance-gate", *arguments],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    loader_json = gate("--policy", "verified-results", "--json", "--", str(missing))
+    assert loader_json.returncode == 2
+    assert loader_json.stderr == ""
+    loader_data = json.loads(loader_json.stdout)
+    assert set(loader_data) == {"manifest", "ok", "exit_code", "counts", "findings"}
+    assert loader_data["manifest"] == str(missing)
+    assert loader_data["ok"] is False
+    assert loader_data["exit_code"] == 2
+    assert any(finding["code"] == "manifest-not-found" for finding in loader_data["findings"])
+
+    loader_text = gate("--policy", "verified-results", "--", str(missing))
+    assert loader_text.returncode == 2
+    assert "ERROR manifest-not-found:" in loader_text.stdout
+    assert "INVALID: manifest could not be checked (exit 2)" in loader_text.stdout
+    assert "Gate:" not in loader_text.stdout
+
+    semantic_json = gate("--policy", "not-a-policy", "--json", "--", str(missing))
+    assert semantic_json.returncode == 2
+    semantic_data = json.loads(semantic_json.stdout)
+    assert set(semantic_data) == {"format", "ok", "exit_code", "error"}
+    assert semantic_data["format"] == "runevidence-assurance-gate-error-v1"
+    assert semantic_data["ok"] is False
+    assert semantic_data["exit_code"] == 2
+    assert semantic_data["error"]["code"] == "INVALID_POLICY"
+    assert "not-a-policy" not in semantic_json.stdout + semantic_json.stderr
+
+    semantic_text = gate("--policy", "not-a-policy", "--", str(missing))
+    assert semantic_text.returncode == 2
+    assert semantic_text.stdout.startswith("ERROR (INVALID_POLICY): ")
+    assert "not-a-policy" not in semantic_text.stdout + semantic_text.stderr
+
+    for arguments in (
+        ("--json", "--", str(missing)),
+        ("--policy", "verified-results", "--json"),
+        ("--policy", "verified-results", "--unknown", "--", str(missing)),
+        ("--policy",),
+    ):
+        usage = gate(*arguments)
+        assert usage.returncode == 2, (arguments, usage.stdout, usage.stderr)
+        assert usage.stdout == "", (arguments, usage.stdout)
+        assert "usage:" in usage.stderr, (arguments, usage.stderr)
+
     assert _snapshot(workspace) == before
 
 

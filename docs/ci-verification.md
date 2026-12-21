@@ -457,6 +457,129 @@ contract safe. It appends only the bounded summary to the runner
 It does not promise macOS; an unclaimed OS fails closed with `status: error`
 and exit `2`.
 
+## Validation plus an opt-in assurance policy (experiment scope only)
+
+The recipe and the composite Action are validation checks, not assurance policy
+gates. They remain unchanged and the Action has no policy input. A project that
+wants an explicit assurance policy can use the existing experiment-scope CLI
+command:
+
+```text
+flagmark experiment assurance-gate PATH --policy POLICY [--policy POLICY ...]
+    [--run RUN_ID ... | --result RESULT_ID ... | --artifact ARTIFACT_ID ... | --claim CLAIM_ID ...]
+    [--json]
+```
+
+(also `runevidence assurance-gate`). See the existing
+[assurance policy gate](claim-review-and-assurance.md#assurance-policy-gate)
+contract for the complete selection grammar. It is read-only, writes nothing,
+takes no lock, uses no database and makes no network access. `--policy` is
+required and repeatable; there is no default or inferred policy, and duplicate
+names are deduplicated. Each value must be an exact, case-sensitive member of
+this fixed set:
+
+- `verified-results`: every selected result is `value_verified` with
+  `value_verified: true`; a locator-less result fails.
+- `verified-artifacts`: every selected artifact is `byte_verified` with
+  `byte_verified: true`; directory artifacts, volatile files and digest-less
+  files fail.
+- `verified-provenance-pins`: every selected pin is `verified_present_bytes`;
+  zero selected pins is `EMPTY_SCOPE` exit `2`, never a vacuous pass.
+
+The command is experiment scope only in v1. There is no workspace-level
+assurance policy gate: a workspace root is not a gate target, and workspace
+scope remains validation-only without a policy gate or a workspace provenance
+report. Policy evaluation reuses the existing
+[assurance report](claim-review-and-assurance.md#evidence-assurance-report) and
+does not evaluate scientific validity, claim truth or reproducibility.
+
+Gate exit codes are separate from validation consistency:
+
+- `0`: every requested policy passed on non-empty selected rows and the
+  manifest-wide integrity check reported no errors. This is a limited policy
+  result, not a scientific truth verdict.
+- `1`: one or more selected rows failed a requested policy, or manifest
+  integrity reported errors. A manifest integrity failure fails the gate even
+  when selected rows look verified.
+- `2`: the gate could not evaluate the request. This includes missing or
+  unknown `--policy`, an invalid or conflicting selector, an unknown ID, empty
+  selection, manifest load failure, argparse usage errors and unexpected
+  failures.
+
+The output shape depends on the failure class, matching the existing
+[assurance policy gate](claim-review-and-assurance.md#assurance-policy-gate)
+contract:
+
+- Successful evaluation with `--json` prints one
+  `runevidence-assurance-gate-v1` result document; without `--json` it prints
+  the bounded text gate report.
+- Semantic gate refusals using the fixed codes `INVALID_POLICY`,
+  `INVALID_SELECTION`, `CONFLICTING_SELECTION`, `UNKNOWN_ID`, `EMPTY_SCOPE`
+  and `ASSURANCE_ERROR` are the only errors that print one
+  `runevidence-assurance-gate-error-v1` document with `--json`, or one fixed
+  `ERROR (<CODE>): ...` line without `--json`. They do not echo submitted
+  values.
+- Missing, unreadable, corrupt or schema-invalid manifest load failures reuse
+  the existing loader report exactly as `assurance` does: with `--json` they
+  print validate-shaped loader JSON with top-level `manifest`, `ok: false`,
+  `exit_code: 2`, `counts` and `findings`, and no gate format document or
+  policy evaluation; without `--json` text prints loader findings such as
+  `ERROR manifest-not-found: ...` followed by
+  `INVALID: manifest could not be checked (exit 2)`.
+- Missing `PATH`, missing `--policy`, unknown options and missing option values
+  are ordinary argparse usage errors printed to stderr with stdout empty and
+  exit `2`, even when `--json` is passed; they emit no JSON document.
+- Unexpected report-building errors and a broken output pipe map to the fixed
+  `ASSURANCE_ERROR` semantic refusal, exit `2`.
+
+### Combine validation and a policy in CI
+
+Do not add a policy step or policy input to the composite Action or to the
+recipe's dedicated verification job; keep that job's fixed steps unchanged. A
+separate opt-in experiment-scope CLI job can run both read-only commands with
+the same pinned checkout and `actions/setup-python` steps, the same isolated
+install and absolute console entry point, a clean working directory outside the
+checkout and the same stop-commands output frame as the recipe. The wrapper
+resolves the installed entry point to an absolute path and resolves the
+configured target inside the checkout; `$FLAGMARK_BIN` and `$FLAGMARK_TARGET`
+in the example are local wrapper names, not new Action inputs. Inside that
+wrapper, invoke the two commands against the same resolved absolute experiment
+path:
+
+```text
+"$FLAGMARK_BIN" experiment validate --strict -- "$FLAGMARK_TARGET"
+"$FLAGMARK_BIN" experiment assurance-gate --policy verified-results -- "$FLAGMARK_TARGET"
+```
+
+Repeat `--policy` to require more than one policy, for example `--policy
+verified-results --policy verified-artifacts`. The two exit codes are distinct
+checks: a green validation is consistency under `--strict`, and a green gate
+is the explicitly selected assurance policy plus manifest integrity; neither
+result replaces the other. On the generic example, `verified-results` and
+`verified-artifacts` pass with exit `0`, while `verified-provenance-pins`
+returns `ERROR (EMPTY_SCOPE)` exit `2` because that example records no pins.
+
+Pin guidance and current availability:
+
+- Version pin: use the same exact published version and isolated install rule
+  as the recipe (`FLAGMARK_VERSION`). However, as of 2026-12-21 the published
+  `0.2.0a2` package does not include `assurance-gate`; the command is on current
+  `main` with package metadata still at `0.2.0a2`, and the proposed `0.2.0a3`
+  release notes are an unpublished draft. Pinning `FLAGMARK_VERSION: "0.2.0a2"`
+  therefore cannot run this gate and exits `2` with an unknown-subcommand usage
+  error. Pin an exact later published version once one includes the command; do
+  not claim the existing `0.2.0a2` pin runs it.
+- Source-revision pin: the same immutable full 40-lowercase-hex commit rule
+  applies. A source revision containing the command exists on `main` (the
+  command landed in `1f3ebf33960243270cae2026f9f0ce29fde0db47`), but the
+  composite Action's `source-revision` input still runs only strict validation
+  and its non-gating diagnostic, with no policy gate. A separate CLI policy job
+  that builds a source revision must use the same verified fresh checkout,
+  isolated pip install and entry-point hardening as the Action; never use a
+  branch, tag, `@main` or mutable ref. The package version metadata in that
+  checkout remains `0.2.0a2`, so version metadata alone does not prove
+  `assurance-gate` is present.
+
 ## Dedicated verification job rule
 
 The recipe's and Action's dedicated verification job must contain only these
@@ -855,5 +978,7 @@ findings and strict warnings. It has no workspace-level assurance command or
 equivalent diagnostic in this recipe. Declared-only provenance pins or legacy
 locator-less results in member experiments are therefore not surfaced by a
 workspace check, and a green workspace check is not a full workspace provenance
-survey. An opt-in assurance policy gate is separate work; it is not part of
-this recipe.
+survey. The separate experiment-scope
+[assurance policy gate](#validation-plus-an-opt-in-assurance-policy-experiment-scope-only)
+does not support workspace scope and is not part of this recipe or the
+composite Action.
