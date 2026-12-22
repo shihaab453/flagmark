@@ -338,15 +338,21 @@ with only non-zero counts in fixed order, and always ends with that marker as
 the last non-empty line. A defensive fallback emits the title, status line and
 `_Summary truncated to fit the size limit; see the job log for the complete output._`.
 Validation JSON larger than `2097152` bytes, malformed or missing JSON, or JSON
-failing the strict experiment, workspace member, load-error, claim label and
-precedence, impact and `rungraph-error` consistency checks maps to Action error
+failing the strict experiment, workspace member, load-error, scoped claim
+identity and label, label precedence, impact and `rungraph-error` consistency
+checks maps to Action error
 `2` with one of three fixed reasons: `Validation JSON exceeded the 2097152 byte capture limit.`,
 `Validation output was not complete JSON.` or
 `Validation JSON was missing required fields, inconsistent, or had an unexpected format.`.
-A CLI exit `1` whose JSON exceeds the capture limit or fails consistency
-deliberately becomes Action exit `2`; the original CLI exit stays visible and
-no findings or clean summary is claimed. The capture-limit reason is distinct
-from malformed JSON and from shape or consistency failure. Malformed,
+Workspace claim identity is scoped by `(member, id)`: the same claim id may
+appear once for each of different members and once for a workspace claim,
+while a repeated id within the same member scope or workspace scope is
+rejected. Impact claim id lists may repeat an id only up to the number of
+claim entries with that id. A CLI exit `1` whose JSON exceeds the capture
+limit or fails consistency deliberately becomes Action exit `2`; the original
+CLI exit stays visible and no findings or clean summary is claimed. The
+capture-limit reason is distinct from malformed JSON and from shape or
+consistency failure. Malformed,
 capture-limited or inconsistent structured output uses the incomplete and
 inconsistent Result wording for any original CLI exit, including exit `2`, so
 a malformed exit-2 document is not described only as a generic could-not-check
@@ -375,37 +381,43 @@ output fields authoritative even if previously written summary bytes remain
 uncorrected.
 
 The three `GITHUB_OUTPUT` fields are built into one buffered append payload
-with `exit-code` and `flagmark-version` first and `status` last. A single raw
-`os.write` sends the payload and the launcher checks the returned count and
-that the file grew by the payload byte length. Writing the status line last
-means a partial write cannot leave a complete `status=clean` line even if the
-best-effort error override append also fails; a mid-line partial
-`flagmark-version` fragment likewise leaves no clean status and the Action
-still exits `2`. This relies on the GitHub runner's documented last-value-wins
-output parsing and on fresh-line reads; the launcher documents that assumption
-rather than treating an append-only file fragment as removable. If the write
-fails, returns short, leaves a partial payload or fails the size check, the
-outcome becomes error `2`, the fixed sanitized error
+with `exit-code` and `flagmark-version` first and `status` last. The launcher
+records the pre-write file size, sends the payload with one raw `os.write`,
+and checks the returned count and that the file grew by the payload byte
+length. On any short return, exception or size mismatch, including a mid-line
+partial write or a short write that omits only the final LF, the launcher
+attempts to truncate the file back to the pre-write size before treating the
+write as failed. When that rollback truncation succeeds, no clean status pair
+or `status=clean` line from the failed payload remains in the file. If
+`os.ftruncate` itself fails, the failed payload bytes remain in the file. If
+the write fails, returns short, leaves a partial payload or fails the size
+check, the outcome becomes error `2`, the fixed sanitized error
 `Could not write GITHUB_OUTPUT; exit code 2.` is logged, a fresh framed
 correction line is attempted on stdout when writable (logging
 `Could not write the Action output correction; exit code 2.` if that write
 fails), the fixed correction line is appended to any step summary already
 written on a best-effort basis, and one best-effort append of the `exit-code=2`
 and `status=error` override block is attempted on a fresh line boundary (one
-leading LF when the non-empty file does not end in LF or its tail cannot be
-read safely). If the override append also fails, the fixed sanitized error
-`Could not append GITHUB_OUTPUT error overrides; exit code 2.` is logged and
-the process still exits `2`. A failed override still cannot expose a clean
-status because `status` was written last, but a partial write followed by a
-failed override append can leave `exit-code=0` in the output file with the
-`status` line missing. Consumers must rely on the `status` output and the step
-exit code, not on `exit-code` alone; a missing or non-clean `status` is never
-success. If a stdout or step-summary
+leading LF when the non-empty post-rollback file does not end in LF or its
+tail cannot be read safely). The override append records its own pre-write
+size, checks the returned count and file growth, and attempts the same
+rollback truncation on a short return or exception; when that truncation
+succeeds a partial override leaves no fragment either. This relies on the
+GitHub runner's documented last-value-wins output parsing and on fresh-line
+reads. If rollback truncation fails and the override append succeeds, the raw
+earlier `exit-code=0` or `status=clean` lines remain in the file followed by
+`exit-code=2` and `status=error`, so last-value-wins outputs are error. If the
+override append also fails, the fixed sanitized error
+`Could not append GITHUB_OUTPUT error overrides; exit code 2.` is logged, any
+raw clean lines left by a failed rollback remain in the file, and the process
+still exits `2` with exit `2` authoritative. When rollback succeeds, no clean
+status is exposed from the failed payload; consumers must still rely on the
+`status` output and the step exit code, not on `exit-code` alone, and a
+missing or non-clean `status` is never success. If a stdout or step-summary
 correction also fails, a fixed sanitized error is logged and exit `2` with
-error outputs or overrides remains authoritative even though an
-already-written clean summary may remain uncorrected. A clean summary is final
-and uncorrected only when the Action exits `0` and every output and summary
-write succeeded.
+error outputs or overrides remains authoritative even though an already-written
+clean summary may remain uncorrected. A clean summary is final and uncorrected
+only when the Action exits `0` and every output and summary write succeeded.
 
 A startup invalid or unsafe `GITHUB_OUTPUT` path (missing, relative, inside
 `GITHUB_WORKSPACE`, NUL or control characters, or otherwise unsafe) fails

@@ -1159,20 +1159,28 @@ def _valid_workspace(data: dict, returncode: int, strict: bool) -> bool:
         "supported",
         "uncited",
     )
+    claim_scopes: set[tuple[str | None, str]] = set()
     claim_ids: set[str] = set()
+    claim_counts: dict[str, int] = {}
     has_non_supported_claim = False
     for claim in claims:
         if not isinstance(claim, dict):
             return False
         claim_id = claim.get("id")
-        if not isinstance(claim_id, str) or not claim_id or claim_id in claim_ids:
+        if not isinstance(claim_id, str) or not claim_id:
             return False
-        claim_ids.add(claim_id)
         if "member" not in claim:
             return False
         member = claim.get("member")
-        if member is not None and not isinstance(member, str):
+        if member is not None:
+            if not isinstance(member, str) or not member or member not in member_ids:
+                return False
+        scope = (member, claim_id)
+        if scope in claim_scopes:
             return False
+        claim_scopes.add(scope)
+        claim_ids.add(claim_id)
+        claim_counts[claim_id] = claim_counts.get(claim_id, 0) + 1
         if not isinstance(claim.get("text"), str):
             return False
         labels = claim.get("labels")
@@ -1212,15 +1220,13 @@ def _valid_workspace(data: dict, returncode: int, strict: bool) -> bool:
         item_claims = item.get("claims")
         if not isinstance(item_claims, list):
             return False
-        seen_claim_ids: set[str] = set()
+        seen_claim_counts: dict[str, int] = {}
         for claim_id in item_claims:
-            if (
-                not isinstance(claim_id, str)
-                or claim_id not in claim_ids
-                or claim_id in seen_claim_ids
-            ):
+            if not isinstance(claim_id, str) or claim_id not in claim_ids:
                 return False
-            seen_claim_ids.add(claim_id)
+            seen_claim_counts[claim_id] = seen_claim_counts.get(claim_id, 0) + 1
+            if seen_claim_counts[claim_id] > claim_counts[claim_id]:
+                return False
 
     if returncode == 0:
         if any_load_error or total_error != 0:
@@ -1859,6 +1865,40 @@ def _append_step_summary_correction(path: str, workspace_real: str) -> bool:
                 pass
 
 
+def _truncate_output(fd: int, size: int) -> None:
+    try:
+        os.ftruncate(fd, size)
+    except OSError:
+        pass
+
+
+def _append_payload_checked(path: str, payload: bytes) -> bool:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd: int | None = None
+    start_size: int | None = None
+    try:
+        fd = os.open(path, flags, 0o666)
+        start_size = os.fstat(fd).st_size
+        count = os.write(fd, payload)
+        end_size = os.fstat(fd).st_size
+        if count != len(payload) or end_size != start_size + len(payload):
+            _truncate_output(fd, start_size)
+            return False
+        return True
+    except OSError:
+        if fd is not None and start_size is not None:
+            _truncate_output(fd, start_size)
+        return False
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def _write_outputs_payload(path: str, outcome: Outcome) -> bool:
     version = outcome.flagmark_version
     if _control_chars(version) or len(version) > MAX_METADATA_LENGTH:
@@ -1868,26 +1908,7 @@ def _write_outputs_payload(path: str, outcome: Outcome) -> bool:
         f"flagmark-version={version}\n"
         f"status={outcome.status}\n"
     ).encode("utf-8")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    fd: int | None = None
-    try:
-        fd = os.open(path, flags, 0o666)
-        start_size = os.fstat(fd).st_size
-        count = os.write(fd, payload)
-        end_size = os.fstat(fd).st_size
-        if count != len(payload) or end_size != start_size + len(payload):
-            return False
-        return True
-    except OSError:
-        return False
-    finally:
-        if fd is not None:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+    return _append_payload_checked(path, payload)
 
 
 def _output_tail_needs_newline(path: str) -> bool:
@@ -1922,22 +1943,7 @@ def _output_tail_needs_newline(path: str) -> bool:
 def _append_output_overrides(path: str) -> bool:
     prefix = b"\n" if _output_tail_needs_newline(path) else b""
     payload = prefix + b"exit-code=2\nstatus=error\n"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-    if hasattr(os, "O_BINARY"):
-        flags |= os.O_BINARY
-    fd: int | None = None
-    try:
-        fd = os.open(path, flags, 0o666)
-        count = os.write(fd, payload)
-        return count == len(payload)
-    except OSError:
-        return False
-    finally:
-        if fd is not None:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+    return _append_payload_checked(path, payload)
 
 
 # ---------------------------------------------------------------------------
