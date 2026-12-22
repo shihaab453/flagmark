@@ -58,8 +58,8 @@ purge. Changes after the measured commits touch only the start-failure
 path, the worker-thread call path, the raw-start wrap and the chained
 previous-tracer local; the sixty pins are single-threaded, install no
 previous tracer and start no thread, so the module row stands (design
-section 11). The qualification counts were refreshed to 10,255 collected and
-10,018 selected, and this record, its meta-test and that refresh were added
+section 11). The qualification counts were refreshed to 10,256 collected and
+10,019 selected, and this record, its meta-test and that refresh were added
 after the runs.
 
 Commands, run from the arm root with the Python 3.14 venv interpreter:

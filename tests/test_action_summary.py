@@ -332,9 +332,22 @@ def _wrapper_script(tmp_path: Path, name: str = "q09_wrapper.py") -> Path:
                     if mode == "partial-after-status-fail-override" and call == 0:
                         prefix = b"exit-code=0\\nflagmark-version=0.2.0a2\\n"
                         return real_write(fd, prefix[: len(data)])
+                    if mode == "partial-final-lf-fail-override" and call == 0:
+                        return real_write(fd, data[:-1])
+                    if mode in {
+                        "partial-override-short",
+                        "partial-override-then-raise",
+                    } and call == 0:
+                        raise OSError(5, "injected output write failure")
+                    if mode == "partial-override-short" and call == 1:
+                        return real_write(fd, data[:10])
+                    if mode == "partial-override-then-raise" and call == 1:
+                        real_write(fd, data[:10])
+                        raise OSError(5, "injected override write failure")
                     if mode in {
                         "partial-after-status-fail-override",
                         "midline-override-fail",
+                        "partial-final-lf-fail-override",
                     } and call >= 1:
                         raise OSError(5, "injected override write failure")
                 if fd in state["step_fds"]:
@@ -521,6 +534,90 @@ def test_q09_golden_real_fixture_summaries(runner_env, tmp_path: Path) -> None:
     assert "rungraph.json/baseline" not in workspace_file_summary
     assert _snapshot(workspace) == before
     assert clean_experiment.is_dir() and clean_workspace.is_dir()
+
+
+@REQUIRES_HARNESS
+def test_q09_workspace_duplicate_member_claim_ids_real_cli(
+    runner_env, tmp_path: Path
+) -> None:
+    _installed_flagmark_or_skip()
+    workspace, runner_temp, home = runner_env
+    _, python, _ = _make_action_venv(tmp_path, "q09-duplicate-claims-venv")
+    root = _copy_example(workspace, "workspace-study", "fixtures/duplicate-claims")
+    for member, old_id in (("baseline", "claim-baseline"), ("tuned", "claim-tuned")):
+        manifest_path = root / member / "runevidence.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for evidence in manifest["evidence"]:
+            if evidence["id"] == old_id:
+                evidence["id"] = "same-claim"
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+        )
+
+    clean_output = tmp_path / "duplicate-claims-clean-output.txt"
+    clean = _run_launcher(
+        python,
+        _direct_env(
+            workspace,
+            runner_temp,
+            home,
+            clean_output,
+            scope="workspace",
+            path="fixtures/duplicate-claims",
+        ),
+        workspace,
+    )
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert _read_outputs(clean_output) == {
+        "exit-code": "0",
+        "status": "clean",
+        "flagmark-version": EXPECTED_VERSION,
+    }
+    clean_summary = _summary_frames(clean.stdout)[0]
+    assert CONSISTENCY_REASON not in clean_summary
+    assert (
+        "| baseline | fixtures/duplicate-claims/baseline | 0 | 0 | none |"
+        in clean_summary
+    )
+    assert (
+        "| tuned | fixtures/duplicate-claims/tuned | 0 | 0 | none |"
+        in clean_summary
+    )
+    assert "## Affected claims\n\nNone." in clean_summary
+
+    workspace_doc = root / "rungraph.json"
+    document = json.loads(workspace_doc.read_text(encoding="utf-8"))
+    document["claims"][0]["id"] = "same-claim"
+    workspace_doc.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    metrics = root / "tuned" / "metrics.json"
+    metrics.write_text(
+        metrics.read_text(encoding="utf-8").replace('"accuracy": 0.9', '"accuracy": 0.8'),
+        encoding="utf-8",
+    )
+    findings_output = tmp_path / "duplicate-claims-findings-output.txt"
+    findings = _run_launcher(
+        python,
+        _direct_env(
+            workspace,
+            runner_temp,
+            home,
+            findings_output,
+            scope="workspace",
+            path="fixtures/duplicate-claims",
+        ),
+        workspace,
+    )
+    assert findings.returncode == 1, findings.stdout + findings.stderr
+    assert _read_outputs(findings_output) == {
+        "exit-code": "1",
+        "status": "findings",
+        "flagmark-version": EXPECTED_VERSION,
+    }
+    findings_summary = _summary_frames(findings.stdout)[0]
+    assert CONSISTENCY_REASON not in findings_summary
+    assert "- same-claim (member tuned): at-risk" in findings_summary
+    assert "- same-claim (workspace): at-risk" in findings_summary
+    assert "result-value-mismatch" in findings_summary
 
 
 @REQUIRES_HARNESS
@@ -1649,7 +1746,77 @@ def test_q09_validation_consistency_matrix() -> None:
     }
     assert evaluate(base_workspace, "workspace", 0)[0] == "workspace"
 
+    duplicate_claim_ids = copy.deepcopy(base_workspace)
+    duplicate_claim_ids["members"].append(
+        {
+            "id": "m2",
+            "path": "m2",
+            "schema_version": "0.1",
+            "load_error": None,
+            "counts": {"error": 0, "warning": 0},
+            "findings": [],
+        }
+    )
+    duplicate_claim_ids["claims"].extend(
+        [
+            {
+                "id": "c1",
+                "member": "m2",
+                "text": "second member claim",
+                "labels": ["supported"],
+                "label": "supported",
+            },
+            {
+                "id": "c1",
+                "member": None,
+                "text": "workspace claim with the same id",
+                "labels": ["supported"],
+                "label": "supported",
+            },
+        ]
+    )
+    duplicate_claim_ids["impact"] = [
+        {
+            "member": "m1",
+            "subject": "s",
+            "node": "n",
+            "code": "c",
+            "claims": ["c1", "c1", "c1"],
+        }
+    ]
+    assert evaluate(duplicate_claim_ids, "workspace", 0)[0] == "workspace"
+    fewer_impact_claims = copy.deepcopy(duplicate_claim_ids)
+    fewer_impact_claims["impact"][0]["claims"] = ["c1", "c1"]
+    assert evaluate(fewer_impact_claims, "workspace", 0)[0] == "workspace"
+    too_many_impact_claims = copy.deepcopy(duplicate_claim_ids)
+    too_many_impact_claims["impact"][0]["claims"] = ["c1", "c1", "c1", "c1"]
+    assert evaluate(too_many_impact_claims, "workspace", 0) == (
+        None,
+        None,
+        consistent,
+    )
+
     workspace_rejections = []
+    case = copy.deepcopy(base_workspace)
+    case["claims"].append(copy.deepcopy(case["claims"][0]))
+    workspace_rejections.append((case, 0, True))
+    case = copy.deepcopy(base_workspace)
+    workspace_claim = {
+        "id": "c1",
+        "member": None,
+        "text": "workspace claim",
+        "labels": ["supported"],
+        "label": "supported",
+    }
+    case["claims"].append(copy.deepcopy(workspace_claim))
+    case["claims"].append(copy.deepcopy(workspace_claim))
+    workspace_rejections.append((case, 0, True))
+    case = copy.deepcopy(base_workspace)
+    case["claims"][0]["member"] = "missing"
+    workspace_rejections.append((case, 0, True))
+    case = copy.deepcopy(base_workspace)
+    case["claims"][0]["member"] = ""
+    workspace_rejections.append((case, 0, True))
     case = copy.deepcopy(base_workspace)
     case["exit_code"] = 1
     workspace_rejections.append((case, 1, True))
@@ -1944,8 +2111,12 @@ def test_q09_github_output_buffered_payload_and_failure_overrides(
     (workspace / "fixtures" / "clean-experiment").mkdir(parents=True)
     wrapper = _wrapper_script(tmp_path)
 
-    def run_mode(label: str, mode: str, *, step: bool = True):
+    def run_mode(
+        label: str, mode: str, *, step: bool = True, initial: bytes = b""
+    ):
         output = tmp_path / f"output-{label}.txt"
+        if initial:
+            output.write_bytes(initial)
         extra: dict[str, str] = {"Q09_WRAPPER_MODE": mode}
         step_path = tmp_path / f"step-{label}.md"
         if step:
@@ -1985,11 +2156,7 @@ def test_q09_github_output_buffered_payload_and_failure_overrides(
         "count-mismatch", "count-mismatch-full-write"
     )
     assert result.returncode == 2
-    full_payload = (
-        f"exit-code=0\nflagmark-version={EXPECTED_VERSION}\nstatus=clean\n".encode()
-    )
-    assert output.read_bytes() == full_payload + OVERRIDE_25
-    assert output.read_bytes().endswith(OVERRIDE_25)
+    assert output.read_bytes() == OVERRIDE_25
     assert b"status=error" in output.read_bytes()
     assert "Could not write GITHUB_OUTPUT; exit code 2." in result.stderr
     assert _correction_frames(result.stdout)
@@ -2008,9 +2175,22 @@ def test_q09_github_output_buffered_payload_and_failure_overrides(
 
     result, output, step_path, _record = run_mode("first-line", "partial-first-line")
     assert result.returncode == 2
-    assert output.read_bytes() == b"exit-code=0\n" + OVERRIDE_25
-    assert output.read_bytes()[-25:] == OVERRIDE_25
-    assert hashlib.sha256(output.read_bytes()[-25:]).hexdigest() == OVERRIDE_25_SHA
+    assert output.read_bytes() == OVERRIDE_25
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == OVERRIDE_25_SHA
+    assert b"status=clean" not in output.read_bytes()
+    assert "Could not write GITHUB_OUTPUT; exit code 2." in result.stderr
+    assert _correction_frames(result.stdout)
+    assert step_path.read_text(encoding="utf-8").endswith("\n" + CORRECTION_LINE)
+
+    initial_tail = b"existing=no-newline"
+    result, output, step_path, _record = run_mode(
+        "first-line-existing", "partial-first-line", initial=initial_tail
+    )
+    assert result.returncode == 2
+    expected_existing = initial_tail + b"\n" + OVERRIDE_25
+    assert output.read_bytes() == expected_existing
+    assert output.read_bytes().startswith(initial_tail)
+    assert hashlib.sha256(output.read_bytes()[-26:]).hexdigest() == OVERRIDE_26_SHA
     assert b"status=clean" not in output.read_bytes()
     assert "Could not write GITHUB_OUTPUT; exit code 2." in result.stderr
     assert _correction_frames(result.stdout)
@@ -2018,13 +2198,9 @@ def test_q09_github_output_buffered_payload_and_failure_overrides(
 
     result, output, step_path, _record = run_mode("midline", "partial-midline")
     assert result.returncode == 2
-    expected_suffix = b"\n" + OVERRIDE_25
-    assert output.read_bytes().endswith(expected_suffix)
-    assert hashlib.sha256(correction_suffix := output.read_bytes()[-26:]).hexdigest() == (
-        OVERRIDE_26_SHA
-    )
-    assert correction_suffix == expected_suffix
+    assert output.read_bytes() == OVERRIDE_25
     assert b"status=clean" not in output.read_bytes()
+    assert b"flagmark-version=0.2\n" not in output.read_bytes()
     assert "Could not write GITHUB_OUTPUT; exit code 2." in result.stderr
     assert _correction_frames(result.stdout)
     assert step_path.read_text(encoding="utf-8").endswith("\n" + CORRECTION_LINE)
@@ -2034,7 +2210,8 @@ def test_q09_github_output_buffered_payload_and_failure_overrides(
     )
     assert result.returncode == 2
     contents = output.read_bytes()
-    assert contents == b"exit-code=0\nflagmark-version=0.2.0a2\n"
+    assert contents == b""
+    assert b"exit-code=0" not in contents
     assert b"status=clean" not in contents
     assert b"status=error" not in contents
     assert "Could not write GITHUB_OUTPUT; exit code 2." in result.stderr
@@ -2047,12 +2224,55 @@ def test_q09_github_output_buffered_payload_and_failure_overrides(
     )
     assert result.returncode == 2
     contents = output.read_bytes()
+    assert contents == b""
     assert b"status=clean" not in contents
     assert b"status=error" not in contents
-    assert contents.endswith(b"flagmark-version=0.2")
+    assert b"flagmark-version=0.2" not in contents
     assert "Could not append GITHUB_OUTPUT error overrides; exit code 2." in result.stderr
     assert _correction_frames(result.stdout)
     assert step_path.read_text(encoding="utf-8").endswith("\n" + CORRECTION_LINE)
+
+    result, output, step_path, _record = run_mode(
+        "final-lf-no-override", "partial-final-lf-fail-override"
+    )
+    assert result.returncode == 2
+    contents = output.read_bytes()
+    assert contents == b""
+    assert b"exit-code=0" not in contents
+    assert b"status=clean" not in contents
+    assert b"status=error" not in contents
+    assert "Could not write GITHUB_OUTPUT; exit code 2." in result.stderr
+    assert "Could not append GITHUB_OUTPUT error overrides; exit code 2." in result.stderr
+    assert _correction_frames(result.stdout)
+    assert step_path.read_text(encoding="utf-8").endswith("\n" + CORRECTION_LINE)
+
+    initial_line = b"existing=line\n"
+    result, output, step_path, _record = run_mode(
+        "final-lf-existing", "partial-final-lf-fail-override", initial=initial_line
+    )
+    assert result.returncode == 2
+    assert output.read_bytes() == initial_line
+    assert b"exit-code=0" not in output.read_bytes()
+    assert b"status=clean" not in output.read_bytes()
+    assert "Could not write GITHUB_OUTPUT; exit code 2." in result.stderr
+    assert "Could not append GITHUB_OUTPUT error overrides; exit code 2." in result.stderr
+    assert _correction_frames(result.stdout)
+    assert step_path.read_text(encoding="utf-8").endswith("\n" + CORRECTION_LINE)
+
+    for label, mode in (
+        ("override-short", "partial-override-short"),
+        ("override-raise", "partial-override-then-raise"),
+    ):
+        result, output, step_path, _record = run_mode(label, mode)
+        assert result.returncode == 2
+        contents = output.read_bytes()
+        assert contents == b""
+        assert b"exit-code=2" not in contents
+        assert b"status=error" not in contents
+        assert "Could not write GITHUB_OUTPUT; exit code 2." in result.stderr
+        assert "Could not append GITHUB_OUTPUT error overrides; exit code 2." in result.stderr
+        assert _correction_frames(result.stdout)
+        assert step_path.read_text(encoding="utf-8").endswith("\n" + CORRECTION_LINE)
 
     result, output, step_path, _record = run_mode(
         "stdout-correction-fail", "output-fail-stdout-correction-fail"

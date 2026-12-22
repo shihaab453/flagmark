@@ -105,16 +105,27 @@ The proposed contract is:
   writable, and writes no step summary because runner path containment has not
   been checked yet. Otherwise summaries are emitted first and writing the
   three `GITHUB_OUTPUT` fields in one buffered append payload is the final
-  write. If that write fails or is partial, the outcome becomes error `2`, a
-  fixed framed correction line is attempted on stdout, the same correction
-  line is appended to any step summary already written on a best-effort basis,
-  and a best-effort append of `exit-code=2` and `status=error` overrides is
-  attempted on a fresh line boundary. A fixed sanitized error is logged and
-  the process exits `2`. If a correction or override append also fails, the
-  process still exits `2` and the error outputs are authoritative; an
-  already-written clean summary may remain uncorrected. A clean summary is
-  final and uncorrected only when the Action exits `0` and every output and
-  summary write succeeded.
+  write. The launcher records the pre-write file size, checks the returned
+  write count and the new file size, and attempts to truncate the file back to
+  the pre-write size on any short return, exception or size mismatch before
+  treating the write as failed. If that write fails or is partial, the outcome
+  becomes error `2`, a fixed framed correction line is attempted on stdout,
+  the same correction line is appended to any step summary already written on
+  a best-effort basis, and a best-effort append of `exit-code=2` and
+  `status=error` overrides is attempted on a fresh line boundary. The override
+  append uses the same pre-write size check and attempts the same rollback
+  truncation on a short return or exception. A fixed sanitized error is logged
+  and the process exits `2`. When the rollback truncation succeeds, the failed
+  payload bytes are removed before the override attempt, so a failed output
+  write plus a failed override exposes no clean status pair from the Action. If
+  the rollback truncate itself fails, the failed payload bytes remain in the
+  file: a successful override append then puts `exit-code=2` and `status=error`
+  after the retained raw `exit-code=0` or `status=clean` lines so last-value-wins
+  outputs are error, while a failed override append leaves those clean lines in
+  the file and exit `2` remains authoritative. If a correction or override
+  append also fails, the process still exits `2`, and an already-written clean
+  summary may remain uncorrected. A clean summary is final and uncorrected only
+  when the Action exits `0` and every output and summary write succeeded.
 - The Action still exits `0` for clean, `1` for findings and `2` for every
   error or could-not-check case. Its three fixed outputs keep their existing
   values and meanings.
@@ -241,8 +252,10 @@ Workspace clean, exit `0`, JSON has `format: "rungraph-validate"`, `version:
 "0.1"`, `check_policy`, `baseline`, `members`, `claims`, `impact` and
 `exit_code`. Each member has `id`, `path`, `schema_version`, `load_error`,
 `counts` and `findings`. Each claim has `id`, `member`, `text`, `labels` and
-`label`. The `impact` list names a member, subject, node, code and affected
-claim IDs.
+`label`; member evidence claims carry their member id in `member`, while
+workspace claims carry `null`. Claim ids are scoped per member (and separately
+for workspace claims), so different members may use the same evidence id. The
+`impact` list names a member, subject, node, code and affected claim IDs.
 
 Workspace with a present but corrupt member manifest, exit `1`. The text
 output prints the member line, an `ERROR Could not read manifest as UTF-8
@@ -389,22 +402,35 @@ Order in the launcher is fixed:
    step.
 8. Write the existing three fields to `GITHUB_OUTPUT` for the final outcome in
    one buffered append payload containing `exit-code=<...>`,
-   `status=<...>` and `flagmark-version=<...>`, each with its trailing LF.
-   Verify the write returned the full character count and the file grew by the
-   payload byte length. This is the final write. If the write fails, returns
-   short, leaves a partial payload or fails the size check, set the outcome to
-   error `2`, log the fixed sanitized error
+   `flagmark-version=<...>` and `status=<...>`, each with its trailing LF.
+   Record the pre-write file size, verify the write returned the full byte
+   count and the file grew by the payload byte length, and attempt to truncate
+   the file back to the pre-write size before returning failure on any short
+   return, exception or size mismatch. This is the final write. If the write
+   fails, returns short, leaves a partial payload or fails the size check, set
+   the outcome to error `2`, log the fixed sanitized error
    `Could not write GITHUB_OUTPUT; exit code 2.`, attempt to emit the fixed
    framed correction line on standard output when stdout is writable, attempt
    to append the same correction line to any step summary already written, and
    attempt one best-effort append of the `exit-code=2` and `status=error`
    override lines on a fresh line boundary. If the file is non-empty and does
    not end with LF, or its tail cannot be read safely, the override append
-   starts with one LF. If the override append also fails, log the fixed
-   sanitized error `Could not append GITHUB_OUTPUT error overrides; exit code
-   2.` and still return `2`. If a correction write also fails, log a fixed
-   sanitized error and still return `2`. No clean output is committed on a
-   failed or partial write; exit `2` and any error overrides are authoritative.
+   starts with one LF. The override append records its own pre-write size,
+   checks the returned count and file growth, and attempts to truncate back to
+   that size on a short return or exception. If the override append also fails,
+   log the fixed sanitized error `Could not append GITHUB_OUTPUT error
+   overrides; exit code 2.` and still return `2`. If a correction write also
+   fails, log a fixed sanitized error and still return `2`. Rollback truncation
+   is attempted before any override. When it succeeds, a failed output write
+   plus a failed override leaves no clean status pair or `status=clean` line
+   from the Action, including when the short write omitted only the final LF.
+   If the rollback truncate itself fails, the failed payload bytes remain in
+   the file: a successful override append then puts `exit-code=2` and
+   `status=error` after the retained raw clean lines so last-value-wins outputs
+   are error, and a failed override append leaves those clean lines in the
+   file while exit `2` remains authoritative. No clean output is committed on a
+   failed or partial write when rollback succeeds; exit `2` and any error
+   overrides are authoritative in all cases.
 9. Return the final Action exit code. A clean summary is final and uncorrected,
    and clean output values are reported, only when the Action exits `0` and
    every `GITHUB_OUTPUT`, step-summary and stdout write succeeded. If a
@@ -427,8 +453,8 @@ The summary is emitted for these terminal outcomes:
 | Malformed, truncated, missing or inconsistent validation JSON | any | `error`, `2` | Error summary naming the original CLI exit and fixed parse, capture-limit or consistency reason; no findings claim and no success claim. A CLI exit `1` becomes Action error `2` when JSON exceeds 2097152 bytes or fails consistency. |
 | Cancellation, timeout, killed launcher or killed child | non-zero or cancelled | error `2` if the launcher regains control; otherwise cancelled or failed job | Never green. No summary is guaranteed after an external kill; if the launcher handles the unexpected child return or signal it emits an error summary. A partially written summary never changes the job result to green. |
 | Broken pipe or closed stdout reader | unchanged | `error`, `2` | Outcome becomes error `2`, `GITHUB_OUTPUT` records `exit-code=2` and `status=error`, any written step summary is corrected with the fixed correction line on a best-effort basis, and stdout is redirected to the null device so Python shutdown does not override the exit code. If the correction write also fails, exit `2` and the error output fields remain authoritative and the summary may remain uncorrected. |
-| `GITHUB_OUTPUT` write failure after summaries were written | unchanged | `error`, `2` | Fixed framed correction line attempted on stdout when writable, fixed correction line appended to any previously written step summary on a best-effort basis, best-effort `exit-code=2` and `status=error` override append on a fresh line boundary, fixed sanitized error logged, no clean output committed, exit `2`. If a correction write or the override append also fails, exit `2` and error outputs remain authoritative and an already-written clean summary may remain uncorrected. |
-| Partial `GITHUB_OUTPUT` write after summaries were written | unchanged | `error`, `2` | The single three-field buffered payload is detected as partial by a short return or file-size check; the launcher maps to error `2`, attempts stdout and step-summary correction, attempts `exit-code=2` and `status=error` overrides on a fresh line boundary, logs the fixed sanitized errors, does not commit clean output, and exits `2`. If a correction or override append also fails, exit `2` and error outputs remain authoritative and the clean summary may remain uncorrected. |
+| `GITHUB_OUTPUT` write failure after summaries were written | unchanged | `error`, `2` | Fixed framed correction line attempted on stdout when writable, fixed correction line appended to any previously written step summary on a best-effort basis, rollback truncation to the pre-write size attempted, best-effort `exit-code=2` and `status=error` override append on a fresh line boundary, fixed sanitized error logged, exit `2`. When rollback succeeds no clean output is committed; if the rollback truncate fails the failed payload bytes remain, with a successful override leaving last-value-wins error outputs and raw clean lines retained, or a failed override leaving clean lines with exit `2` authoritative. If a correction write also fails, exit `2` and error outputs remain authoritative and an already-written clean summary may remain uncorrected. |
+| Partial `GITHUB_OUTPUT` write after summaries were written | unchanged | `error`, `2` | The single three-field buffered payload is detected as partial by a short return or file-size check; the launcher attempts rollback truncation to the pre-write size, maps to error `2`, attempts stdout and step-summary correction, attempts `exit-code=2` and `status=error` overrides on a fresh line boundary, logs the fixed sanitized errors, and exits `2`. A short write that omitted only the final LF is removed when rollback truncation succeeds, and a partial or failed override attempts the same rollback. When rollback succeeds no clean output is committed; if ftruncate fails the failed payload bytes remain, with a successful override leaving last-value-wins error outputs and raw clean lines retained, or a failed override leaving clean lines with exit `2` authoritative. If a correction write also fails, exit `2` and error outputs remain authoritative and the clean summary may remain uncorrected. |
 
 The Action still writes only the existing `exit-code`, `status` and
 `flagmark-version` outputs. The summary is not a new Action output, not a
@@ -795,14 +821,21 @@ For workspace scope the JSON must be either `rungraph-validate` or
   allows workspace exit `1` with zero findings when a member `load_error` or
   unsupported claim is present, and rejects exit `1` with zero counts, no
   load error and only supported claims.
-- Each claim requires a unique non-empty string `id`, string or null `member`,
-  string `text`, a `labels` list of unique non-empty strings drawn from
-  `unresolved`, `contradiction-recorded`, `at-risk`, `supported` and
-  `uncited`, and string `label` equal to the highest-precedence label present
-  in that order, or `uncited` when `labels` is empty.
+- Each claim requires a non-empty string `id`, a non-empty string `member`
+  naming a member id or null for a workspace claim, string `text`, a `labels`
+  list of unique non-empty strings drawn from `unresolved`,
+  `contradiction-recorded`, `at-risk`, `supported` and `uncited`, and string
+  `label` equal to the highest-precedence label present in that order, or
+  `uncited` when `labels` is empty. Claim identity is the pair
+  `(member, id)`: the same `id` may appear once per member and once as a
+  workspace claim, while a repeated id within the same member scope or a
+  repeated workspace claim id is rejected.
 - Each impact item requires string `member` naming a member id, non-empty
-  string `subject`, `node` and `code`, and a `claims` list of unique strings
-  naming existing claim ids.
+  string `subject`, `node` and `code`, and a `claims` list of strings naming
+  existing claim ids. Because impact entries carry only claim ids, the same id
+  may occur up to once per claim entry with that id (for example twice when
+  two scoped claims share the id and both affect the node); repeating an id
+  more times than the number of claim entries with that id is rejected.
 - `rungraph-error` requires `exit_code: 2`, an `error` object with non-empty
   string `code` and string `message`, and the matching child return code `2`.
 
@@ -850,34 +883,44 @@ Failure and broken-pipe discipline:
   `Scope`, `Path` and `Strict` are `not validated`, and the process exits `2`.
 - After the startup path check succeeds, summaries are emitted before the
   final `GITHUB_OUTPUT` write. The three output lines are built into one
-  buffered append payload and written once; a short return, exception or file
-  size mismatch is a failed or partial write. On failure or partial write the
-  outcome becomes error `2` and status `error`, the fixed sanitized error
+  buffered append payload and written once after recording the pre-write file
+  size; a short return, exception or file size mismatch is a failed or partial
+  write and the launcher attempts to truncate the file back to the pre-write
+  size before continuing. On failure or partial write the outcome becomes
+  error `2` and status `error`, the fixed sanitized error
   `Could not write GITHUB_OUTPUT; exit code 2.` is logged, the fixed framed
   correction line is attempted on stdout when writable, and the same
   correction line is attempted on any step summary already written. This is
   the same correction line used for broken pipe and summary write failures.
   The launcher then attempts one best-effort appended override block containing
   `exit-code=2` and `status=error`, preceded by one LF when the non-empty file
-  does not end with LF or its tail cannot be read safely. If the override
-  append also fails, the fixed sanitized error
-  `Could not append GITHUB_OUTPUT error overrides; exit code 2.` is logged and
-  the process still exits `2`. If the stdout or step-summary correction also
-  fails, a fixed sanitized error is logged and the process still exits `2`.
-  If the write fails after a clean or findings summary was emitted, the
-  correction marks the final error status when the correction writes succeed;
-  if a correction write also fails, the already-written clean summary may
-  remain uncorrected, but exit `2` and the error output fields remain
-  authoritative and no clean output is committed.
+  does not end with LF or its tail cannot be read safely. The override append
+  records its own pre-write size and attempts the same rollback truncation on
+  a short return or exception. If the override append also fails, the fixed
+  sanitized error `Could not append GITHUB_OUTPUT error overrides; exit code
+  2.` is logged and the process still exits `2`. If the stdout or step-summary
+  correction also fails, a fixed sanitized error is logged and the process
+  still exits `2`. If the write fails after a clean or findings summary was
+  emitted, the correction marks the final error status when the correction
+  writes succeed; if a correction write also fails, the already-written clean
+  summary may remain uncorrected, but exit `2` and the error output fields
+  remain authoritative and no clean output is committed when rollback
+  succeeds.
 - A `GITHUB_STEP_SUMMARY` refusal or failure maps to error `2` as described in
   section 3.2, rebuilds the stdout error summary, and writes error output
   fields. A failure or partial write of final output fields after that still
   logs, attempts correction and error overrides, and exits `2`. A clean
   summary is final and uncorrected only when the Action exits `0` and every
-  `GITHUB_OUTPUT`, step summary and stdout write succeeded. No output write
-  failure can leave a clean Action exit or a clean `status` output; where a
-  correction write also fails, exit `2` and error output fields or overrides
-  are authoritative even if a clean summary remains visible.
+  `GITHUB_OUTPUT`, step summary and stdout write succeeded. When rollback
+  truncation succeeds, no output write failure leaves a clean Action exit or a
+  clean `status` output or raw clean lines from the failed payload. If the
+  rollback truncate itself fails, the failed payload bytes remain in the file:
+  a successful override append leaves last-value-wins outputs as
+  `exit-code=2` and `status=error` with the raw clean lines retained, while a
+  failed override append leaves those clean lines in the file with process exit
+  `2` authoritative. Where a correction write also fails, exit `2` and error
+  output fields or overrides remain authoritative even if a clean summary
+  remains visible.
 
 ## 4. Design-only prototype and golden summaries
 
@@ -1326,7 +1369,8 @@ appended to `GITHUB_STEP_SUMMARY`, simulated a closed stdout reader, simulated
 a startup invalid `GITHUB_OUTPUT` path, simulated a failed final
 `GITHUB_OUTPUT` write after summaries were emitted, simulated partial
 `GITHUB_OUTPUT` writes with and without a trailing LF, and simulated correction
-and override append failures. The observed results were:
+and override append failures. The observed results were (the partial-write rows
+record the post-review rollback behavior verified by the implementation tests):
 
 | Probe | Exit | Observed result |
 | --- | --- | --- |
@@ -1337,8 +1381,9 @@ and override append failures. The observed results were:
 | Closed stdout on missing manifest | `2` | Same error mapping; error remains error |
 | `GITHUB_STEP_SUMMARY` inside the workspace | `2` | File not created; `GITHUB_OUTPUT` error; stdout carries the error summary |
 | `GITHUB_OUTPUT` write failure after clean summary | `2` | Stdout carries the framed clean summary followed by the fixed framed correction line; step summary ends with the exact correction line; fixed sanitized error is logged; `25`-byte error overrides are appended; no clean output is committed |
-| Partial `GITHUB_OUTPUT` write after clean summary, trailing LF | `2` | Single buffered payload delivered only `exit-code=0` plus LF before failing; the launcher appends the exact `25`-byte `exit-code=2` / `status=error` overrides, emits framed stdout correction, appends step-summary correction, logs fixed sanitized error and exits `2` |
-| Partial `GITHUB_OUTPUT` write after clean summary, no trailing LF | `2` | A mid-line partial write is followed by the exact `26`-byte override block with one leading LF; exit `2`, corrections and error overrides as above |
+| Partial `GITHUB_OUTPUT` write after clean summary, trailing LF | `2` | Single buffered payload delivered only `exit-code=0` plus LF before failing; with rollback truncation succeeding the launcher removes the partial payload and appends the exact `25`-byte `exit-code=2` / `status=error` overrides to the empty file, emits framed stdout correction, appends step-summary correction, logs fixed sanitized error and exits `2` |
+| Partial `GITHUB_OUTPUT` write after clean summary, no trailing LF | `2` | With rollback truncation succeeding a mid-line partial write is removed before the override; a pre-existing non-LF prefix is then followed by one leading LF and the exact `26`-byte override block, while an initially empty file receives the `25`-byte block; exit `2`, corrections and error overrides as above |
+| Partial `GITHUB_OUTPUT` write omitting only the final LF, override also fails | `2` | With rollback truncation succeeding the complete-looking payload without its final LF is removed, the failed override append is also truncated back to its own pre-write size, and the output file contains no `exit-code=0` or `status=clean` line from the Action; exit `2`, corrections and fixed sanitized errors are still logged |
 | Double correction failure after `GITHUB_OUTPUT` write failure | `2` | Stdout correction write and step-summary correction append both fail; fixed sanitized errors are logged, error override append is still attempted, process exits `2`, and exit `2` plus error outputs or overrides are authoritative although the already-written clean summary remains uncorrected |
 | Normal step summary append on changed metric | `1` | Step summary is the exact `1608` byte changed-metric summary; stdout summary is stop-commands framed and ends with the resume marker |
 
@@ -1384,8 +1429,9 @@ stdout when stdout is writable and attempts to append a leading LF, the line
 and a trailing LF to any step summary already written, so the step summary ends
 with the correction line when that append succeeds. The process exits `2`, logs
 the fixed sanitized error `Could not write GITHUB_OUTPUT; exit code 2.` on
-standard error, attempts the error output overrides described in section 4.12,
-and does not commit clean output values. If the stdout correction write or the
+standard error, attempts to truncate any partial payload back to its pre-write
+size, attempts the error output overrides described in section 4.12, and does
+not commit clean output values. If the stdout correction write or the
 step-summary correction append also fails, a fixed sanitized error is logged
 and the process still exits `2`; exit `2` and error output fields or overrides
 are authoritative even though the already-written clean summary remains
@@ -1393,34 +1439,45 @@ uncorrected.
 
 ### 4.12 Partial `GITHUB_OUTPUT` write override golden
 
-The launcher builds the three output lines for `exit-code`, `status` and
-`flagmark-version` into one buffered append payload and writes it once. A
-failed write, short return, partial payload or file-size mismatch maps the
-Action to error `2`, logs the fixed sanitized error, attempts the framed stdout
-correction and step-summary correction on a best-effort basis, and attempts one
-append of the fixed error override block:
+The launcher builds the three output lines for `exit-code`,
+`flagmark-version` and `status` into one buffered append payload, records the
+pre-write file size, and writes it once. A failed write, short return,
+partial payload or file-size mismatch attempts to truncate the file back to
+the pre-write size and maps the Action to error `2`, logs the fixed sanitized
+error, attempts the framed stdout correction and step-summary correction on a
+best-effort basis, and attempts one append of the fixed error override block:
 
 ```text
 exit-code=2
 status=error
 ```
 
-When the existing file ends with LF, including a partial write that delivered
-only the first complete line `exit-code=0` followed by LF, the appended override
-block is exactly those `25` bytes with SHA-256
+When rollback truncation succeeds, the override starts from the bytes that
+existed before this Action wrote its outputs. When that existing content is
+empty or ends with LF, the appended override block is exactly those `25` bytes
+with SHA-256
 `4ae08294dfa5d4843e7c27226b693bdf977bc49a15c5e52dbc02f90afd84fc95`. When
 the existing file is non-empty and does not end with LF, or its tail cannot be
 read safely, the launcher prefixes one LF before the same block, so the append
 is `26` bytes with SHA-256
-`33f1b5d63698fa978af6f386692dea8c69b4e2f60663213963afe23cdef08be1`. A
-partial fragment cannot be removed from an append-only runner file; the
-override block, process exit `2`, fixed sanitized errors and best-effort
-correction writes are the fail-closed recovery. If the override append also
-fails, the fixed sanitized error
-`Could not append GITHUB_OUTPUT error overrides; exit code 2.` is logged and the
-process still exits `2`. If a correction write also fails, the clean summary
-may remain uncorrected while exit `2` and error output fields or overrides
-remain authoritative.
+`33f1b5d63698fa978af6f386692dea8c69b4e2f60663213963afe23cdef08be1`. The
+override append records its own pre-write size, checks the returned count and
+file growth, and attempts to truncate back to that size on a short return or
+exception; when that truncation succeeds a failed override leaves no partial
+override fragment. When rollback truncation succeeds, a short clean write that
+omitted only its final LF is removed like any other partial write, so a
+subsequent failed override leaves no complete-looking
+`exit-code=0`/`status=clean` line from the Action in the file. If the
+`os.ftruncate` rollback itself fails, the failed payload bytes remain in the
+file. A successful override append then follows those raw clean lines with
+`exit-code=2` and `status=error`, so last-value-wins outputs are error while
+the raw `exit-code=0` or `status=clean` lines remain in the file; a failed
+override append also leaves those clean lines in the file. In all of these
+cases the process still exits `2`, and a failed or partial override append logs
+the fixed sanitized error
+`Could not append GITHUB_OUTPUT error overrides; exit code 2.`. If a
+correction write also fails, the clean summary may remain uncorrected while
+exit `2` and error output fields or overrides remain authoritative.
 
 ## 5. Implementation and test plan for Q09 if accepted
 
@@ -1504,25 +1561,37 @@ Required implementation behaviour and tests:
   exit `1` with clean counts and only supported claims, workspace exit `0`
   with a load error or strict warning, member counts with missing, negative
   or mismatched error/warning values, member `load_error` with nonzero counts,
-  duplicate or malformed claim labels, malformed `label` precedence, impact
-  items with unknown members or claims, and wrong top-level shapes. Assert
-  each maps to fixed consistency error `2` even when the CLI exited `1`.
+  duplicate or malformed claim labels, malformed `label` precedence, duplicate
+  claim ids within the same member or workspace scope, claim members naming
+  unknown members, impact items with unknown members or claims or claim id
+  repetitions beyond the number of matching claim entries, and wrong
+  top-level shapes. Also assert that the same claim id used by different
+  members, or by a member and a workspace claim, is accepted and that impact
+  lists may repeat such an id up to the matching claim count. Assert each
+  rejected case maps to fixed consistency error `2` even when the CLI exited
+  `1`.
 - Failure-state tests: validation exit `0`/`1`/`2`, unexpected child exit and
   signal, assurance nonzero after clean validate, assurance-before-JSON
   verification order for partial output, install/input/platform failures,
   startup invalid and unsafe `GITHUB_OUTPUT` paths, malformed JSON after every
   exit, `GITHUB_STEP_SUMMARY` unset, valid, relative, inside workspace,
   symlink, directory, missing parent, unwritable and over the size cap.
-  Simulate a `GITHUB_OUTPUT` write failure after summaries are emitted, and
-  partial writes that stop after the first complete line with trailing LF or
-  mid-line without LF. Assert one buffered three-field payload write, the
-  framed stdout correction, best-effort step summary correction line, fixed
-  sanitized error logs, the exact `25` or `26` byte override block on a fresh
-  line boundary, exit `2`, and no clean output committed. Make the stdout
-  correction write, the step-summary correction append and the override append
-  fail in turn and together; assert fixed sanitized error logs, exit `2`,
-  error output fields or overrides authoritative, and that a clean summary
-  already written may remain uncorrected only on such a double failure.
+  Simulate a `GITHUB_OUTPUT` write failure after summaries are emitted,
+  partial writes that stop after the first complete line with trailing LF,
+  mid-line without LF, or immediately before the final LF, pre-existing
+  output file content, and partial or failing override appends. Assert one
+  buffered three-field payload write, rollback truncation to the pre-write
+  size on every failed or partial payload write and override write, the framed
+  stdout correction, best-effort step summary correction line, fixed sanitized
+  error logs, the exact `25` or `26` byte override block on a fresh line
+  boundary, exit `2`, preserved pre-existing bytes, and no clean output
+  committed. In particular, assert a final-LF-omitted short write followed by
+  a failed override leaves no `exit-code=0` or `status=clean` line from the
+  Action. Make the stdout correction write, the step-summary correction append
+  and the override append fail in turn and together; assert fixed sanitized
+  error logs, exit `2`, error output fields or overrides authoritative, and
+  that a clean summary already written may remain uncorrected only on such a
+  double failure.
 - Broken-pipe tests: close the stdout reader during summary emission for
   clean, findings and error outcomes; assert Action exit `2`, `GITHUB_OUTPUT`
   error status, no traceback, no shutdown exit `120`, exact correction line
@@ -1617,12 +1686,21 @@ Resolved decisions:
    invalid or unsafe `GITHUB_OUTPUT` path emits the fixed stdout error summary
    and skips the step summary. The final `GITHUB_OUTPUT` write is one buffered
    payload for all three fields; a failed or partial write after summaries
-   attempts the fixed framed stdout correction, attempts to append the same
-   correction line to any written step summary, logs a fixed sanitized error,
-   attempts one appended `exit-code=2` and `status=error` override block on a
-   fresh line boundary and exits `2`. If a correction write or the override
-   append also fails, exit `2` and error outputs or overrides remain
-   authoritative and an already-written clean summary may remain uncorrected.
+   attempts rollback truncation to its pre-write size, attempts the fixed
+   framed stdout correction, attempts to append the same correction line to any
+   written step summary, logs a fixed sanitized error, attempts one appended
+   `exit-code=2` and `status=error` override block on a fresh line boundary
+   (with the same rollback truncation attempted if the override append is short
+   or raises), and exits `2`. When rollback truncation succeeds, failed payload
+   and override bytes are removed so no clean status pair remains from the
+   Action. If the `os.ftruncate` rollback fails, the failed payload bytes
+   remain: a successful override append leaves last-value-wins outputs as
+   `exit-code=2` and `status=error` with the raw `exit-code=0` or
+   `status=clean` lines retained, while a failed override append leaves those
+   clean lines in the file with exit `2` authoritative. If a correction write
+   or the override append also fails, exit `2` and error outputs or overrides
+   remain authoritative and an already-written clean summary may remain
+   uncorrected.
 3. Untrusted text is rendered with visible control escapes, HTML entities and
    Markdown backslash escaping; `@` is rendered as the visible `\x40` escape
    and the dot after case-insensitive `www`, including the first dot of a
@@ -1644,9 +1722,10 @@ Resolved decisions:
    JSON verification, so the partial-output golden honestly shows completed
    assurance. Assurance failure after clean validation maps to error `2`.
    Broken pipe and `GITHUB_OUTPUT` failure or partial write map to error `2`
-   with the fixed correction line attempted on a best-effort basis and safe
-   stdout suppression; a failed correction write or override append still
-   exits `2` with error outputs or overrides authoritative.
+   with the fixed correction line attempted on a best-effort basis, rollback
+   truncation attempted for failed output payload and failed override writes,
+   and safe stdout suppression; a failed rollback or override append still
+   exits `2` with exit `2` and error output fields or overrides authoritative.
 5. Run IDs are not present in `validate --json` and are not inferred. The
    summary reports CLI finding subjects (claim, result and artifact IDs),
    workspace member IDs and workspace claim IDs.
@@ -1655,7 +1734,10 @@ Resolved decisions:
    strict warning; workspace exit `1` is allowed with zero findings only for a
    member load error or non-supported claim; member counts cover only error
    and warning; workspace member counts, load errors, claim label shapes and
-   precedence, and impact item shapes are checked.
+   precedence, scoped claim identity `(member, id)` allowing the same claim id
+   across different members or a workspace claim, and impact item shapes are
+   checked, including impact claim id repetition bounded by the matching claim
+   count.
 7. `## Findings` and `## Affected claims` appear only for parsed experiment or
    workspace results and are omitted for usage errors, `rungraph-error`,
    partial or malformed output and validation-not-run failures.
@@ -1712,7 +1794,9 @@ Verification for the v3 documentation-only amendment:
   `Could not append GITHUB_OUTPUT error overrides; exit code 2.` and still
   exited `2`; and simulated stdout and step-summary correction failures still
   exited `2` with error outputs or overrides authoritative even though the
-  clean summary remained uncorrected.
+  clean summary remained uncorrected. These original v3 probes did not test
+  the later rollback truncation path; its behavior is covered in section 4.12
+  and the post-review implementation record below.
 - A cmark-gfm 2025.10.22 render probe confirmed `www.example.com` and
   `www...` autolink, while `www\.example.com`, `WWW\.example.com`,
   `www\...` and `http\://example.invalid/path` render plain text; it also
@@ -1808,10 +1892,11 @@ Revision v3 folds every blocking and non-blocking finding:
   tricky golden, test plan and probe cover it.
 - Partial `GITHUB_OUTPUT` write: all three output fields are built into one
   buffered append payload and written once; a failed, short, partial or
-  wrong-size write is treated as failure and the launcher attempts fresh-line
-  `exit-code=2` and `status=error` overrides on a best-effort basis. The
-  `25`-byte and `26`-byte override goldens, partial-write tests and probe
-  results are recorded in sections 4.10, 4.12 and 5.
+  wrong-size write is treated as failure, truncated back to the pre-write
+  size, and followed by fresh-line `exit-code=2` and `status=error` overrides
+  on a best-effort basis with the same rollback for a partial or failed
+  override. The `25`-byte and `26`-byte override goldens, partial-write tests
+  and probe results are recorded in sections 4.10, 4.12 and 5.
 - Double failure: if the stdout correction write, step-summary correction
   append or override append also fails, "no clean summary remains uncorrected"
   is qualified as best-effort: the process still exits `2`, fixed sanitized
@@ -1819,3 +1904,19 @@ Revision v3 folds every blocking and non-blocking finding:
   authoritative even if already-written clean summary bytes remain.
 - Q08 snapshot: the queue reference is refreshed as a point-in-time snapshot
   to PR #364 open at head `3fe8f932` instead of the v2 snapshot `972b2ea9`.
+
+Post-review correction to implementation PR #369: the final `GITHUB_OUTPUT`
+payload and error override appends now record their pre-write file size and
+attempt to truncate back to it on a short return, exception or size mismatch.
+When rollback truncation succeeds, a short write that omits only the final LF
+followed by a failed override leaves no readable `exit-code=0`/`status=clean`
+pair from the Action in the file. If `os.ftruncate` fails, the failed payload
+bytes remain in the file: a successful override append leaves last-value-wins
+outputs as `exit-code=2` and `status=error` with the raw `exit-code=0` or
+`status=clean` lines retained, and a failed override append leaves those clean
+lines in the file with process exit `2` authoritative. Workspace consistency
+validation now scopes claim identity by `(member, id)`, accepting duplicate
+claim ids across different members or between a member claim and a workspace
+claim while rejecting duplicate scope entries, unknown claim members, and
+impact claim repetitions beyond the matching claim count; real-CLI and
+exact-JSON regressions cover the accepted and rejected shapes.
