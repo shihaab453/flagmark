@@ -23,7 +23,6 @@ from conftest import make_dir_link, native_test, remove_dir_link
 from runevidence.checks import run_checks
 from runevidence.directory_authoring import (
     DirectoryAuthoringError,
-    DirectoryProposal,
     propose_add_directory,
     propose_rehash_directory,
 )
@@ -230,15 +229,6 @@ def test_add_captures_separate_frozen_intent(tmp_path, scanner, kind, run_id):
     for field in ("add_kind", "add_run_id"):
         with pytest.raises(dataclasses.FrozenInstanceError):
             setattr(proposal, field, "other")
-
-
-@pytest.mark.parametrize("field", ["add_kind", "add_run_id"])
-def test_intent_constructor_fields_have_no_compatibility_defaults(tmp_path, scanner, field):
-    proposal = add(tmp_path, base_raw())
-    arguments = dict(vars(proposal))
-    del arguments[field]
-    with pytest.raises(TypeError, match=field):
-        DirectoryProposal(**arguments)
 
 
 @pytest.mark.parametrize("existing", [

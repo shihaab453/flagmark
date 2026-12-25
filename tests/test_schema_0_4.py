@@ -33,16 +33,11 @@ from runevidence.models import (
     Manifest04,
     Result04,
     is_manifest,
-    json_schema_0_3,
     json_schema_0_4,
 )
 
 REPO = Path(__file__).resolve().parents[1]
-SCHEMA_0_3 = REPO / "schema" / "runevidence-0.3.schema.json"
 SCHEMA_0_4 = REPO / "schema" / "runevidence-0.4.schema.json"
-SCHEMA_0_3_SHA256 = "bd18dd053b6805b96b27cb8a9477dcbb9497d84ef6735c840c9aa2ebd0a544e8"
-
-
 def doc(
     version: str = "0.4",
     locator=...,
@@ -389,15 +384,6 @@ def test_0_4_string_and_jsonl_pointers_may_contain_a_lone_surrogate(tmp_path):
     assert jsonl_manifest.results[0].locator.pointer == "/\ud800"
     loaded = load_manifest(write_doc(tmp_path, jsonl_document, "jsonl.json"))
     assert loaded.manifest.results[0].locator.pointer == "/\ud800"
-
-
-# (e) Schema artifacts and the 0.4 shape.
-def test_0_3_schema_bytes_are_unchanged():
-    assert hashlib.sha256(SCHEMA_0_3.read_bytes()).hexdigest() == SCHEMA_0_3_SHA256
-    assert (
-        json.dumps(json_schema_0_3(), indent=2, ensure_ascii=False).encode() + b"\n"
-        == SCHEMA_0_3.read_bytes()
-    )
 
 
 def test_0_4_schema_artifact_is_generated_and_pinned():

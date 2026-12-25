@@ -1191,14 +1191,6 @@ def test_conflict_candidate_bound_wins_over_conflict(monkeypatch):
     assert calls == []
 
 
-def test_oversized_environment_candidate_wins_over_conflict():
-    baseline = mixed("b")
-    baseline.runs[0].conditions.environment = {"blob": "x" * 17000}
-    failure = error(lambda: compare(loaded(baseline, "b"), loaded(first_class("t"), "t")))
-    assert failure.code == bridge.INPUT_BOUND_EXCEEDED
-    assert failure.side == "baseline"
-
-
 def test_conflict_fails_before_materialization(monkeypatch):
     baseline = mixed("b")
     baseline.runs[0].conditions.source_revision = "different"

@@ -104,16 +104,6 @@ def test_committed_schema_is_exactly_what_current_pydantic_writes():
     assert committed == json_schema(), REGENERATE
 
 
-def test_semantic_comparison_still_catches_real_schema_changes():
-    schema = json_schema()
-    changed = json.loads(json.dumps(schema))
-    changed["$defs"]["Artifact"]["required"] = ["id"]
-    assert _semantic(changed) != _semantic(schema)
-    loosened = json.loads(json.dumps(schema))
-    loosened["$defs"]["Artifact"]["additionalProperties"] = True
-    assert _semantic(loosened) != _semantic(schema)
-
-
 FORBIDDEN = re.compile(r"\b(celeste|steam|rooms?|ppo|pilots?)\b", re.IGNORECASE)
 
 

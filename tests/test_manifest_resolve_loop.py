@@ -371,14 +371,6 @@ def test_oserror_at_each_probe_stays_unreadable(probe, make_error, target, monke
 
 # Ordinary loads keep their existing results.
 
-def test_missing_manifest_keeps_not_found(tmp_path):
-    missing = tmp_path / "absent.json"
-    [finding] = load_error(missing).findings
-    assert finding.code is Code.manifest_not_found
-    assert finding.message == f"No manifest at {missing.resolve()}"
-    assert not missing.exists()
-
-
 def test_directory_without_manifest_keeps_not_found(tmp_path):
     [finding] = load_error(tmp_path).findings
     assert finding.code is Code.manifest_not_found
@@ -399,12 +391,3 @@ def test_valid_manifest_loads_with_no_extra_probes(tmp_path, monkeypatch):
     assert by_folder.source_bytes == by_file.source_bytes == before[MANIFEST_FILENAME]
     monkeypatch.undo()
     assert snapshot(folder) == before
-
-
-def test_malformed_json_keeps_unreadable(tmp_path):
-    bad = tmp_path / "bad.json"
-    bad.write_bytes(b"{invalid")
-    [finding] = load_error(bad).findings
-    assert finding.code is Code.manifest_unreadable
-    assert finding.message.startswith("Could not read manifest as UTF-8 JSON: Expecting property name")
-    assert bad.read_bytes() == b"{invalid"

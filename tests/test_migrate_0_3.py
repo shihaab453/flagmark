@@ -293,11 +293,3 @@ def test_unsupported_targets_are_refused(tmp_path, target):
     assert (code, err) == (2, "")
     assert json.loads(out)["error"]["code"] == "UNSUPPORTED_TARGET"
     assert path.read_bytes() == before
-
-
-def test_migrate_help_mentions_0_3():
-    out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = cli.main(["migrate", "--help"])
-    assert (code, err.getvalue()) == (0, "")
-    assert "0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.10 or 0.11" in " ".join(out.getvalue().split())

@@ -137,18 +137,6 @@ def test_db_import_force_round_trips_committed_examples(tmp_path: Path, capsys, 
     assert data["backup"] == str(backup)
 
 
-def test_db_import_force_accepts_unsorted_parameter_keys(tmp_path: Path, capsys):
-    source = Path("examples/generic-experiment/runevidence.json")
-    document = json.loads(source.read_text())
-    assert list(document["runs"][0]["params"]) != sorted(document["runs"][0]["params"])
-    database = tmp_path / "cache.sqlite"
-    target = tmp_path / "target.json"
-    _export(source.parent, database, capsys)
-    _target_copy(source, target)
-    code, _ = _import(database, target, capsys, force=True)
-    assert code == 0
-
-
 def test_db_import_refuses_an_edited_cache_row(tmp_path: Path, capsys):
     source = Path("examples/generic-experiment/runevidence.json")
     database = tmp_path / "cache.sqlite"

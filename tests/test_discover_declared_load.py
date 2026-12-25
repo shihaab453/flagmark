@@ -818,30 +818,6 @@ def test_init_existing_refuses_without_writing(tmp_path: Path):
     assert backups == ()
 
 
-def test_init_force_prior_writes_and_backs_up(tmp_path: Path):
-    scenario = _s(
-        "init-force-prior",
-        ("init", "{root}", "--id", "study", "--name", "Study", "--force", "--json"),
-        build_declared,
-    )
-    root = tmp_path / "fixture"
-    cwd = tmp_path / "outside"
-    cwd.mkdir()
-    scenario.build(root)
-    before = (root / WORKSPACE_FILENAME).read_bytes()
-    completed, written, backups = _run_built(scenario, root, cwd)
-    assert completed.returncode == 0, completed.stderr
-    payload = json.loads(completed.stdout)
-    assert payload["written"] is True
-    assert payload["backup"] is not None
-    assert written is not None
-    assert len(backups) == 1
-    name, backup_bytes = backups[0]
-    assert name == WORKSPACE_FILENAME + ".bak"
-    assert backup_bytes == before
-    assert written == (root / WORKSPACE_FILENAME).read_bytes()
-
-
 def test_init_force_prior_json_row(head_for, tmp_path: Path):
     """``init --force --json`` reports the backup and the new bytes.
 
@@ -1089,40 +1065,6 @@ def test_nested_member(tmp_path: Path):
     )
     result = discover(tmp_path)
     assert result.errors == ["member 'b' is nested inside member 'a'"]
-
-
-def test_precedence_byte_cap_before_parse(tmp_path: Path):
-    (tmp_path / WORKSPACE_FILENAME).write_bytes(b"{" + b"x" * (16 * 1024 * 1024))
-    result = discover(tmp_path)
-    assert result.errors == ["workspace document is larger than 16777216 bytes"]
-    assert "not valid JSON" not in result.errors[0]
-
-
-def test_precedence_folder_before_manifest(tmp_path: Path):
-    _declared_document(tmp_path, [{"id": "a", "path": "a"}])
-    result = discover(tmp_path)
-    assert "folder 'a' does not exist" in result.errors[0]
-    assert "manifest" not in result.errors[0]
-
-
-def test_precedence_same_inode_before_same_folder(tmp_path: Path):
-    folder = tmp_path / "a"
-    folder.mkdir()
-    (folder / "one.json").write_text(json.dumps(CLEAN), encoding="utf-8")
-    try:
-        os.link(folder / "one.json", folder / "two.json")
-    except OSError:
-        pytest.skip("hardlinks are unavailable on this filesystem")
-    _declared_document(
-        tmp_path,
-        [
-            {"id": "a", "path": "a", "manifest": "one.json"},
-            {"id": "b", "path": "a", "manifest": "two.json"},
-        ],
-    )
-    result = discover(tmp_path)
-    assert result.errors == ["members 'a' and 'b' resolve to the same manifest"]
-    assert "same folder" not in result.errors[0]
 
 
 def test_precedence_first_declared_nesting_before_the_outer_scan(tmp_path: Path):

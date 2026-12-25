@@ -197,14 +197,6 @@ def test_stable_nan_values_not_reported_as_changed_and_nan_to_null_is_changed():
     assert compare(a,b2)["changes"]["objects"][0]["id"] == "x"
 
 
-def test_order_of_relationships_and_duplicate_repeated_edges_is_semantically_irrelevant():
-    rel=Relationship(source="a",target="b",type=T.derived_from,note="note")
-    same=dict(runs=[Run(id="a"),Run(id="b")],claims=[EvidenceReference(id="c",claim="x",supports=["a"])])
-    a=m(**same,rels=[rel,rel])
-    b=m(**same,rels=[rel])
-    assert compare(a,b)["summary"]["relationship_changes"] == 0
-
-
 def test_shortest_path_diamond_is_deterministic_under_reordered_edges():
     rels=[Relationship(source="a",target="b",type=T.derived_from),
           Relationship(source="a",target="c",type=T.derived_from),

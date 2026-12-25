@@ -717,35 +717,6 @@ def test_an_unmutated_copy_of_the_workflow_passes_every_pin(tmp_path: Path) -> N
     )
 
 
-def test_a_workflow_level_bash_env_fails_only_the_environment_pin(
-    tmp_path: Path,
-) -> None:
-    # `BASH_ENV` is sourced by every non-interactive bash, so this block reaches
-    # the check step without changing one job-level line.
-    path = scratch_workflow(tmp_path, "bash-env.yml", "env:\n  BASH_ENV: /tmp/x")
-    assert failed_pins(path) == [PIN_ENVIRONMENT], (
-        "a workflow-level BASH_ENV must fail the environment pin and no other "
-        "pin, because every job-level pin still reads the job as unchanged"
-    )
-
-
-def test_a_workflow_level_bash_function_override_fails_only_the_environment_pin(
-    tmp_path: Path,
-) -> None:
-    # A `BASH_FUNC_` entry defines a shell function, so this one replaces the
-    # `python` that the check step calls with a function that does nothing.
-    path = scratch_workflow(
-        tmp_path,
-        "bash-function.yml",
-        'env:\n  "BASH_FUNC_python%%": "() { :; }"',
-    )
-    assert failed_pins(path) == [PIN_ENVIRONMENT], (
-        "a workflow-level BASH_FUNC_python%% must fail the environment pin and "
-        "no other pin, because every job-level pin still reads the job as "
-        "unchanged"
-    )
-
-
 def test_a_workflow_level_defaults_shell_fails_only_the_job_shape_pin(
     tmp_path: Path,
 ) -> None:

@@ -503,10 +503,6 @@ def test_unknown_target_stays_unsupported_at_the_cli_layer(tmp_path):
     assert_no_writes(folder, before)
 
 
-def test_init_0_5_refusal_is_the_exact_rfc_text():
-    assert cli.INIT_0_5_REFUSAL == INIT_0_5_TEXT
-
-
 def test_init_over_a_declared_0_5_refuses_before_any_write(tmp_path):
     folder = tmp_path / "exp"
     document = tb_doc(

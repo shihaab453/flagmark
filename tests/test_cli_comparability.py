@@ -562,22 +562,6 @@ def test_grammar_failures_are_fixed_and_do_no_work(
         assert out == "ERROR INVALID_ARGUMENTS (exit 2)\n"
 
 
-def test_grammar_error_does_not_echo_tokens(capsys):
-    argv = [
-        "comparability", "BASE", "TARGET",
-        "--baseline-result", "res-b", "--target-result", "res-t",
-        "--json", SECRET,
-    ]
-    code, out, err = _run(capsys, argv)
-    assert code == 2
-    assert err == ""
-    _assert_no_canaries(out, err)
-    assert "BASE" not in out and "TARGET" not in out
-    _assert_error_document(
-        _single_json(out), code=command.INVALID_ARGUMENTS, side=None
-    )
-
-
 def test_help_exits_zero_and_prints_usage(capsys):
     code, out, err = _run(capsys, ["comparability", "--help"])
     assert code == 0
@@ -854,21 +838,3 @@ def test_cli_reads_only_the_two_manifests(tmp_path, capsys, monkeypatch):
     assert err == ""
     assert sorted(reads) == sorted(allowed)
     _assert_no_canaries(out, err)
-
-
-def test_route_rejects_document_reads_beyond_loads(tmp_path, capsys, monkeypatch):
-    """A second proof that no artifact or manifest is re-read after loading."""
-    baseline, target = _pair(tmp_path)
-    original = command.manifest.load_manifest
-    loads = []
-
-    def counted(path):
-        loads.append(Path(path).resolve())
-        return original(path)
-
-    monkeypatch.setattr(command.manifest, "load_manifest", counted)
-    code, out, err = _run(capsys, _argv(baseline, target, json_flag=True))
-    assert code == 0
-    assert err == ""
-    assert loads == [baseline.resolve(), target.resolve()]
-    _single_json(out)

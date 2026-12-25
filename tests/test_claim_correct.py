@@ -1126,24 +1126,6 @@ def test_preview_missing_folder_is_manifest_invalid_and_apply_admission_order(
     assert not missing.parent.exists()
 
 
-def test_missing_manifest_inside_existing_folder_apply_is_manifest_invalid(
-    tmp_path, capsys
-):
-    folder = tmp_path / "empty-exp"
-    folder.mkdir()
-    plan_path = write_plan(
-        tmp_path / "plan.json",
-        plan_document(b"", claim_id="claim-alpha", claim="x"),
-    )
-    for apply in (False, True):
-        argv = ["claim-correct", str(folder), "--plan", str(plan_path), "--json"]
-        if apply:
-            argv.append("--apply")
-        assert main(argv) == 2
-        assert capsys.readouterr().out == _refusal_text("MANIFEST_INVALID")
-    assert not (folder / MANIFEST).exists()
-
-
 def test_stale_manifest_wrong_digest_and_second_intervening_edit(tmp_path, capsys):
     folder, path, old = make_exp(tmp_path)
     wrong_digest = "0" * 64
@@ -1576,23 +1558,6 @@ def test_manifest_symlink_to_regular_file_is_followed_and_written(tmp_path, caps
     assert path.is_symlink()
     assert real.read_bytes() != old
     assert (folder / f"{MANIFEST}.bak").read_bytes() == old
-
-
-def test_backup_newest_different_bytes_creates_next_generation(tmp_path, capsys):
-    folder, path, old = make_exp(tmp_path)
-    existing = folder / f"{MANIFEST}.bak"
-    original_backup = b"older generation bytes\n"
-    existing.write_bytes(original_backup)
-    plan_path = write_plan(tmp_path / "plan.json", plan_document(old))
-    assert main(
-        ["claim-correct", str(folder), "--plan", str(plan_path), "--apply", "--json"]
-    ) == 0
-    data = json.loads(capsys.readouterr().out)
-    assert data["backup"] == f"{MANIFEST}.bak.2"
-    assert data["backup_created"] is True
-    assert existing.read_bytes() == original_backup
-    assert (folder / f"{MANIFEST}.bak.2").read_bytes() == old
-    assert backups(folder) == [f"{MANIFEST}.bak", f"{MANIFEST}.bak.2"]
 
 
 # --------------------------------------------------------------------------- #

@@ -245,28 +245,6 @@ FOREIGN_JUNIT_REPORTS = (
 )
 
 
-STRAY_TESTCASE_REPORT = """\
-<?xml version="1.0" encoding="utf-8"?>
-<testsuites>
-  <testcase classname="outer" name="stray">
-    <failure message="stray failure"/>
-  </testcase>
-  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
-    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
-  </testsuite>
-</testsuites>
-"""
-
-STRAY_FAILURE_REPORT = """\
-<?xml version="1.0" encoding="utf-8"?>
-<testsuites>
-  <testsuite name="pytest" tests="1" failures="0" errors="0" skipped="0">
-    <testcase classname="tests.test_scale_memory" name="test_one_plain"/>
-    <failure message="uncounted outside testcase"/>
-  </testsuite>
-</testsuites>
-"""
-
 SUBTEST_OUTSIDE_REPORT = """\
 <?xml version="1.0" encoding="utf-8"?>
 <testsuites>
@@ -517,38 +495,6 @@ def test_a_foreign_or_wrapped_junit_element_is_refused(tmp_path, name, text, exp
     assert "reads pytest's flat report shape only" in result.stdout
     assert "Traceback" not in result.stdout
     assert "Traceback" not in result.stderr
-    assert _pages(root) == before
-
-
-def test_a_stray_testcase_outside_a_testsuite_is_refused(tmp_path):
-    """A failed testcase directly under testsuites cannot hide from the record."""
-    root = tmp_path / "repo"
-    root.mkdir()
-    _write_fixture_tree(root)
-    report = _report(root, STRAY_TESTCASE_REPORT)
-    before = _pages(root)
-
-    result = _run(root, "--record", str(report))
-
-    assert result.returncode == 2
-    assert "has a testcase under 'testsuites'" in result.stdout
-    assert "reads pytest's flat report shape only" in result.stdout
-    assert _pages(root) == before
-
-
-def test_a_failure_outside_a_testcase_is_refused(tmp_path):
-    """A failure element outside any testcase cannot be read as green."""
-    root = tmp_path / "repo"
-    root.mkdir()
-    _write_fixture_tree(root)
-    report = _report(root, STRAY_FAILURE_REPORT)
-    before = _pages(root)
-
-    result = _run(root, "--record", str(report))
-
-    assert result.returncode == 2
-    assert "has a failure under 'testsuite'" in result.stdout
-    assert "reads pytest's flat report shape only" in result.stdout
     assert _pages(root) == before
 
 

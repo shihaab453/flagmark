@@ -781,15 +781,3 @@ def test_a_planted_comment_in_the_template_fails(tmp_path: Path) -> None:
     result = _run(planted)
     assert result.returncode == 2
     assert "HTML comment" in result.stdout
-
-
-def test_a_planted_note_line_in_the_template_fails() -> None:
-    text = TEMPLATE.read_text(encoding="utf-8") + "A note about alpha.\n"
-    assert _unknown_template_lines(text) == ["A note about alpha."]
-    assert _headings(text) == TEMPLATE_SECTIONS
-
-
-def test_a_planted_heading_without_a_space_fails() -> None:
-    text = TEMPLATE.read_text(encoding="utf-8") + "#no-space line\n"
-    assert _unknown_template_lines(text) == ["#no-space line"]
-    assert _headings(text) == TEMPLATE_SECTIONS

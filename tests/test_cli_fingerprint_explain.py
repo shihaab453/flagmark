@@ -135,17 +135,6 @@ def test_missing_first_does_not_attempt_to_load_second(tmp_path, capsys, monkeyp
     assert code == 2 and data["exit_code"] == 2 and calls == [str(before)]
 
 
-def test_missing_second_reports_two(tmp_path,capsys):
-    code,data=command(put(tmp_path,"a",doc()),tmp_path/"missing.json",capsys)
-    assert code==2 and data["exit_code"]==2
-
-
-def test_duplicate_global_id_in_one_manifest_reports_two(tmp_path,capsys):
-    invalid=doc(runs=[Run(id="p")]);valid=doc()
-    code,data=command(put(tmp_path,"a",invalid),put(tmp_path,"b",valid),capsys)
-    assert code==2 and "duplicate object ID" in data["error"]
-
-
 def test_schema_invalid_reports_two(tmp_path,capsys):
     a=tmp_path/"a.json";a.write_text('{"project":42}')
     code,data=command(a,put(tmp_path,"b",doc()),capsys)

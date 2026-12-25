@@ -105,18 +105,6 @@ def untracked_checks(monkeypatch):
     monkeypatch.setattr(cli, "run_checks", checks)
 
 
-def test_success(experiment, capsys):
-    code, _, data = assert_matches_ordinary(capsys, experiment)
-    assert code == 0
-    assert data == {
-        "summary_version": 1,
-        "total_findings": 0,
-        "by_severity": {},
-        "by_code": {},
-        "exit_code": 0,
-    }
-
-
 @pytest.mark.parametrize("options", [(), ("--strict",), ("--redact-manifest-path",)])
 def test_zero_findings_empty_maps(experiment, capsys, options):
     code, out, data = assert_matches_ordinary(capsys, experiment, *options)

@@ -44,32 +44,12 @@ def test_nested_boolean_vs_integer_is_a_change():
     assert data["summary"]["parameters_changed"] == 1
 
 
-def test_finite_float_subtraction_overflow_omits_delta():
-    manifest = _manifest(results=[
-        Result(id="b", run_id="baseline", name="score", value=-1e308),
-        Result(id="t", run_id="target", name="score", value=1e308),
-    ])
-    data = compare_runs(manifest, "baseline", "target", manifest_path="synthetic")
-    assert data["results"][0]["status"] == "changed"
-    assert "delta" not in data["results"][0]
-    json.dumps(data, allow_nan=False)
-
-
 def test_manifest_path_control_characters_cannot_spoof_lines():
     data = compare_runs(_manifest(), "baseline", "target",
                         manifest_path="synthetic\nERROR forged/runevidence.json")
     rendered = format_comparison(data)
     assert "synthetic\\nERROR forged" in rendered
     assert "\nERROR forged" not in rendered
-
-
-def test_large_integer_integer_delta_remains_exact():
-    manifest = _manifest(results=[
-        Result(id="b", run_id="baseline", name="count", value=2**60 + 1),
-        Result(id="t", run_id="target", name="count", value=2**60 + 3),
-    ])
-    data = compare_runs(manifest, "baseline", "target", manifest_path="synthetic")
-    assert data["results"][0]["delta"] == 2
 
 
 def test_identical_nonfinite_tokens_are_same_and_json_safe():

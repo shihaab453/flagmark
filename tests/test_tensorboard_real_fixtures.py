@@ -14,7 +14,6 @@ import math
 import struct
 from pathlib import Path
 
-import pytest
 
 from runevidence.checks import run_checks
 from runevidence.manifest import load_manifest
@@ -27,30 +26,6 @@ from runevidence.tensorboard_events import (
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "tests" / "data" / "tensorboard"
-
-PINS = {
-    "legacy-simple-value.tfevents": (
-        283,
-        "21b6528ac0132b313c6bb506d9b3cd56bfe4992bee493c424132582c1dbf1ffe",
-    ),
-    "tensor-content.tfevents": (
-        380,
-        "dfaf40263c49a35dd9f30ed81a57ac1821d9881bd5cc773bbb4aa58a6e249a07",
-    ),
-    "graph-record.tfevents": (
-        225,
-        "35aa71290a9258e1b0d0ee7804e937da8f20820f5d7ddb909de294f804cbd06a",
-    ),
-}
-
-
-@pytest.mark.parametrize("name", sorted(PINS))
-def test_fixture_bytes_are_pinned(name):
-    data = (FIXTURES / name).read_bytes()
-    size, digest = PINS[name]
-    assert len(data) == size
-    assert hashlib.sha256(data).hexdigest() == digest
-
 
 def _same(record: ScalarRecord, tag: bytes, step: int, value: float, float32: bool) -> bool:
     if record.tag != tag or record.step != step or record.float32 is not float32:

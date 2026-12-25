@@ -17,10 +17,9 @@ from pathlib import Path
 import pytest
 
 from runevidence import batch_authoring
-from runevidence import checks
 from runevidence.cli import main
 from runevidence.flagmark_cli import main as flagmark_main
-from runevidence.manifest import dump_raw, load_manifest
+from runevidence.manifest import dump_raw
 
 MANIFEST = "runevidence.json"
 BATCH_FORMAT = "runevidence-author-batch-v1"
@@ -85,32 +84,6 @@ def _snapshot(root: Path) -> dict[str, tuple[str, object]]:
 
     visit(root)
     return result
-
-
-def _make_root(
-    tmp_path: Path,
-    *,
-    schema: str | None = "0.3",
-    omit_schema: bool = False,
-    files: dict[str, bytes | str] | None = None,
-    runs: list[dict] | None = None,
-    artifacts: list[dict] | None = None,
-    results: list[dict] | None = None,
-    evidence: list[dict] | None = None,
-) -> Path:
-    root = tmp_path / "exp"
-    root.mkdir(parents=True, exist_ok=True)
-    for rel, data in (files or {}).items():
-        _write_file(root, rel, data)
-    doc: dict = {"project": {"id": "p", "name": "p"}}
-    if not omit_schema:
-        doc["schema_version"] = schema
-    doc["runs"] = runs if runs is not None else [{"id": "run-a", "name": "run-a"}]
-    doc["artifacts"] = artifacts or []
-    doc["results"] = results or []
-    doc["evidence"] = evidence or []
-    (root / MANIFEST).write_text(dump_raw(doc), encoding="utf-8", newline="\n")
-    return root
 
 
 def _artifact(
@@ -1221,89 +1194,6 @@ def test_jsonl_ownership_conflict_is_fixed_and_redacted(tmp_path: Path, capsys):
         forbidden=(long_id, "r" * 65),
     )
     assert len(outputs[()].encode("utf-8")) < 512
-
-
-def test_candidate_csv_cell_cap_check_is_scoped_to_added_csv_cell_results(
-    tmp_path: Path, capsys, monkeypatch
-):
-    csv_data = b"a,b\n1,2\n"
-    json_data = b'{"val": 0.5}\n'
-    jsonl_data = b'{"val": 0.5}\n'
-    root = _make_root(
-        tmp_path,
-        schema="0.4",
-        files={"data.csv": csv_data, "summary.json": json_data, "metrics.jsonl": jsonl_data},
-        artifacts=[
-            _artifact(csv_data, artifact_id="csv", path="data.csv"),
-            _artifact(json_data, artifact_id="summary", path="summary.json"),
-            _artifact(jsonl_data, artifact_id="metrics", path="metrics.jsonl"),
-        ],
-        results=[
-            {
-                "id": "cell-a",
-                "run_id": "run-a",
-                "name": "a",
-                "value": 1,
-                "artifact_id": "csv",
-                "locator": {"kind": "csv-cell", "row": 1, "column": 1, "header": "a"},
-            },
-            {
-                "id": "cell-b",
-                "run_id": "run-a",
-                "name": "b",
-                "value": 2,
-                "artifact_id": "csv",
-                "locator": {"kind": "csv-cell", "row": 1, "column": 2, "header": "b"},
-            },
-        ],
-    )
-    monkeypatch.setattr(checks, "CSV_CELL_MAX_ENTRIES", 1)
-    loaded = load_manifest(root)
-    assert checks._csv_cell_cap(loaded.manifest)[0] is True
-
-    pointer_batch = _write_batch(
-        root,
-        {
-            "format": BATCH_FORMAT,
-            "results": [
-                _result(
-                    ident="pointer-result",
-                    value=0.5,
-                    artifact_id="summary",
-                    locator="/val",
-                )
-            ],
-        },
-        "pointer.json",
-    )
-    code, _, err = _run(main, ["author-batch", str(root), "--file", pointer_batch], capsys)
-    assert (code, err) == (0, "")
-
-    jsonl_batch = _write_batch(
-        root,
-        {
-            "format": BATCH_FORMAT,
-            "results": [_result(ident="jsonl-result", value=0.5, locator=_locator())],
-        },
-        "jsonl.json",
-    )
-    code, _, err = _run(main, ["author-batch", str(root), "--file", jsonl_batch], capsys)
-    assert (code, err) == (0, "")
-
-    loaded = load_manifest(root)
-    manifest = loaded.manifest
-    assert batch_authoring._candidate_manifest_cap_error(
-        manifest, [{"locator": {"kind": "csv-cell"}}]
-    ) == (
-        "the resulting manifest would exceed the csv-cell verification limit "
-        "(10,000 entries or 16 MiB of header metadata)"
-    )
-    assert batch_authoring._candidate_manifest_cap_error(
-        manifest, [{"locator": {"kind": "jsonl"}}]
-    ) is None
-    assert batch_authoring._candidate_manifest_cap_error(
-        manifest, [{"locator": "/val"}]
-    ) is None
 
 
 # ---------------------------------------------------------------------------

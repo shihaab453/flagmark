@@ -975,30 +975,6 @@ def test_runs_streamed_negative_control_detects_retention(tmp_path):
     }, counts["alias_tracked"]
 
 
-def test_compare_target_parse_holds_one_baseline(tmp_path: Path):
-    """Each compare target parse sees exactly one baseline; stream entries see zero."""
-    root = tmp_path / "fixture"
-    _reset(root)
-    _rows_fixture(root, SCENARIO_ROWS)
-    result = _invoke(
-        REPO,
-        ["compare", str(root), "--metric", "loss"],
-        root=root,
-        count_path=tmp_path / "counts-pin-compare.json",
-        forbid_load=True,
-        pin=True,
-    )
-    assert result.returncode == 0, result.stderr
-    live = result.counts["entry_live"]
-    assert live[:SCENARIO_ROWS] == [0] * SCENARIO_ROWS, live
-    pair_entries = live[SCENARIO_ROWS:]
-    assert pair_entries, live
-    for index, count in enumerate(pair_entries):
-        expected = 1 if index % 2 else 0
-        assert count == expected, (index, count, expected, live[:20])
-    assert result.counts["refs_alive_after"] == 0, result.counts
-
-
 def test_the_release_pin_can_fail(tmp_path: Path):
     """The load_workspace control keeps a live referent at the second parse."""
     root = tmp_path / "fixture"

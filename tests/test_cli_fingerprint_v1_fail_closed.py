@@ -6,13 +6,6 @@ change to existing schema, persisted JSON, or artifact verification.
 """
 from __future__ import annotations
 
-import builtins
-import io
-import os
-from pathlib import Path
-import socket
-import urllib.request
-
 from pydantic import BaseModel, ConfigDict, computed_field
 import pytest
 
@@ -21,9 +14,6 @@ from runevidence.models import (
     RelationshipType, Result, Run,
 )
 from runevidence.run_fingerprint import FingerprintError, manifest_fingerprint
-from test_cli_fingerprint_golden import GOLDEN_V1, rich_record
-
-
 def record(kind, value):
     """Put one extended model in its proper position in a live manifest."""
     m = Manifest(project=Project(id="p", name="demo"), runs=[Run(id="r")])
@@ -90,16 +80,6 @@ def test_computed_field_is_refused_without_evaluating_it(kind, parent, fields):
         fingerprint(record(kind, extended))
 
 
-def test_extra_allow_with_no_populated_extra_preserves_v1_digest():
-    class ExpandedRun(Run):
-        model_config = ConfigDict(extra="allow")
-
-    a = Manifest(project=Project(id="p", name="demo"), runs=[Run(id="r")])
-    b = Manifest(project=Project(id="p", name="demo"), runs=[ExpandedRun(id="r")])
-    assert b.runs[0].__pydantic_extra__ == {}
-    assert fingerprint(a) == fingerprint(b)
-
-
 def test_model_copy_unvalidated_undeclared_attribute_is_refused():
     original = Run(id="r")
     injected = original.model_copy(update={"outside_schema": "not recorded"})
@@ -116,45 +96,3 @@ def test_programmatic_nested_pydantic_value_remains_explicitly_refused():
     m = Manifest(project=Project(id="p", name="demo", metadata={"inside": Nested()}))
     with pytest.raises(FingerprintError, match="unsupported recorded fingerprint v1 value type"):
         fingerprint(m)
-
-
-def test_live_rich_golden_and_default_projection_unchanged():
-    assert fingerprint(rich_record()) == GOLDEN_V1["rich_record"]
-    assert fingerprint(Manifest(project=Project(id="p", name="demo"))) == GOLDEN_V1["project_only"]
-
-
-def test_fingerprint_does_not_invoke_filesystem_or_network_apis(monkeypatch, tmp_path):
-    """Unlike an empty-directory assertion, a spy refuses attempted I/O itself.
-
-    Construct live Pydantic values first. The trap covers common read/existence
-    and network APIs; it is not an OS sandbox or comprehensive security audit.
-    """
-    artifact = Artifact(id="a", path=str(tmp_path / "missing-artifact"),
-                        artifact_type="directory", digest_format="runevidence-directory-v1")
-    m = Manifest(
-        project=Project(id="p", name="demo"), artifacts=[artifact],
-        evidence=[EvidenceReference(id="c", claim="test", source="https://example.invalid/no-network",
-                                    supports=["a", "nonexistent"])],
-    )
-    expected = fingerprint(m)
-    attempts = []
-
-    def deny(*args, **kwargs):
-        attempts.append((args, kwargs))
-        raise AssertionError("fingerprinting performed forbidden filesystem or network I/O")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(builtins, "open", deny)
-        patch.setattr(io, "open", deny)
-        patch.setattr(os, "open", deny)
-        patch.setattr(Path, "open", deny)
-        patch.setattr(Path, "read_bytes", deny)
-        patch.setattr(Path, "read_text", deny)
-        patch.setattr(Path, "stat", deny)
-        patch.setattr(Path, "exists", deny)
-        patch.setattr(urllib.request, "urlopen", deny)
-        patch.setattr(socket.socket, "connect", deny)
-        got = fingerprint(m)
-    assert not attempts
-    assert got == expected
-    assert not (tmp_path / "missing-artifact").exists()

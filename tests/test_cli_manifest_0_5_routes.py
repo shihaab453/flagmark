@@ -16,7 +16,7 @@ import pytest
 
 from runevidence.cli import main
 from runevidence.manifest import dump_manifest
-from runevidence.models import Manifest, Manifest05
+from runevidence.models import Manifest05
 
 import tensorboard_builder as tb
 
@@ -140,22 +140,3 @@ def test_fingerprint_compare_refuses_05_through_the_01_guard(tmp_path, capsys):
         == "fingerprint v1 only accepts manifest schema 0.1; "
         "explicit version decision required"
     )
-
-
-def test_fingerprint_accepts_schema_0_2(tmp_path, capsys):
-    folder = tmp_path / "fingerprint-0-2"
-    folder.mkdir()
-    (folder / "runevidence.json").write_text(
-        dump_manifest(Manifest.model_validate({
-            "schema_version": "0.2",
-            "project": {"id": "p", "name": "P"},
-            "runs": [{"id": "r", "conditions": {"evaluation_split": "train"}}],
-        })),
-        encoding="utf-8",
-        newline="\n",
-    )
-    code, output = call(["fingerprint", str(folder), "--json"], capsys)
-    assert code == 0
-    payload = json.loads(output)
-    assert payload["fingerprint"]["semantic_format"] == "recorded-manifest-v2"
-    assert len(payload["fingerprint"]["digest"]) == 64

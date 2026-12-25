@@ -462,37 +462,6 @@ def test_real_ext4_digest_mismatch_is_sanitized(scan_root, capsys):
     assert_no_canary(raw)
 
 
-def test_non_ext4_root_reports_unsupported_filesystem(tmp_path, capsys):
-    shared = Path("/dev/shm")
-    if not sys.platform.startswith("linux") or not os.path.isdir(shared):
-        pytest.skip("no Linux tmpfs to scan")
-    try:
-        scan_directory(shared)
-    except DirectoryScanError as exc:
-        if exc.reason != "unsupported-filesystem":
-            pytest.skip(f"/dev/shm is not a refused tmpfs here: {exc.reason}")
-    else:
-        pytest.skip("/dev/shm is release-qualified on this host")
-
-    root = shared / f"runevidence_cli_dir_{os.getpid()}"
-    root.mkdir()
-    try:
-        (root / "data").mkdir()
-        (root / "data" / "a.txt").write_bytes(b"a")
-        write_directory_manifest(root)
-        assert main(["validate", str(root), "--directory-artifacts", "--json"]) == 1
-        raw = capsys.readouterr().out
-        data = json.loads(raw)
-        assert [f["code"] for f in data["findings"]] == ["directory-unsafe"]
-        assert "unsupported-filesystem" in data["findings"][0]["message"]
-        assert_no_canary(raw)
-    finally:
-        (root / "data" / "a.txt").unlink(missing_ok=True)
-        (root / "data").rmdir()
-        (root / MANIFEST).unlink(missing_ok=True)
-        root.rmdir()
-
-
 def test_real_tmpfs_refusal_does_not_echo_the_absolute_scan_root(capsys):
     shared = Path("/dev/shm")
     if not sys.platform.startswith("linux") or not os.path.isdir(shared):

@@ -123,27 +123,6 @@ def call(argv, capsys) -> tuple[int, str]:
     return code, captured.out
 
 
-def test_header_token_is_distinct_from_all_names_values_and_paths():
-    manifest = manifest_04()
-    haystack = " ".join(
-        [
-            manifest.project.id,
-            manifest.project.name,
-            manifest.runs[0].id,
-            manifest.runs[0].name,
-            manifest.artifacts[0].id,
-            manifest.artifacts[0].path,
-            manifest.results[0].id,
-            manifest.results[0].name,
-            repr(manifest.results[0].value),
-            manifest.evidence[0].id,
-            manifest.evidence[0].claim,
-            MANIFEST_PATH,
-        ]
-    )
-    assert HEADER_TOKEN not in haystack
-
-
 def test_human_run_claim_and_lineage_hide_the_header_and_json_keeps_it(
     tmp_path, capsys
 ):

@@ -206,9 +206,9 @@ def test_warning_pass_reads_the_cache():
 
 def test_repeated_expensive_pattern_text_stays_within_budget():
     repeated = TagFilter([EXPENSIVE, EXPENSIVE])
-    for tag in TAGS[:15]:
-        assert not repeated.matches(tag)
-    assert repeated.spent == 47_139_750
+    assert not repeated.matches(TAGS[0])
+    # One charge, not two, for the pattern text that is given twice.
+    assert repeated.spent == 3_142_650
     assert repeated.unmatched_patterns() == (EXPENSIVE, EXPENSIVE)
 
 

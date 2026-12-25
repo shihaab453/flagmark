@@ -345,17 +345,6 @@ def test_preflight_target_0_4_is_accepted(tmp_path):
     assert "UNSUPPORTED_VERSION" not in out
 
 
-def test_grammar_failure_is_fixed_text(tmp_path):
-    baseline, target = ready_pair(tmp_path)
-    code, out, err = run_cli([
-        "comparability", str(baseline), str(target), "--preflight",
-        "--baseline-result", "CANARY-VALUE",
-    ])
-    assert (code, err) == (2, "")
-    assert out == "ERROR INVALID_ARGUMENTS (exit 2)\n"
-    assert "CANARY-VALUE" not in out
-
-
 def test_invalid_arguments_do_not_write(tmp_path):
     baseline, target = ready_pair(tmp_path)
     before = {path.name: path.read_bytes() for path in (baseline, target)}

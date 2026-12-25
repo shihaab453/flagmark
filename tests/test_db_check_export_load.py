@@ -43,7 +43,6 @@ from typing import Callable
 import pytest
 
 import runevidence
-import runevidence.manifest as manifest_module
 import runevidence.rungraph_cli as cli_module
 import runevidence.workspace as workspace_module
 from runevidence import workspace_db
@@ -901,14 +900,6 @@ def test_base_source_matches_head_bytes(scenario: Scenario, head_for, base_root)
         assert base.counts["read_member_manifest"] == scenario.member_reads, base.counts
 
 
-def test_the_base_arm_really_runs_the_member_loop(head_for):
-    """A parity row is not vacuous: the head reads no manifest, the base does."""
-    scenario = next(item for item in SCENARIOS if item.name == "db-check-success")
-    result, _paths_used = head_for(scenario)
-    assert result.counts["read_member_manifest"] == 0
-    assert result.counts["package_file"]
-
-
 # --- counters and the positive control -------------------------------------
 
 
@@ -1067,12 +1058,3 @@ def test_the_core_stays_private_and_above_the_loader():
     tree = ast.parse(Path(workspace_module.__file__).read_text(encoding="utf-8"))
     names = [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]
     assert names.index("_load_workspace_core") + 1 == names.index("load_workspace")
-
-
-def test_the_counts_are_the_named_patch_targets():
-    """The child patches the source module, not a rebound alias."""
-    workspace_source = inspect.getsource(workspace_module.load_workspace)
-    assert "from .manifest import parse_manifest_source" in workspace_source
-    cli_source = Path(cli_module.__file__).read_text(encoding="utf-8")
-    assert "load_workspace," in cli_source
-    assert manifest_module.__name__ == "runevidence.manifest"

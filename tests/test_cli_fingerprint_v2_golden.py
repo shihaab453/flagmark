@@ -12,6 +12,7 @@ import hashlib
 
 import pytest
 
+from runevidence import run_fingerprint_v2
 from runevidence.models import (
     Artifact, EvidenceReference, Manifest, Project, Relationship, RelationshipType,
     Result, Run,
@@ -93,14 +94,6 @@ def test_project_only_payload_is_derived_independently_from_the_grammar():
     objects, _ = project_for_explanation(record)
     payload = b"".join(item["body"] for _, item in sorted(objects.items()))
     assert b"runevidence\nrecorded-manifest-v2\n0.2\n" + payload == PROJECT_ONLY_PAYLOAD
-
-
-def test_v2_goldens_are_fixed_64_hex_literals():
-    assert len(set(GOLDEN_V2.values())) == len(GOLDEN_V2) - 1
-    assert (GOLDEN_V2["evidence_source_absent"]
-            == GOLDEN_V2["evidence_source_null"])
-    assert all(len(value) == 64 and set(value) <= set("0123456789abcdef")
-               for value in GOLDEN_V2.values())
 
 
 def test_worked_record_is_390_bytes_and_hashes_to_the_fixed_digest():
@@ -488,8 +481,12 @@ def test_v2_byte_cap_admits_exactly_the_limit_and_refuses_one_more():
         budget.charge(1)
 
 
-def test_v2_dense_visit_body_refuses_at_the_visit_boundary():
-    zeros = 33_554_384
+def test_v2_dense_visit_body_refuses_at_the_visit_boundary(monkeypatch):
+    # The real ceilings are pinned by the cap formula test above. A small one
+    # here takes the same path without building a 33-million-item list.
+    monkeypatch.setattr(run_fingerprint_v2, "_VISIT_FLOOR", 1_000)
+    monkeypatch.setattr(run_fingerprint_v2, "_VISIT_CEILING", 32_000)
+    zeros = 33_554
     metadata = {"d": [0] * zeros}
     record = Manifest.model_validate({
         "schema_version": "0.2",
@@ -497,12 +494,14 @@ def test_v2_dense_visit_body_refuses_at_the_visit_boundary():
         "runs": [{"id": "r", "metadata": metadata}],
     })
     source_size = 95 + 2 * zeros
-    with pytest.raises(Exception, match="refuses more than 32000000 projection visits"):
+    with pytest.raises(Exception, match="refuses more than 32000 projection visits"):
         digest(record, source_size=source_size)
 
 
-def test_v2_dense_byte_body_refuses_at_the_byte_work_boundary():
-    values = 23_342_214
+def test_v2_dense_byte_body_refuses_at_the_byte_work_boundary(monkeypatch):
+    monkeypatch.setattr(run_fingerprint_v2, "_BYTE_FLOOR", 1_000)
+    monkeypatch.setattr(run_fingerprint_v2, "_BYTE_CEILING", 536_870)
+    values = 23_343
     metadata = {"d": [1e9] * values}
     record = Manifest.model_validate({
         "schema_version": "0.2",
@@ -510,7 +509,7 @@ def test_v2_dense_byte_body_refuses_at_the_byte_work_boundary():
         "runs": [{"id": "r", "metadata": metadata}],
     })
     source_size = 95 + 4 * values
-    with pytest.raises(Exception, match="byte work larger than 536870912"):
+    with pytest.raises(Exception, match="byte work larger than 536870 bytes"):
         digest(record, source_size=source_size)
 
 

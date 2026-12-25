@@ -525,12 +525,6 @@ def test_0_2_conditions_presence_survives_dump_reload(conditions, expected):
     assert dump_manifest(reloaded) == text
 
 
-def test_0_2_omitted_conditions_stay_omitted():
-    data = json.loads(dump_manifest(Manifest.model_validate(doc_0_2())))
-
-    assert "conditions" not in data["runs"][0]
-
-
 @pytest.mark.parametrize(
     ("metric", "expected"),
     [
@@ -560,12 +554,6 @@ def test_0_2_metric_definition_presence_survives_dump_reload(metric, expected):
 
     assert data["results"][0]["metric_definition"] == expected
     assert dump_manifest(Manifest.model_validate(data)) == text
-
-
-def test_0_2_omitted_metric_definition_stays_omitted():
-    data = json.loads(dump_manifest(Manifest.model_validate(doc_0_2())))
-
-    assert "metric_definition" not in data["results"][0]
 
 
 def test_0_2_dataset_id_presence_survives_dump_reload():

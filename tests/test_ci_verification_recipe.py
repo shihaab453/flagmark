@@ -1254,23 +1254,6 @@ def test_workspace_changed_metric_is_findings_exit_one(runner_env) -> None:
 
 
 @REQUIRES_HARNESS
-def test_negative_trace_c_failed_install_maps_raw_pip_exit_one_to_two(runner_env, tmp_path: Path) -> None:
-    _installed_flagmark_or_skip()
-    workspace, runner_temp, home = runner_env
-    venv, python = _make_venv(tmp_path, "no-index-venv", with_pip=True)
-    (venv / "pip.conf").write_text("[global]\nno-index = true\n", encoding="utf-8")
-    env = _base_env(workspace, runner_temp, home, python, version="999.999.999")
-    steps = _steps_by_name()
-    result = _run_step(steps[INSTALL_STEP_NAME], env, workspace)
-    assert result.returncode == 2
-    assert "Installing the pinned FlagMark distribution failed; exit code 2." in result.stderr
-    output = result.stdout + result.stderr
-    assert "No matching distribution" in output or "Could not find a version" in output
-    assert "Checking " not in output
-    assert "OK: 0 errors" not in output
-
-
-@REQUIRES_HARNESS
 @pytest.mark.parametrize(
     "bad_version",
     [

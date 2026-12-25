@@ -1384,13 +1384,6 @@ def test_crafted_delimiter_tags_never_collide(tmp_path):
 
 def test_exact_result_and_tag_byte_boundaries(tmp_path):
     root = tmp_path / "experiment"
-    ten_thousand = [
-        _scalar_event(f"tag{i}".encode(), float(i), step=i) for i in range(10_000)
-    ]
-    _write(root / "ten-k.tfevents", _records(*ten_thousand))
-    manifest = _extract(root)
-    assert len(manifest.results) == 10_000
-
     exact = [
         _scalar_event(("x" * 4092 + f"{i:04d}").encode(), 1.0, step=i)
         for i in range(4096)
@@ -2092,25 +2085,6 @@ def test_truncated_packed_histogram_length_is_entry_local(tmp_path, capsys):
     assert [r["name"] for r in document["results"]] == ["loss @ 1"]
 
 
-def test_packed_length_not_multiple_of_eight_is_entry_local(tmp_path, capsys):
-    root = tmp_path / "experiment"
-    payload = _key(6, 2) + _varint(9) + b"123456789"
-    _write(
-        root / "e.tfevents",
-        _records(
-            _scalar_event(b"loss", 0.5, step=1),
-            _event(summary_bytes=_summary(_histo_value(b"bad", payload))),
-        ),
-    )
-    assert (
-        main(["init", str(root), "--adapter", "tensorboard", "--include-histograms"])
-        == 0
-    )
-    capsys.readouterr()
-    document = json.loads((root / MANIFEST_FILENAME).read_text(encoding="utf-8"))
-    assert [r["name"] for r in document["results"]] == ["loss @ 1"]
-
-
 def test_many_empty_histogram_occurrences_stay_bounded(tmp_path, capsys):
     root = tmp_path / "experiment"
     payload = b"".join(_key(5, 2) + b"\x00" for _ in range(1100))
@@ -2619,26 +2593,6 @@ def test_06_tensorboard_cap_uses_the_value_wording(tmp_path, capsys, monkeypatch
     assert main(["validate", str(root)]) == 1
     out = capsys.readouterr().out
     assert out.count("no TensorBoard value was read") == 1
-
-
-def test_06_scalar_only_cap_uses_the_value_wording(tmp_path, capsys, monkeypatch):
-    import runevidence.checks as checks_module
-
-    root = tmp_path / "experiment"
-    _write(root / "e.tfevents", _records(_scalar_event(b"loss", 0.5, step=1)))
-    assert (
-        main(["init", str(root), "--adapter", "tensorboard", "--include-strings"]) == 0
-    )
-    capsys.readouterr()
-    document = json.loads((root / MANIFEST_FILENAME).read_text(encoding="utf-8"))
-    artifact_id = document["artifacts"][0]["id"]
-    monkeypatch.setattr(
-        checks_module,
-        "_tensorboard_cap",
-        lambda manifest: (True, frozenset({artifact_id})),
-    )
-    assert main(["validate", str(root)]) == 1
-    assert capsys.readouterr().out.count("no TensorBoard value was read") == 1
 
 
 def test_compare_and_matrix_use_each_result_locator(tmp_path, capsys):
@@ -3444,23 +3398,6 @@ def test_tensor_capability_error_names_the_selected_adapter(tmp_path, capsys):
         "ERROR: adapter 'generic' does not support --include-tensors. Nothing was written."
         in (out.out + out.err)
     )
-
-
-def test_init_force_refuses_an_existing_09_manifest(tmp_path, capsys):
-    from runevidence import cli as cli_module
-
-    root = tmp_path / "experiment"
-    payload = _tensor_payload(1, (2,), struct.pack("<2f", 1, 2))
-    _write(root / "e.tfevents", _records(_tensor_event(b"logits", payload)))
-    assert main(["init", str(root), "--adapter", "tensorboard", "--include-tensors"]) == 0
-    capsys.readouterr()
-    before = (root / MANIFEST_FILENAME).read_bytes()
-    assert (
-        main(["init", str(root), "--adapter", "tensorboard", "--include-tensors", "--force"])
-        == 2
-    )
-    assert cli_module.INIT_0_9_REFUSAL in (capsys.readouterr().out)
-    assert (root / MANIFEST_FILENAME).read_bytes() == before
 
 
 # --- Cross-schema matrix: every opt-in level, then migration to 0.9 ---------

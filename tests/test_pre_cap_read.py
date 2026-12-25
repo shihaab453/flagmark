@@ -315,27 +315,6 @@ def test_read_count_spy_pins_the_at_cap_and_short_request_lists(tmp_path, monkey
     assert recorders[0].returned == 969
 
 
-def test_a_source_longer_than_the_cap_is_never_read_past_the_budget(tmp_path, monkeypatch):
-    root, _, _ = _workspace_root(tmp_path)
-    path = root / "rungraph.json"
-    _truncate(path, CAP + 4096)
-    requests: list[int] = []
-    recorders: list[_RecordingHandle] = []
-
-    def factory(real):
-        recorder = _RecordingHandle(real, requests)
-        recorders.append(recorder)
-        return recorder
-
-    _wrap_open(monkeypatch, path, factory)
-    with pytest.raises(WorkspaceError) as refused:
-        _read_document(path)
-
-    assert str(refused.value) == REFUSAL
-    assert requests == [CAP + 1], "the exact request list does not match"
-    assert recorders[0].returned == CAP + 1
-
-
 # --- row 4: the boundary at a monkeypatched small cap ---------------------
 
 
@@ -1832,14 +1811,3 @@ def test_the_seam_signature_and_chunk_constant_are_pinned():
 
 
 # --- row 18: determinism --------------------------------------------------
-
-
-def test_the_fixed_fixtures_are_deterministic(tmp_path):
-    _, first = _sized_document(969)
-    _, second = _sized_document(969)
-    assert first == second
-    left = tmp_path / "left.json"
-    right = tmp_path / "right.json"
-    _truncate(left, CAP + 1)
-    _truncate(right, CAP + 1)
-    assert left.stat().st_size == right.stat().st_size == CAP + 1

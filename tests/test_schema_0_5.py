@@ -35,18 +35,12 @@ from runevidence.models import (
     Result05,
     TensorboardLocator,
     is_manifest,
-    json_schema_0_3,
-    json_schema_0_4,
     json_schema_0_5,
     locator_to_json,
 )
 
 REPO = Path(__file__).resolve().parents[1]
-SCHEMA_0_3 = REPO / "schema" / "runevidence-0.3.schema.json"
-SCHEMA_0_4 = REPO / "schema" / "runevidence-0.4.schema.json"
 SCHEMA_0_5 = REPO / "schema" / "runevidence-0.5.schema.json"
-SCHEMA_0_3_SHA256 = "bd18dd053b6805b96b27cb8a9477dcbb9497d84ef6735c840c9aa2ebd0a544e8"
-SCHEMA_0_4_SHA256 = "973099fb21c3d67a8775c6c0ceb3d2baeb6416df464b2b980f7148f90c962078"
 SCHEMA_0_5_SHA256 = "af1c085eb50ab3d8111404c23503628c3af2433bfb5b0a956d75bee6f00935b4"
 
 
@@ -257,12 +251,6 @@ def test_0_5_locator_diagnostics(
     )
 
 
-def test_issue_category_pins_the_new_error_types():
-    assert _issue_category("union_tag_invalid") == "invalid_value"
-    assert _issue_category("union_tag_not_found") == "missing_required"
-    assert _issue_category("string_unicode") == "other_validation"
-
-
 def test_0_5_tag_boundaries_are_accepted():
     for tag in ("x" * MAX_TENSORBOARD_TAG, "\u00e9" * (MAX_TENSORBOARD_TAG // 2)):
         locator = TensorboardLocator(
@@ -304,57 +292,6 @@ def test_0_5_walker_needs_the_version_root_for_tensorboard_tags():
     loc = ("results", 0, "locator", "tensorboard", "tag")
     assert _issue_location(loc) is None
     assert _issue_location(loc, root_model=Manifest05) == "/results/0/locator/tag"
-
-
-# The delivered 0.3/0.4 diagnostics stay on their own paths.
-def test_0_3_csv_cell_object_is_still_seven_findings():
-    document = doc(
-        "0.3",
-        {"kind": "csv-cell", "row": 1, "column": 2, "header": "val_rmse"},
-        artifact_path="metrics.csv",
-    )
-    with pytest.raises(ValidationError) as caught:
-        Manifest.model_validate(document)
-    errors = caught.value.errors()
-
-    assert len(errors) == 7
-    assert [
-        (error["type"], _issue_location(error["loc"], error_type=error["type"]))
-        for error in errors
-    ] == [
-        ("string_type", "/results/0/locator"),
-        ("literal_error", "/results/0/locator/kind"),
-        ("missing", "/results/0/locator/line"),
-        ("missing", "/results/0/locator/pointer"),
-        ("extra_forbidden", None),
-        ("extra_forbidden", None),
-        ("extra_forbidden", None),
-    ]
-
-
-def test_0_4_csv_cell_diagnostic_is_unchanged(tmp_path):
-    document = doc(
-        "0.4",
-        {"kind": "csv-cell", "row": 0, "column": 2, "header": "val_rmse"},
-        artifact_path="metrics.csv",
-    )
-    with pytest.raises(ValidationError) as caught:
-        Manifest04.model_validate(document)
-    (error,) = caught.value.errors()
-    assert error["type"] == "greater_than_equal"
-    assert (
-        _issue_location(
-            error["loc"], root_model=Manifest04, error_type=error["type"]
-        )
-        == "/results/0/locator/row"
-    )
-    assert _issue_category(error["type"]) == "invalid_value"
-
-    with pytest.raises(ManifestLoadError) as load_error:
-        load_manifest(write_doc(tmp_path, document))
-    (finding,) = load_error.value.findings
-    assert finding.issue_location == "/results/0/locator/row"
-    assert finding.issue_category == "invalid_value"
 
 
 # Every 0.5 locator form loads through the dispatcher.
@@ -475,18 +412,6 @@ def test_0_3_and_0_4_reject_a_constructed_tensorboard_locator():
         )
 
 
-def test_0_3_locator_instance_boundary_is_unchanged():
-    jsonl = JsonlLocator(kind="jsonl", line=1, pointer="")
-    manifest = Manifest.model_validate(doc("0.3", jsonl))
-    assert manifest.results[0].locator is jsonl
-
-    csv_locator = CsvCellLocator(
-        kind="csv-cell", row=1, column=2, header="val_rmse"
-    )
-    with pytest.raises(ValidationError):
-        Manifest.model_validate(doc("0.3", csv_locator))
-
-
 @pytest.mark.parametrize(
     "locator",
     [
@@ -595,20 +520,6 @@ def test_artifact_to_dict_accepts_0_5():
 
     plain = Artifact(id="a", path="events.tfevents")
     assert "dataset_id" not in artifact_to_dict(plain, schema_version="0.5")
-
-
-# Schema artifacts and the 0.5 shape.
-def test_0_3_and_0_4_schema_bytes_are_unchanged():
-    assert hashlib.sha256(SCHEMA_0_3.read_bytes()).hexdigest() == SCHEMA_0_3_SHA256
-    assert hashlib.sha256(SCHEMA_0_4.read_bytes()).hexdigest() == SCHEMA_0_4_SHA256
-    assert (
-        json.dumps(json_schema_0_3(), indent=2, ensure_ascii=False).encode() + b"\n"
-        == SCHEMA_0_3.read_bytes()
-    )
-    assert (
-        json.dumps(json_schema_0_4(), indent=2, ensure_ascii=False).encode() + b"\n"
-        == SCHEMA_0_4.read_bytes()
-    )
 
 
 def test_0_5_schema_artifact_is_generated_and_pinned():

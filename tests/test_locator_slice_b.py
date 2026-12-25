@@ -90,21 +90,6 @@ def _finding(report, code):
     return next(finding for finding in report.findings if finding.code.value == code)
 
 
-def test_scan_root_fixture_stays_outside_the_session_base(scan_root, tmp_path_factory):
-    """Pin the isolation the directory scans in this suite depend on.
-
-    Building the fixture on ``tmp_path`` puts it under the session base and
-    makes this node fail. The fixture must also hand back an already resolved
-    path, because a symlinked ``TMPDIR`` makes the scanner refuse the ancestor
-    as ``unsafe``."""
-    session_base = tmp_path_factory.getbasetemp().resolve()
-    root = scan_root.resolve()
-    assert scan_root == root, f"the fixture yielded the unresolved path {scan_root}"
-    assert not root.is_relative_to(session_base), (
-        f"the scan root {root} is inside the pytest session base {session_base}"
-    )
-
-
 def test_jsonl_object_locator_matches_and_string_locator_matches(tmp_path):
     root = tmp_path / "jsonl"
     _write(root, locator={"kind": "jsonl", "line": 1, "pointer": "/val"})

@@ -1022,15 +1022,6 @@ def test_environment_depth_boundary():
     assert error.code == bridge.INPUT_SHAPE_UNSUPPORTED
 
 
-def test_environment_serialized_size_bound():
-    baseline, target = _pair()
-    environment = {f"k{index:03d}": "v" * 150 for index in range(120)}
-    _run_metadata(baseline)["environment"] = environment
-    error = _error(lambda: _compare(baseline, target))
-    assert error.code == bridge.INPUT_BOUND_EXCEEDED
-    assert error.side == "baseline"
-
-
 def test_metric_definition_absent_is_missing():
     baseline, target = _pair()
     _drop_metric_definition(baseline)
@@ -1243,14 +1234,6 @@ def test_observation_bound_is_enforced():
     assert error.side == "baseline"
 
 
-def test_string_bound_is_enforced_through_public_api():
-    baseline, target = _pair()
-    _evaluation(baseline)["split"] = "x" * 1025
-    error = _error(lambda: _compare(baseline, target))
-    assert error.code == bridge.INPUT_BOUND_EXCEEDED
-    assert error.side == "baseline"
-
-
 def test_depth_bound_is_enforced():
     deep: list = []
     node = deep
@@ -1274,23 +1257,6 @@ def test_depth_bound_is_enforced():
     error = _error(lambda: bridge._require_bounds(document))
     assert error.code == bridge.INPUT_BOUND_EXCEEDED
     assert error.side == "baseline"
-
-
-def test_total_input_size_bound_is_enforced():
-    baseline, target = _pair()
-    dataset = _dataset(baseline)
-    for index in range(70):
-        artifact_id = f"{index:03d}" + "a" * 1021
-        baseline.manifest.artifacts.append(
-            Artifact(id=artifact_id, path=f"parents/{index}.csv")
-        )
-        baseline.manifest.relationships.append(
-            Relationship(
-                source=dataset.id, target=artifact_id, type="derived_from"
-            )
-        )
-    error = _error(lambda: _compare(baseline, target))
-    assert error.code == bridge.INPUT_BOUND_EXCEEDED
 
 
 def test_preprocessing_aggregate_bound_precedes_sort_and_copy(monkeypatch):

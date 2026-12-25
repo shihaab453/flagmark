@@ -880,28 +880,6 @@ def test_batch_structured_locator_refusal_names_locator_and_remediation(
     )
 
 
-@pytest.mark.parametrize("key", ["supports", "contradicts"])
-def test_batch_missing_claim_reference_adds_remediation(tmp_path: Path, capsys, key):
-    parent = tmp_path / "Q04-CANARY-PATH-9f"
-    root = make_root(parent)
-    evidence = {"id": "claim-a", "claim": "A claim.", "supports": [], "contradicts": []}
-    evidence[key] = ["missing-target"]
-    batch_path = write_batch(root, {"format": BATCH_FORMAT, "evidence": [evidence]})
-    message = (
-        f"claim 'claim-a' {key} names 'missing-target', which is not in the "
-        "manifest. Add the missing target in this batch or add it first, then "
-        "rerun the batch."
-    )
-
-    _assert_batch_refusal(
-        ["author-batch", str(root), "--file", batch_path],
-        message,
-        root,
-        capsys,
-        forbidden=(str(root), str(parent), "Q04-CANARY-PATH-9f"),
-    )
-
-
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
 
 

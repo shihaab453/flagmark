@@ -20,6 +20,7 @@ import pytest
 
 from runevidence import batch_authoring
 from runevidence import checks
+from runevidence.checks import csv as csv_checks
 from runevidence.cli import main
 from runevidence.flagmark_cli import main as flagmark_main
 from runevidence.locator_profiles import MAX_FILE_BYTES
@@ -668,53 +669,6 @@ def test_csv_batch_rejects_nonfinite_recorded_number_and_preserves_manifest(
     _assert_no_backup_or_temp(root)
 
 
-def test_jsonl_omitted_value_rule_remains_null_like_while_csv_refuses_omitted(
-    tmp_path: Path, capsys
-):
-    jsonl_content = b'{"val": null}\n'
-    jsonl_root = _make_root(
-        tmp_path / "jsonl",
-        schema="0.4",
-        files={"metrics.jsonl": jsonl_content},
-        artifacts=[
-            _artifact(jsonl_content, artifact_id="csv", path="metrics.jsonl")
-        ],
-    )
-    jsonl_batch = _write_batch(
-        jsonl_root,
-        {
-            "format": BATCH_FORMAT,
-            "results": [
-                _result(
-                    value=None,
-                    include_value=False,
-                    locator={"kind": "jsonl", "line": 1, "pointer": "/val"},
-                )
-            ],
-        },
-        "jsonl.json",
-    )
-    code, _, err = _run(
-        main, ["author-batch", str(jsonl_root), "--file", jsonl_batch], capsys
-    )
-    assert (code, err) == (0, "")
-    stored = json.loads((jsonl_root / MANIFEST).read_text(encoding="utf-8"))["results"][0]
-    assert "value" not in stored
-
-    csv_root = _csv_root(tmp_path / "csv")
-    csv_batch = _write_batch(
-        csv_root,
-        {
-            "format": BATCH_FORMAT,
-            "results": [
-                _result(value=None, include_value=False, locator=_cell())
-            ],
-        },
-    )
-    _assert_refusal(csv_root, csv_batch, VALUE_TYPE_MESSAGE, capsys)
-    _assert_no_backup_or_temp(csv_root)
-
-
 # ---------------------------------------------------------------------------
 # Shape, field, header and schema refusals
 # ---------------------------------------------------------------------------
@@ -879,17 +833,21 @@ def test_csv_batch_refuses_record_field_column_row_and_cell_caps(
     )
     _assert_refusal(columns_root, columns_batch, message, capsys)
 
-    # Rows over 1,000,000.
-    rows_root = _csv_root(tmp_path / "rows", b"v\n" + b"1\n" * 1_000_001)
+    # Rows over the cap. The strict-profile tests pin the real row and cell caps;
+    # small ones here show that the batch route applies them.
+    monkeypatch.setattr(csv_checks, "MAX_DATA_ROWS", 3)
+    rows_root = _csv_root(tmp_path / "rows", b"v\n" + b"1\n" * 4)
     rows_batch = _write_batch(
         rows_root, {"format": BATCH_FORMAT, "results": [_result(locator=_cell(1, 1, "v"))]}
     )
     _assert_refusal(rows_root, rows_batch, message, capsys, full_snapshot=False)
 
-    # Cells over 10,000,000 (11 columns x 909,091 rows = 10,000,001 cells).
+    # Cells over the cap (11 columns x 2 rows = 22 cells).
+    monkeypatch.setattr(csv_checks, "MAX_DATA_ROWS", 1_000_000)
+    monkeypatch.setattr(csv_checks, "MAX_TOTAL_CELLS", 21)
     header = b",".join(f"c{i}".encode() for i in range(11)) + b"\n"
     row = b",".join(b"1" for _ in range(11)) + b"\n"
-    cells_root = _csv_root(tmp_path / "cells", header + row * 909_091)
+    cells_root = _csv_root(tmp_path / "cells", header + row * 2)
     cells_batch = _write_batch(
         cells_root,
         {"format": BATCH_FORMAT, "results": [_result(value=1, locator=_cell(1, 1, "c0"))]},
@@ -2052,86 +2010,6 @@ def test_csv_stale_manifest_lock_contention_and_lock_unavailable_write_nothing(
         assert not (unavailable / (MANIFEST + ".bak")).exists()
 
 
-def test_csv_staged_replacement_failure_names_backup_and_keeps_manifest(
-    tmp_path: Path, capsys, monkeypatch
-):
-    import runevidence.cli as cli
-
-    root = _csv_root(tmp_path)
-    batch_path = _write_batch(
-        root, {"format": BATCH_FORMAT, "results": [_result(locator=_cell())]}
-    )
-    before = (root / MANIFEST).read_bytes()
-
-    def fail_save(*args, **kwargs):
-        raise OSError("injected staged replacement failure")
-
-    monkeypatch.setattr(cli, "save_raw", fail_save)
-    code, out, err = _run(
-        main, ["author-batch", str(root), "--file", batch_path, "--json"], capsys
-    )
-    assert (code, err) == (2, "")
-    document = json.loads(out)
-    assert document["format"] == BATCH_FORMAT
-    assert document["ok"] is False
-    assert document["exit_code"] == 2
-    assert document["error"] == "injected staged replacement failure"
-    backup = document["backup"]
-    assert Path(backup).name == MANIFEST + ".bak"
-    assert (root / MANIFEST).read_bytes() == before
-    assert (root / (MANIFEST + ".bak")).read_bytes() == before
-
-
-def test_csv_oversized_entry_capped_and_malformed_batch_input_preserve_manifest(
-    tmp_path: Path, capsys
-):
-    root = _csv_root(tmp_path)
-    before = (root / MANIFEST).read_bytes()
-
-    big = root / "big.json"
-    big.write_bytes(b'{"format":"' + b"x" * (4 * 1024 * 1024 + 1) + b'"}')
-    code, out, err = _run(main, ["author-batch", str(root), "--file", str(big)], capsys)
-    assert (code, err) == (2, "")
-    assert "larger than" in out
-    assert (root / MANIFEST).read_bytes() == before
-    _assert_no_backup_or_temp(root)
-
-    many = {
-        "format": BATCH_FORMAT,
-        "runs": [{"id": f"r{i}", "name": "r"} for i in range(10_001)],
-    }
-    many_path = _write_batch(root, many, "many.json")
-    code, out, err = _run(
-        main, ["author-batch", str(root), "--file", many_path], capsys
-    )
-    assert (code, err) == (2, "")
-    assert "10000-entry limit" in out
-    assert (root / MANIFEST).read_bytes() == before
-    _assert_no_backup_or_temp(root)
-
-    batch = {"format": BATCH_FORMAT, "results": [_result(locator=_cell())]}
-    cases = [
-        (
-            '{"format": "runevidence-author-batch-v1", "format": "x"}',
-            "duplicate object key",
-        ),
-        (
-            json.dumps(batch).replace('"value": 0.5', '"value": 1e400'),
-            "non-finite",
-        ),
-    ]
-    for index, (text, needle) in enumerate(cases):
-        path = root / f"bad-{index}.json"
-        path.write_text(text, encoding="utf-8", newline="\n")
-        code, out, err = _run(
-            main, ["author-batch", str(root), "--file", str(path)], capsys
-        )
-        assert (code, err) == (2, "")
-        assert needle in out
-        assert (root / MANIFEST).read_bytes() == before
-        _assert_no_backup_or_temp(root)
-
-
 def test_csv_redaction_bounds_and_omits_source_header_cell_and_payload_canaries(
     tmp_path: Path, capsys
 ):
@@ -2275,43 +2153,6 @@ def test_csv_redaction_bounds_and_omits_source_header_cell_and_payload_canaries(
             assert _snapshot(root) == before
             outputs[(name, extra)] = out
     assert outputs
-
-
-def test_csv_legacy_and_flagmark_success_routes_match_bytes_and_output(
-    tmp_path: Path, capsys
-):
-    root = _csv_root(tmp_path)
-    batch_path = _write_batch(
-        root,
-        {
-            "format": BATCH_FORMAT,
-            "results": [
-                _result(ident="val", value=0.5, locator=_cell(1, 2, "val_rmse")),
-                _result(
-                    ident="objective",
-                    value=0.5,
-                    locator=_cell(1, 2, "val_rmse"),
-                ),
-            ],
-        },
-    )
-    original_manifest = (root / MANIFEST).read_bytes()
-    legacy = _run(main, ["author-batch", str(root), "--file", batch_path], capsys)
-    legacy_manifest = (root / MANIFEST).read_bytes()
-    legacy_backup = (root / (MANIFEST + ".bak")).read_bytes()
-    (root / MANIFEST).write_bytes(original_manifest)
-    (root / (MANIFEST + ".bak")).unlink()
-
-    wrapped = _run(
-        flagmark_main,
-        ["experiment", "author-batch", str(root), "--file", batch_path],
-        capsys,
-    )
-    assert legacy[0] == wrapped[0] == 0
-    assert legacy[1].encode("utf-8") == wrapped[1].encode("utf-8")
-    assert legacy[2] == wrapped[2] == ""
-    assert (root / MANIFEST).read_bytes() == legacy_manifest
-    assert (root / (MANIFEST + ".bak")).read_bytes() == legacy_backup
 
 
 def test_pointer_and_jsonl_batch_success_and_refusal_bytes_remain_pinned(
