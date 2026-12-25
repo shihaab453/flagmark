@@ -145,11 +145,21 @@ jobs:
   # clear_refs are Linux-only; RUNEVIDENCE_SCALE_REQUIRED=1 turns an
   # unavailable counter into a failure instead of a skip.
   scale-memory-advisory:
-    name: scale memory (advisory)
+    name: scale memory (advisory) ${{ matrix.part.id }}/3
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Three runners share the rows, so each measured child still has a
+        # machine to itself. Part 3 is everything the first two do not name, so
+        # a new row always lands somewhere.
+        part:
+          - {id: 1, select: "p65"}
+          - {id: 2, select: "(pre_cap or fan) and not p65"}
+          - {id: 3, select: "not (p65 or pre_cap or fan)"}
     env:
       RUNEVIDENCE_SCALE_REQUIRED: "1"
       # The pre-cap read's sustained tracemalloc and RLIMIT_AS rows are opt-in.
@@ -179,7 +189,7 @@ jobs:
         run: python -m pip install ./packages/runevidence-hydra ./packages/runevidence-mlflow ./packages/runevidence-tensorboard ./packages/runevidence-sacred ./packages/runevidence-keras ./packages/runevidence-lightning ./packages/runevidence-wandb
 
       - name: Run scale measurements
-        run: python -m pytest -m scale -q
+        run: python -m pytest -m scale -q -k "${{ matrix.part.select }}"
 
   # Advisory packaging verification. This is NOT a required ruleset context.
   packaging-advisory:
