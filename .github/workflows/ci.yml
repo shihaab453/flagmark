@@ -59,14 +59,27 @@ jobs:
         with:
           persist-credentials: false
 
+      # Windows runners no longer ship Python 3.10, and its installer takes about
+      # 45 seconds. Restore the finished install instead. It is saved before any
+      # package is added, so the cached copy is always a clean Python.
+      - name: Restore Python 3.10 for Windows
+        id: python310
+        if: runner.os == 'Windows' && matrix.python-version == '3.10'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.tool_cache }}/Python/3.10.11
+          key: windows-x64-python-3.10.11
+
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            .github/constraints-minimum.txt
-            packages/runevidence-*/pyproject.toml
+
+      - name: Save Python 3.10 for Windows
+        if: runner.os == 'Windows' && matrix.python-version == '3.10' && steps.python310.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.tool_cache }}/Python/3.10.11
+          key: windows-x64-python-3.10.11
 
       # Tests write many small files. The Windows runner's temp folder is on its
       # slow system disk; the D: work disk is much faster.
@@ -80,16 +93,15 @@ jobs:
 
       # A regular (not editable) install, so the tests run against the
       # package as a user would get it, and a file missing from the wheel
-      # fails here instead of after publishing.
-      - name: Install package and test dependencies
+      # fails here instead of after publishing. Core and the adapter packages in
+      # packages/ go in one command, so the adapters use this checkout's flagmark
+      # distribution instead of looking for one online. uv builds the eight
+      # wheels side by side, which pip does one at a time.
+      - name: Install core, adapter packages and test dependencies
+        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install ".[dev]" pytest-xdist ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
-
-      # Adapter packages live in packages/. Installed after core, so pip
-      # uses this checkout's flagmark distribution instead of looking for one online.
-      - name: Install adapter packages
-        run: python -m pip install ./packages/runevidence-hydra ./packages/runevidence-mlflow ./packages/runevidence-tensorboard ./packages/runevidence-sacred ./packages/runevidence-keras ./packages/runevidence-lightning ./packages/runevidence-wandb ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
+          python -m pip install uv
+          python -m uv pip install --system ".[dev]" pytest-xdist ./packages/runevidence-hydra ./packages/runevidence-mlflow ./packages/runevidence-tensorboard ./packages/runevidence-sacred ./packages/runevidence-keras ./packages/runevidence-lightning ./packages/runevidence-wandb ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
 
       - name: Show dependency versions
         run: python -c "import pydantic, yaml; print('pydantic', pydantic.VERSION, 'PyYAML', yaml.__version__)"
@@ -104,44 +116,35 @@ jobs:
       - name: Check adapters are registered
         run: python -c "from runevidence.adapters import get_adapter; get_adapter('lightning'); get_adapter('keras'); get_adapter('sacred'); get_adapter('hydra'); get_adapter('mlflow'); get_adapter('tensorboard'); get_adapter('wandb')"
 
-      # The declared-load differential arm compares the head against the
-      # pinned base in docs/discover-declared-load-rfc.md. The default
-      # checkout history does not contain the commit, so fetch it explicitly;
-      # a failed fetch, worktree or HEAD check fails the job with no fallback.
-      - name: Materialize the pinned base
+      # Three differential test arms compare the head against pinned commits:
+      # docs/discover-declared-load-rfc.md, docs/db-check-export-load-rfc.md and
+      # docs/full-set-decomposition-rfc.md. The default checkout does not contain
+      # those commits, so fetch all three at once. A network failure is retried;
+      # a fetch that keeps failing, or a wrong HEAD, fails the job.
+      - name: Materialize the pinned bases
         shell: bash
+        timeout-minutes: 5
+        env:
+          DIFF_BASE: 11432aae12882ccb180493e77601bd75a656127b
+          DB_BASE: 194ebf470ef9d3a1489338d6f57b1f3581746661
+          FULL_SET_BASE: c699c1277def97aa15eba313b0901631b5f376f8
         run: |
           set -euo pipefail
-          base="${{ runner.temp }}/rungraph-base"
-          git fetch --no-tags --depth=1 origin 11432aae12882ccb180493e77601bd75a656127b
-          git worktree add --detach "$base" 11432aae12882ccb180493e77601bd75a656127b
-          test "$(git -C "$base" rev-parse HEAD)" = "11432aae12882ccb180493e77601bd75a656127b"
-
-      # The db-check and db-export differential arm compares the head against
-      # the pinned base in docs/db-check-export-load-rfc.md. It is a second,
-      # independent fetch and worktree; a failed fetch, worktree or HEAD check
-      # fails the job with no fallback.
-      - name: Materialize the pinned db base
-        shell: bash
-        run: |
-          set -euo pipefail
-          base="${{ runner.temp }}/rungraph-base-db"
-          git fetch --no-tags --depth=1 origin 194ebf470ef9d3a1489338d6f57b1f3581746661
-          git worktree add --detach "$base" 194ebf470ef9d3a1489338d6f57b1f3581746661
-          test "$(git -C "$base" rev-parse HEAD)" = "194ebf470ef9d3a1489338d6f57b1f3581746661"
-
-      # The full-set differential arm compares the head against the pinned
-      # base in docs/full-set-decomposition-rfc.md. It is a third, independent
-      # fetch and worktree; a failed fetch, worktree or HEAD check fails the
-      # job with no fallback.
-      - name: Materialize the pinned full-set base
-        shell: bash
-        run: |
-          set -euo pipefail
-          base="${{ runner.temp }}/rungraph-base-full-set"
-          git fetch --no-tags --depth=1 origin c699c1277def97aa15eba313b0901631b5f376f8
-          git worktree add --detach "$base" c699c1277def97aa15eba313b0901631b5f376f8
-          test "$(git -C "$base" rev-parse HEAD)" = "c699c1277def97aa15eba313b0901631b5f376f8"
+          for attempt in 1 2 3; do
+            if git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
+              fetch --no-tags --depth=1 origin "$DIFF_BASE" "$DB_BASE" "$FULL_SET_BASE"; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 5))
+          done
+          add() {
+            git worktree add --detach "$1" "$2"
+            test "$(git -C "$1" rev-parse HEAD)" = "$2"
+          }
+          add "${{ runner.temp }}/rungraph-base" "$DIFF_BASE"
+          add "${{ runner.temp }}/rungraph-base-db" "$DB_BASE"
+          add "${{ runner.temp }}/rungraph-base-full-set" "$FULL_SET_BASE"
 
       # One worker process per CPU core. loadfile keeps each test file in one
       # worker, so file-level fixtures are built once.
@@ -176,19 +179,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            .github/constraints-minimum.txt
-            packages/runevidence-*/pyproject.toml
 
       - name: Install package and test dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install ".[dev]"
-
-      - name: Install adapter packages
-        run: python -m pip install ./packages/runevidence-hydra ./packages/runevidence-mlflow ./packages/runevidence-tensorboard ./packages/runevidence-sacred ./packages/runevidence-keras ./packages/runevidence-lightning ./packages/runevidence-wandb
+          python -m pip install uv
+          python -m uv pip install --system ".[dev]" ./packages/runevidence-hydra ./packages/runevidence-mlflow ./packages/runevidence-tensorboard ./packages/runevidence-sacred ./packages/runevidence-keras ./packages/runevidence-lightning ./packages/runevidence-wandb
 
       - name: Run scale measurements
         run: python -m pytest -m scale -q
