@@ -30,7 +30,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request that changes only Markdown cannot break a platform, so it
+  # runs the whole suite once, on Linux, and skips the memory measurements. The
+  # suite still checks the docs themselves. Anything else, a push to main and a
+  # manual run get every cell. If the diff cannot be read, everything runs.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+      cells: ${{ steps.detect.outputs.cells }}
+    steps:
+      # Depth 2 brings the base commit that the merge commit is compared with.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: detect
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          LINUX: >-
+            {"os":"ubuntu-latest","python":"3.14","deps":"latest"}
+          REST: >-
+            {"os":"ubuntu-latest","python":"3.10","deps":"latest"},
+            {"os":"ubuntu-latest","python":"3.10","deps":"minimum"},
+            {"os":"windows-latest","python":"3.10","deps":"latest"},
+            {"os":"windows-latest","python":"3.14","deps":"latest"},
+            {"os":"windows-latest","python":"3.10","deps":"minimum"},
+            {"os":"macos-latest","python":"3.12","deps":"latest"}
+        run: |
+          set -euo pipefail
+          docs_only=false
+          if [ "$EVENT" = pull_request ] && files="$(git diff --name-only HEAD^1 HEAD)" && [ -n "$files" ]; then
+            if ! grep -qv '\.md$' <<< "$files"; then docs_only=true; fi
+          fi
+          if [ "$docs_only" = true ]; then cells="[$LINUX]"; else cells="[$LINUX,$REST]"; fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+          echo "cells=$cells" >> "$GITHUB_OUTPUT"
+
   suite:
+    needs: changes
     name: suite ${{ matrix.cell.os }} ${{ matrix.cell.python }} ${{ matrix.cell.deps }} ${{ matrix.shard }}
     runs-on: ${{ matrix.cell.os }}
     # A capacity guard, not a performance budget.
@@ -44,14 +85,7 @@ jobs:
       matrix:
         # Each cell runs the whole suite, split over several runners.
         # scripts/ci_shard.py puts every test file in exactly one shard.
-        cell:
-          - {os: ubuntu-latest, python: "3.10", deps: latest}
-          - {os: ubuntu-latest, python: "3.14", deps: latest}
-          - {os: ubuntu-latest, python: "3.10", deps: minimum}
-          - {os: windows-latest, python: "3.10", deps: latest}
-          - {os: windows-latest, python: "3.14", deps: latest}
-          - {os: windows-latest, python: "3.10", deps: minimum}
-          - {os: macos-latest, python: "3.12", deps: latest}
+        cell: ${{ fromJSON(needs.changes.outputs.cells) }}
         shard: [1/2, 2/2]
 
     steps:
@@ -200,6 +234,8 @@ jobs:
       # This advisory Linux job is the one place they run, so pairing 10 has a
       # CI killer instead of only a local opt-in run. Capacity is unchanged.
       RUNEVIDENCE_SCALE_PRE_CAP_READ: "1"
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     steps:
       - uses: actions/checkout@v7
         with:
