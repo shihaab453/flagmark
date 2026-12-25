@@ -79,6 +79,7 @@ from .models import (
     is_excluded_at_discovery,
     json_schema,
 )
+from .output_pipe import is_closed_output_pipe
 from .report import format_findings, format_markdown, format_overview, to_json
 from .run_compare import ComparisonError, compare_runs, format_comparison
 from .run_leaderboard import LeaderboardError, rank_runs, format_leaderboard
@@ -5634,7 +5635,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             pass
     try:
         return _main(argv)
-    except BrokenPipeError:
+    except OSError as exc:
+        if not is_closed_output_pipe(exc):
+            raise
         return _broken_pipe()
 
 
