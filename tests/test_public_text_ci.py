@@ -910,8 +910,8 @@ def test_a_timeout_that_is_not_the_reviewed_integer_fails_only_the_job_shape_pin
 SIBLING_PERMISSION_MUTATIONS = (
     (
         "sibling-job-permissions-write-all",
-        "    runs-on: ${{ matrix.os }}\n",
-        "    runs-on: ${{ matrix.os }}\n    permissions: write-all\n",
+        "    runs-on: ${{ matrix.cell.os }}\n",
+        "    runs-on: ${{ matrix.cell.os }}\n    permissions: write-all\n",
     ),
     (
         "sibling-job-permissions-contents-write",
