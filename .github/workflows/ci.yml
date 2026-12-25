@@ -68,13 +68,23 @@ jobs:
             .github/constraints-minimum.txt
             packages/runevidence-*/pyproject.toml
 
+      # Tests write many small files. The Windows runner's temp folder is on its
+      # slow system disk; the D: work disk is much faster.
+      - name: Put temporary files on the fast disk
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /d/t
+          echo 'TEMP=D:\t' >> "$GITHUB_ENV"
+          echo 'TMP=D:\t' >> "$GITHUB_ENV"
+
       # A regular (not editable) install, so the tests run against the
       # package as a user would get it, and a file missing from the wheel
       # fails here instead of after publishing.
       - name: Install package and test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ".[dev]" ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
+          python -m pip install ".[dev]" pytest-xdist ${{ matrix.deps == 'minimum' && '-c .github/constraints-minimum.txt' || '' }}
 
       # Adapter packages live in packages/. Installed after core, so pip
       # uses this checkout's flagmark distribution instead of looking for one online.
@@ -133,12 +143,14 @@ jobs:
           git worktree add --detach "$base" c699c1277def97aa15eba313b0901631b5f376f8
           test "$(git -C "$base" rev-parse HEAD)" = "c699c1277def97aa15eba313b0901631b5f376f8"
 
+      # One worker process per CPU core. loadfile keeps each test file in one
+      # worker, so file-level fixtures are built once.
       - name: Run tests
         env:
           RUNEVIDENCE_DIFF_BASE: ${{ runner.temp }}/rungraph-base
           RUNEVIDENCE_DIFF_BASE_DB: ${{ runner.temp }}/rungraph-base-db
           RUNEVIDENCE_DIFF_BASE_FULL_SET: ${{ runner.temp }}/rungraph-base-full-set
-        run: python -m pytest
+        run: python -m pytest -n auto --dist loadfile
 
   # Advisory Linux scale and memory measurements. This is NOT a required
   # ruleset context. The job is pinned to ubuntu-latest because /proc and
