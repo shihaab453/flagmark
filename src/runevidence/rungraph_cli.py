@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from .manifest import ManifestLoadError
+from .output_pipe import is_closed_output_pipe
 from .workspace import (
     WORKSPACE_FILENAME,
     WORKSPACE_FORMAT,
@@ -1148,7 +1149,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             pass
     try:
         return _main(argv)
-    except BrokenPipeError:
+    except OSError as exc:
+        if not is_closed_output_pipe(exc):
+            raise
         return _broken_pipe()
 
 
