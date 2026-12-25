@@ -152,7 +152,8 @@ CASES = [
     for volatile in (False, True)
     for state in ("present", "missing", "unreadable")
     for path in ("relative", "absolute-in-root", "absolute-outside", "backslash", "case")
-    for flag in (False, True)
+    # The flag only changes how directory artifacts are checked.
+    for flag in ((False, True) if kind == "directory" else (False,))
 ]
 
 

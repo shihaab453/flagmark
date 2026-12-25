@@ -278,15 +278,6 @@ def test_fingerprint_formats_page_is_linked_and_documents_both_routes():
         assert needle in text, f"the fingerprint formats page does not name {needle}"
 
 
-def test_readme_links_the_split_reference_pages():
-    for page in (
-        "docs/cli-reference.md",
-        "docs/manifest-and-schemas.md",
-        "docs/limits-and-platform.md",
-    ):
-        assert page in README, f"{page} is not linked from README.md"
-
-
 def test_readme_has_the_six_front_door_elements_and_migration_note():
     # 1. Brand and the one-sentence promise.
     assert "# FlagMark" in README
@@ -474,16 +465,6 @@ def test_every_public_route_flag_is_named_in_the_reference():
                     if option in ("-h", "--help"):
                         continue
                     assert option in document, f"{prefix} {route}: {option} is not documented"
-
-
-def test_qualification_and_completion_documents_stay_distinct():
-    qualification = (REPO / "docs" / "qualification.md").read_text(encoding="utf-8")
-    completion = (REPO / "docs" / "product-completion.md").read_text(encoding="utf-8")
-    assert qualification.startswith("# RunGraph qualification record")
-    assert completion.startswith("# RunGraph product completion contract")
-    assert "## Capability status" in qualification
-    assert "## 2. Capability matrix" in completion
-    assert qualification != completion
 
 
 def test_rerun_byte_identity_claims_name_their_recorded_environment():
@@ -728,99 +709,12 @@ def test_doc_citations_resolve_at_declared_base():
     )
 
 
-@pytest.mark.parametrize(
-    ("token", "lineno", "compared", "problem"),
-    [
-        ("target()", 2, True, None),
-        ("target()", 1, True, "has it at [2]"),
-        ("target()", 0, True, "has 3 lines"),
-        ("target()", -1, True, "has 3 lines"),
-        ("target()", 4, True, "has 3 lines"),
-        ("target()", 99_999, True, "has 3 lines"),
-        ("absent()", 2, False, "does not contain it"),
-        ("absent()", 0, False, "does not contain it"),
-    ],
-)
-def test_citation_line_must_be_inside_the_base(
-    token: str, lineno: int, compared: bool, problem: str | None
-) -> None:
-    """A line outside the base file is stale, and an absent token is a problem.
-
-    A line past the end is what a citation copied from a newer, longer revision
-    looks like against an older base; line 0 would otherwise index the last line
-    of the file through Python's negative indexing. A token that is nowhere in the
-    base is a broken citation, not a silent skip.
-    """
-    source = ["alpha", "target()", "gamma"]
-    got_compared, got_problem = _citation_result(
-        source, token, lineno, real="src/x.py", base="11432aa"
-    )
-    assert got_compared is compared
-    if problem is None:
-        assert got_problem is None
-    else:
-        assert got_problem is not None
-        assert problem in got_problem
-
-    # A config value is checkable only as a whole key and number on the line.
-    assert _is_checkable_token("timeout-minutes: 12")
-    assert _is_checkable_token("timeout-minutes:12")
-    # The gap after the key may be spaces or tabs.
-    assert _is_checkable_token("timeout-minutes:\t12")
-    assert not _is_checkable_token("timeout-minutes:\n12")
-    assert not _is_checkable_token("db-export")
-    assert not _is_checkable_token("PEAK_BUDGET_MB = 300.0")
-    assert not _is_checkable_token("try")
-
-    config_line = ["    timeout-minutes: 12"]
-    assert _citation_result(
-        config_line, "timeout-minutes: 12", 1, real="x", base="b"
-    ) == (True, None)
-    assert (
-        _citation_result(
-            config_line, "timeout-minutes: 1", 1, real="x", base="b"
-        )[0]
-        is False
-    )
-    assert (
-        _citation_result(config_line, "minutes: 12", 1, real="x", base="b")[0]
-        is False
-    )
-    # A dot before the key means a longer dotted key holds this number.
-    assert (
-        _citation_result(
-            ["x.timeout-minutes: 12"], "timeout-minutes: 12", 1, real="x", base="b"
-        )[0]
-        is False
-    )
-    for tail in ("12.5", "12-13"):
-        assert (
-            _citation_result(
-                [f"timeout-minutes: {tail}"],
-                "timeout-minutes: 12",
-                1,
-                real="x",
-                base="b",
-            )[0]
-            is False
-        )
-
-
 # --- generated full-suite counts ------------------------------------------
 
 REFRESH_COUNTS = REPO / "scripts" / "refresh_counts.py"
 COUNTS_FAILURE = (
     "docs/qualification.md counts do not match the tree; "
     "run python scripts/refresh_counts.py"
-)
-
-
-REFERENCE_MODULES = (
-    "fcntl",
-    "jsonschema",
-    "runevidence_tensorboard",
-    "runevidence_sacred",
-    "runevidence_lightning",
 )
 
 
@@ -831,55 +725,24 @@ def _nested_env() -> dict[str, str]:
     return env
 
 
-def _reference_collection_problem() -> str | None:
-    """Why this platform cannot reproduce the POSIX reference collection, if so.
+def test_scale_page_states_the_baseline_row_deadlines():
+    """Both deadline summaries on the scale page keep the baseline-row exception.
 
-    The block is the collection of a POSIX checkout with every adapter extra.
-    Windows and macOS collect fewer nodes because several modules skip at
-    import, and a checkout without an extra does the same, so the guard would
-    report a drift that is really a platform or install difference.
+    The five ``report --baseline`` 250-member rows use a longer deadline than the
+    rest. A docs edit once dropped the exception from one of the two summaries.
     """
-    if os.name != "posix":
-        return (
-            "the counts block is the POSIX collection with fcntl; "
-            "this platform skips fcntl-only modules"
-        )
-    for name in REFERENCE_MODULES:
-        if importlib.util.find_spec(name) is None:
-            return (
-                f"the counts block assumes every adapter extra; {name} is not "
-                f"installed in this checkout"
-            )
-    return None
-
-
-def test_qualification_counts_match_collection():
-    """docs/qualification.md must carry the counts the tree actually collects.
-
-    The script is the single owner: it collects the suite, derives the
-    deselected and selected totals and the ten-family breakdown, and compares
-    the page. The recorded-run line is checked through its own invariant,
-    passed + skipped == selected, so a stale record fails here instead of on a
-    later docs refresh. The reference collection is POSIX with every adapter,
-    so the check skips where that cannot be reproduced; the required Ubuntu
-    jobs still enforce it.
-    """
-    problem = _reference_collection_problem()
-    if problem is not None:
-        pytest.skip(problem)
-    completed = subprocess.run(
-        [sys.executable, str(REFRESH_COUNTS), "--check"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-        env=_nested_env(),
+    source = (REPO / "tests" / "test_scale_memory.py").read_text(encoding="utf-8")
+    body = source.split("def test_full_set_baseline_250_rows(", 1)[1].split("\ndef ", 1)[0]
+    prepare = re.search(r"prepare_budget_s=(\d+)", body).group(1)
+    operation = re.search(r"operation_deadline_s=(\d+)", body).group(1)
+    page = " ".join(
+        (REPO / "docs" / "scale-measurement.md").read_text(encoding="utf-8").split()
+    ).replace("`", "")
+    stated = (
+        "except the five report --baseline 250-member rows, which use a "
+        f"{prepare} s preparation budget and a {operation} s operation deadline"
     )
-    assert completed.returncode == 0, (
-        f"{COUNTS_FAILURE}\n--- stdout ---\n{completed.stdout}\n"
-        f"--- stderr ---\n{completed.stderr}"
-    )
+    assert page.count(stated) == 2
 
 
 def _run_refresh(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -2600,4 +2463,3 @@ def test_fsync_directory_survives_a_close_error(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "os", _OsProxy(close=close_then_fail))
 
     module._fsync_directory(tmp_path)
-

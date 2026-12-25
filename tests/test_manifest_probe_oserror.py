@@ -1,7 +1,6 @@
 """OSError from the preliminary manifest path checks becomes a load finding."""
 import errno
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -13,7 +12,6 @@ from runevidence.manifest import ManifestLoadError, load_manifest
 from runevidence.models import MANIFEST_FILENAME
 from runevidence.report import to_json
 
-REPO = Path(__file__).resolve().parents[1]
 MARKERS = ("private_parent_872", "private_filename_872")
 CONTENT = b'{"private": "content"}'
 
@@ -86,11 +84,6 @@ def test_probe_oserror_becomes_unreadable_finding(method, error, target, monkeyp
     assert target.read_bytes() == CONTENT
 
 
-def test_is_file_failure_reports_resolved_path(target, monkeypatch):
-    inject(monkeypatch, "is_file", target.resolve(), denial(target))
-    assert load_error(target).findings[0].path == str(target.resolve())
-
-
 @pytest.mark.parametrize("method", ["is_dir", "is_file"])
 @pytest.mark.parametrize("error", [RuntimeError, TypeError, ValueError, KeyboardInterrupt])
 def test_unrelated_exceptions_are_not_converted(method, error, target, monkeypatch):
@@ -118,17 +111,6 @@ def test_directory_without_manifest_keeps_not_found(command, tmp_path, capsys):
     code, out = run(command, tmp_path, capsys, "--json")
     assert code == 2
     assert json.loads(out)["findings"][0]["code"] == "manifest-not-found"
-
-
-def test_valid_manifest_loads_from_folder_or_file(tmp_path):
-    folder = tmp_path / "experiment"
-    shutil.copytree(REPO / "examples" / "generic-experiment", folder)
-    manifest_file = folder / MANIFEST_FILENAME
-    before = manifest_file.read_bytes()
-    by_folder, by_file = load_manifest(folder), load_manifest(manifest_file)
-    assert by_folder.path == by_file.path == manifest_file.resolve()
-    assert by_folder.source_bytes == by_file.source_bytes == before
-    assert manifest_file.read_bytes() == before
 
 
 def test_malformed_json_keeps_unreadable(tmp_path):

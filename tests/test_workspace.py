@@ -356,16 +356,6 @@ def test_a_windows_drive_prefixed_member_loads_with_the_relative_one(tmp_path: P
     assert all(member.error is None for member in loaded.members.values())
 
 
-@pytest.mark.skip(
-    reason=(
-        "the İ/i equality collision is impossible: 'İ'.lower() is not 'i' and "
-        "lower-equality implies casefold-equality"
-    )
-)
-def test_a_windows_casefold_collision_fixture_is_impossible():
-    raise AssertionError("unreachable: the fixture cannot be built on any platform")
-
-
 @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")
 def test_a_symlinked_manifest_is_refused(tmp_path: Path):
     make_manifest(tmp_path / "a")

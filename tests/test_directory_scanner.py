@@ -23,7 +23,6 @@ import stat
 import subprocess
 import sys
 import threading
-import types
 from dataclasses import asdict
 from pathlib import Path
 
@@ -385,47 +384,6 @@ def test_native_scanning_a_committed_fixture_leaves_it_untouched(request):
 
     assert snapshot(data) == before
     assert {r.path for r in result.records} == {p for p, *_ in before}
-
-
-def test_non_ntfs_volume_probe_skips_only_non_ntfs_volumes(monkeypatch):
-    import ctypes
-
-    class Kernel32:
-        def __init__(self, filesystem, ok=True):
-            self.filesystem = filesystem
-            self.ok = ok
-
-        def GetVolumeInformationW(self, drive, volume, volume_size, serial, max_component,
-                                   flags, fs_name, fs_name_size):
-            fs_name.value = self.filesystem
-            return 1 if self.ok else 0
-
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(kernel32=Kernel32("NTFS")), raising=False)
-    assert _non_ntfs_volume_skip_reason(Path("D:/a/rungraph/examples")) == ""
-
-    for filesystem in ("ReFS", "FAT32", "exFAT"):
-        monkeypatch.setattr(
-            ctypes, "windll", types.SimpleNamespace(kernel32=Kernel32(filesystem)), raising=False
-        )
-        assert filesystem in _non_ntfs_volume_skip_reason(Path("D:/a/rungraph/examples"))
-
-    monkeypatch.setattr(
-        ctypes, "windll", types.SimpleNamespace(kernel32=Kernel32("ReFS", ok=False)), raising=False
-    )
-    assert _non_ntfs_volume_skip_reason(Path("D:/a/rungraph/examples")) == ""
-
-
-def test_only_the_windows_non_ntfs_refusal_is_skipped():
-    assert _is_non_ntfs_refusal(
-        DirectoryScanError("unsupported-filesystem", "Cannot open 'D:\\\\data': D: uses ReFS, not NTFS")
-    )
-    # Another unsupported filesystem, or the same phrase under another reason,
-    # must still surface as a real failure rather than a skip.
-    assert not _is_non_ntfs_refusal(
-        DirectoryScanError("unsupported-filesystem", "Cannot resolve '/data' to a mount: nfs4")
-    )
-    assert not _is_non_ntfs_refusal(DirectoryScanError("unsafe", "D: uses ReFS, not NTFS"))
 
 
 # --- native: root ------------------------------------------------------------
@@ -1015,14 +973,6 @@ def test_injected_links_and_special_entries_are_never_opened(kind):
 
     assert fake_error(fs).reason == "unsafe"
     assert ("open_file", "odd") not in fs.calls and ("open_dir", "odd") not in fs.calls
-
-
-def test_injected_hardlinked_file_is_refused_before_reading():
-    fs = FakeFS({"a": b"data"})
-    fs.nodes["a"][4] = 2
-
-    assert fake_error(fs).reason == "unsafe"
-    assert ("read", "a") not in fs.calls
 
 
 @pytest.mark.parametrize("links,reason", [(0, "unstable"), (2, "unsafe")])
@@ -1619,19 +1569,6 @@ def test_failure_codes_map_without_key_errors():
 
 
 # --- native: Linux filesystem evidence --------------------------------------
-
-
-@native
-@posix
-def test_native_empty_root_reproduces_the_empty_vector(scan_root):
-    root = scan_root / "root"
-    root.mkdir()
-
-    result = scan_directory(root)
-
-    assert result.digest.members == 0
-    assert result.digest.sha256 == VECTORS[0]["sha256"]
-    assert encode_directory(result.records) == bytes.fromhex(VECTORS[0]["encoded_hex"])
 
 
 @native

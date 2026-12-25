@@ -1102,7 +1102,8 @@ def test_summary_cap_boundary_is_inclusive():
     refused = tb.records(
         tb.event(summary_bytes=tb.padding_summary(MAX_SUMMARY_BYTES + 1))
     )
-    _assert_refused(refused)
+    with pytest.raises(EventFileError):
+        list(iter_supported_scalars(refused))
 
 
 def test_fifteen_mib_then_file_version_then_fifteen_mib_is_accepted():
@@ -1128,7 +1129,8 @@ def test_adjacent_fifteen_plus_fifteen_mib_is_refused():
     data = tb.records(
         tb.varint_field(2, 0) + tb.bytes_field(5, one) + tb.bytes_field(5, one)
     )
-    _assert_refused(data)
+    with pytest.raises(EventFileError):
+        list(iter_supported_scalars(data))
 
 
 def test_seventeen_mib_losing_summary_then_graph_def_is_accepted():

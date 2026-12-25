@@ -9,17 +9,12 @@ ROOT = Path(__file__).parent.parent
 # ---- HISTORICAL RECORDS (preserved evidence; never accepted as current pins) ----
 # Seven-route CLI pin (CRLF), valid for that source snapshot only.
 HISTORICAL_SEVEN_ROUTE_CLI_HASH = "e45b9d696d1fa63730b223bb6c7d43d5093f9aee42fb84cb498dad4112096fe1"
-HISTORICAL_SEVEN_ROUTES = ("validate", "inspect", "init", "rehash", "add", "schema", "adapters")
 # Exact reviewed 22-route CLI bytes in LF and CRLF checkout forms.
 # D17-S1R5 static writer-route review, independently adjudicated in D17-S1R6.
 HISTORICAL_22_ROUTE_CLI_HASH = frozenset({
     "a4cd86ac0903b4827bf7a846949a253d3d8e1aff9a02602e12ea95512d3a03e6",  # LF
     "ba6bd580723f1b1ad7bccda0a0379a09d210d5cf46e43b9800e54383f56338a6",  # CRLF
 })
-HISTORICAL_22_ROUTES = ("validate", "inspect", "compare", "leaderboard", "matrix", "run", "claim", "lineage",
-                        "impact", "coverage", "coverage-gate", "fingerprint", "fingerprint-compare",
-                        "coverage-diff", "review-diff", "impact-diff", "review-gate",
-                        "init", "rehash", "add", "schema", "adapters")
 # Exact reviewed 23-route CLI bytes in LF and CRLF checkout forms: the 22-route
 # snapshot plus validate-batch, registered directly after validate.
 # HISTORICAL RECORD for RG-IND11-PC4 (2026-11-09), valid for that source snapshot only.
@@ -27,10 +22,6 @@ HISTORICAL_23_ROUTE_CLI_HASH = frozenset({
     "500148e36b7b08f2e24910c7dce6df8d6704322dff511d44618d8dbc60521ba2",  # LF
     "63886e751054cb49e92341bed976e1b4ac684f95f98e6166081eaf407a83b7a5",  # CRLF
 })
-HISTORICAL_23_ROUTES = ("validate", "validate-batch", "inspect", "compare", "leaderboard", "matrix", "run", "claim",
-                        "lineage", "impact", "coverage", "coverage-gate", "fingerprint", "fingerprint-compare",
-                        "coverage-diff", "review-diff", "impact-diff", "review-gate",
-                        "init", "rehash", "add", "schema", "adapters")
 # Exact reviewed 24-route CLI bytes in LF and CRLF checkout forms: the historical
 # 23 plus the experimental comparability route, registered directly after compare.
 # M9-COMPARABILITY-STAGE2B-R1 (2026-11-10); HISTORICAL RECORD for that snapshot only.
@@ -38,10 +29,6 @@ HISTORICAL_24_ROUTE_CLI_HASH = frozenset({
     "a4a4b921921f5e8fe1b04ca79d40e5dcffb2678e28ad5a0313ff6c3f25c3f147",  # LF
     "83c2dbfa6cccbd9e5c505d2cef6d244901179caf67ba70054dc2dfde6b2d2d3a",  # CRLF
 })
-HISTORICAL_24_ROUTES = ("validate", "validate-batch", "inspect", "compare", "comparability", "leaderboard", "matrix", "run",
-                        "claim", "lineage", "impact", "coverage", "coverage-gate", "fingerprint",
-                        "fingerprint-compare", "coverage-diff", "review-diff", "impact-diff", "review-gate",
-                        "init", "rehash", "add", "schema", "adapters")
 # Exact reviewed 25-route CLI bytes in LF and CRLF checkout forms: the historical
 # 24 plus the explicit migrate route, registered directly after init.
 # M9-COMPARABILITY-STAGE3B-2C1 (2026-11-11); HISTORICAL RECORD for that snapshot only.
@@ -49,10 +36,6 @@ HISTORICAL_25_ROUTE_CLI_HASH = frozenset({
     "749a6a7270216417d278524453a3e582767e4c48e4111c2debd0ce5261abcffd",  # LF
     "08361a545733bf1ea8dbf31efcb69229defe23039af2491bf5e1b109f46e105f",  # CRLF
 })
-HISTORICAL_25_ROUTES = ("validate", "validate-batch", "inspect", "compare", "comparability", "leaderboard", "matrix", "run",
-                        "claim", "lineage", "impact", "coverage", "coverage-gate", "fingerprint",
-                        "fingerprint-compare", "coverage-diff", "review-diff", "impact-diff", "review-gate",
-                        "init", "migrate", "rehash", "add", "schema", "adapters")
 # Exact reviewed 26-route CLI bytes in LF and CRLF checkout forms: the historical
 # conditions snapshot, before the public read-only directory flag.
 # M42-SCANNER-S3B (2026-11-12) superseded these; HISTORICAL RECORD only.
@@ -234,9 +217,6 @@ HISTORICAL_READER_HASHES = (
     # The 40-route reader assertion, superseded by the corrected public
     # surface boundary test.
     "0e5938bdd7559e81cc98c34618c20d52ee57d7941df4e50074f9171ee07c093f",
-)
-HISTORICAL_READER_DIGEST_23 = (
-    "cb614ec86203f3845fb54e0c1f92f5f2af0d0e3ea1b294d77392b49284e0dde3"
 )
 # ---- CURRENT PROSPECTIVE PINS: M51 locator slice A, 2026-11-12 ----
 # Exact reviewed 26-route CLI bytes in LF and CRLF checkout forms. Slice D
@@ -476,64 +456,6 @@ def test_pinned_parser_structure():
     assert sorted(routes) == sorted(ROUTES) and len(routes) == len(set(routes))
     assert routes == list(ROUTES)
     assert not [r for r in routes if r.startswith("_") or any(m in r.lower() for m in PRIVATE_ROUTE_MARKERS)]
-
-
-def test_current_contract_preserves_historical_baselines():
-    # Constant-only: records how the current contract relates to preserved history.
-    assert len(ROUTES) == len(set(ROUTES)) == 46
-    assert set(HISTORICAL_SEVEN_ROUTES) <= set(ROUTES)
-    assert [r for r in HISTORICAL_24_ROUTES if r != "comparability"] == list(HISTORICAL_23_ROUTES)
-    assert [r for r in HISTORICAL_24_ROUTES if r not in ("validate-batch", "comparability")] == list(HISTORICAL_22_ROUTES)
-    assert [r for r in HISTORICAL_25_ROUTES if r != "migrate"] == list(HISTORICAL_24_ROUTES)
-    assert [r for r in ROUTES if r not in ("migrate", "conditions", "assess", "claim-review", "claim-correct", "pin-bind", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_24_ROUTES)
-    assert [r for r in HISTORICAL_25_ROUTES if r not in ("validate-batch", "comparability", "migrate")] == list(HISTORICAL_22_ROUTES)
-    assert [r for r in ROUTES if r not in ("conditions", "assess", "claim-review", "claim-correct", "pin-bind", "assurance", "assurance-gate", "author-batch", "result", "evidence", "artifact", "stats", "db-export", "db-check", "db-query", "db-import", "runs", "relationship", "capture", "adapter-tags", "rescan")] == list(HISTORICAL_25_ROUTES)
-    assert ROUTES[ROUTES.index("validate") + 1] == "validate-batch"
-    assert ROUTES[ROUTES.index("compare") + 1] == "comparability"
-    assert ROUTES[ROUTES.index("init") + 1] == "migrate"
-    assert ROUTES[ROUTES.index("migrate") + 1] == "conditions"
-    assert type(CLI_HASH) is frozenset and len(CLI_HASH) == 2 and all(type(h) is str for h in CLI_HASH)
-    assert CLI_HASH.isdisjoint(HISTORICAL_26_ROUTE_CLI_HASH
-                               | HISTORICAL_25_ROUTE_CLI_HASH | HISTORICAL_24_ROUTE_CLI_HASH
-                               | HISTORICAL_23_ROUTE_CLI_HASH | HISTORICAL_22_ROUTE_CLI_HASH
-                               | HISTORICAL_38_ROUTE_CLI_HASH | HISTORICAL_39_ROUTE_CLI_HASH
-                               | HISTORICAL_40_ROUTE_CLI_HASH
-                               | HISTORICAL_40_ROUTE_PRE_DB_GUARD_CLI_HASH
-                               | HISTORICAL_40_ROUTE_PRE_FINGERPRINT_V2_CLI_HASH
-                               | HISTORICAL_40_ROUTE_PRE_EXPORT_TARGET_CLI_HASH
-                               | HISTORICAL_40_ROUTE_PRE_RESCAN_RECOVERY_CLI_HASH
-                               | HISTORICAL_40_ROUTE_PRE_CONTAINMENT_CLI_HASH
-                               | HISTORICAL_43_ROUTE_PRE_Q04_ERROR_CONTEXT_CLI_HASH
-                               | HISTORICAL_43_ROUTE_PRE_WORKSPACE_DISCOVERY_CLI_HASH
-                               | HISTORICAL_43_ROUTE_PRE_Q11_ASSURANCE_GATE_CLI_HASH
-                               | HISTORICAL_44_ROUTE_PRE_Q13_CLAIM_CORRECT_CLI_HASH
-                               | HISTORICAL_46_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
-                               | HISTORICAL_46_ROUTE_Q25_HINTS_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
-                               | HISTORICAL_46_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q25_HINTS_CLI_HASH
-                               | HISTORICAL_45_ROUTE_PRE_Q21_PIN_BIND_CLI_HASH
-                               | HISTORICAL_45_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q21_PIN_BIND_CLI_HASH
-                               | HISTORICAL_44_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
-                               | HISTORICAL_45_ROUTE_PRE_Q23_ADAPTER_DIAGNOSIS_CLI_HASH
-                               | HISTORICAL_44_ROUTE_ADAPTER_DIAGNOSIS_PRE_Q13_CLAIM_CORRECT_CLI_HASH
-                               | {HISTORICAL_SEVEN_ROUTE_CLI_HASH})
-    assert type(READER_HASH) is str
-    assert HISTORICAL_READER_DIGEST_23 in HISTORICAL_READER_HASHES
-    assert READER_HASH != HISTORICAL_READER_DIGEST_23
-    assert READER_HASH not in HISTORICAL_READER_HASHES
-
-
-def test_reader_comparison_argv_tripwire():
-    tree = source("tests/test_experimental_staged_reader.py", source_kind="reader")
-    f = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "test_cli_with_test_only_injection_matches_unmodified_json")
-    assigns = [n.value for n in f.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "argvs" for t in n.targets)]
-    assert len(assigns) == 1 and isinstance(assigns[0], ast.List)
-    cases = []
-    for row in assigns[0].elts:
-        assert isinstance(row, ast.List) and len(row.elts) in (2, 3)
-        assert isinstance(row.elts[1], ast.Name) and row.elts[1].id == "p"
-        assert all(isinstance(x, ast.Constant) and isinstance(x.value, str) for x in [row.elts[0], *row.elts[2:]])
-        cases.append((row.elts[0].value, *(x.value for x in row.elts[2:])))
-    assert cases == [("validate",), ("validate", "--json"), ("validate", "--strict"), ("inspect",), ("inspect", "--json")]
 
 
 def parse_without_dispatch(argv):

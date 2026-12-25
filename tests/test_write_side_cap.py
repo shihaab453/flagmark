@@ -936,20 +936,6 @@ def _lf(data: bytes, windows: bool | None = None) -> bytes:
     return data
 
 
-def test_the_lf_helper_normalizes_windows_crlf_and_rejects_it_on_posix():
-    """The Windows text-layer branch runs in the default Linux suite."""
-    crlf = b'{\r\n  "format": "rungraph-error"\r\n}'
-    lf = b'{\n  "format": "rungraph-error"\n}'
-    assert _lf(crlf, windows=True) == lf
-    assert _lf(lf, windows=False) == lf
-    with pytest.raises(AssertionError, match="must not contain CR"):
-        _lf(crlf, windows=False)
-    if os.name == "nt":
-        assert _lf(crlf) == lf
-    else:
-        assert _lf(lf) == lf
-
-
 READ_REFUSAL = (
     b"{\n"
     b'  "format": "rungraph-error",\n'

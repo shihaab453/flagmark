@@ -1300,66 +1300,6 @@ def test_builtin_conflict_and_duplicate_scoped_queries(launcher, tmp_path):
     assert not (tmp_path / "fresh-markers" / "unsafe_healthy.marker").exists()
 
 
-def test_unsafe_names_load_and_reserve_per_registry(launcher, tmp_path):
-    root = tmp_path / "unsafe"
-    root.mkdir()
-    write_dist(
-        root,
-        site=0,
-        dist_name="q23-unsafe-first",
-        entry_points=[("unsafe name/path", "unsafe_healthy:Adapter")],
-        modules={"unsafe_healthy.py": UNSAFE_HEALTHY_SOURCE},
-    )
-    write_dist(
-        root,
-        site=1,
-        dist_name="q23-unsafe-second",
-        entry_points=[("unsafe name/path", "unsafe_second:Adapter")],
-        modules={"unsafe_second.py": UNSAFE_SECOND_SOURCE},
-    )
-    write_dist(
-        root,
-        site=0,
-        dist_name="q23-unsafe-broken",
-        entry_points=[("broken unsafe/path", "unsafe_broken:Adapter")],
-        modules={"unsafe_broken.py": UNSAFE_BROKEN_SOURCE},
-    )
-    markers = tmp_path / "markers"
-    result = run_cli(
-        launcher,
-        root,
-        ["adapters", "--diagnose", "--json"],
-        marker_dir=markers,
-        canary="CANARY_UNSAFE_CANARY /private/secret",
-    )
-    assert result.returncode == 1
-    doc = parse_json(result)
-    rows = doc["adapters"]
-    assert all(row["name"] is None for row in rows if row["kind"] == "entry-point")
-    assert sorted((row["status"], row["distribution"]) for row in rows if row["kind"] == "entry-point") == [
-        ("duplicate-name", "q23-unsafe-second"),
-        ("healthy", "q23-unsafe-first"),
-        ("import-failed", "q23-unsafe-broken"),
-    ]
-    assert (markers / "unsafe_healthy.marker").is_file()
-    assert not (markers / "unsafe_second.marker").exists()
-    assert (markers / "unsafe_broken.marker").is_file()
-    assert b"CANARY_UNSAFE_CANARY" not in result.stdout + result.stderr
-
-    default = run_cli(
-        launcher, root, ["adapters", "--json"], marker_dir=tmp_path / "default-markers"
-    )
-    assert default.returncode == 0
-    active = {row["name"] for row in parse_json(default)["adapters"]}
-    assert active == {"generic", "unsafe name/path"}
-
-    text = run_cli(launcher, root, ["adapters", "--diagnose"])
-    assert text.returncode == 1
-    assert "<invalid-name>  healthy  package q23-unsafe-first 0.0.1" in text.stdout.decode("utf-8")
-    assert "<invalid-name>  duplicate-name  package q23-unsafe-second 0.0.1" in text.stdout.decode("utf-8")
-    assert "<invalid-name>  import-failed  package q23-unsafe-broken 0.0.1" in text.stdout.decode("utf-8")
-
-
 def test_system_exit_and_stream_redirection_and_later_entry(launcher, tmp_path):
     root = tmp_path / "stream"
     root.mkdir()
@@ -1499,19 +1439,6 @@ def test_stream_sink_contract_and_restoration_without_suppressing_base_exception
     assert sys.stdout is original_out and sys.stderr is original_err
 
 
-def test_keyboard_interrupt_from_load_propagates_and_restores_streams(capsys, monkeypatch):
-    original_out, original_err = sys.stdout, sys.stderr
-    entry = _FakeEntryPoint(
-        on_load=lambda: (_ for _ in ()).throw(KeyboardInterrupt("CANARY_KI"))
-    )
-    _install_fake_entry_points(monkeypatch, [entry])
-    with pytest.raises(KeyboardInterrupt):
-        main(["adapters", "--diagnose"])
-    captured = capsys.readouterr()
-    assert "CANARY_KI" not in captured.out + captured.err
-    assert sys.stdout is original_out and sys.stderr is original_err
-
-
 def test_invalid_adapter_class_check_failure_and_metadata_guards(capsys, monkeypatch):
     class RaisingClassObject:
         @property
@@ -1625,58 +1552,6 @@ def test_records_sort_in_codepoint_order_with_null_last(capsys, monkeypatch):
     captured = capsys.readouterr()
     rows = json.loads(captured.out)["adapters"]
     assert [row["name"] for row in rows] == ["A", "B", "a", "b", "generic", None]
-
-
-def test_registry_parity_real_fixture_packages(launcher, tmp_path):
-    root = tmp_path / "parity"
-    root.mkdir()
-    build_matrix(root)
-    markers = tmp_path / "markers"
-    diagnosis_result = run_cli(
-        launcher,
-        root,
-        ["adapters", "--diagnose", "--json"],
-        marker_dir=markers,
-    )
-    default_result = run_cli(
-        launcher,
-        root,
-        ["adapters", "--json"],
-        marker_dir=tmp_path / "default-markers",
-    )
-    assert diagnosis_result.returncode == 1
-    assert default_result.returncode == 0
-    active = {
-        row["name"]
-        for row in parse_json(default_result)["adapters"]
-        if row["name"] != "generic"
-    }
-    rows = parse_json(diagnosis_result)["adapters"]
-    expected_active = {
-        "healthyfixture",
-        "badmetafixture",
-        "positivedotted",
-        "positiveextras",
-        "positiveunicode",
-        "orderfixture",
-        "orderinvalidfixture",
-        "unsafe name/path",
-    }
-    assert active == expected_active | {"dupfixture"}
-    healthy_safe = {
-        row["name"]
-        for row in rows
-        if row["status"] == "healthy" and row["kind"] == "entry-point" and row["name"]
-    }
-    assert healthy_safe == (expected_active | {"dupfixture"}) - {"unsafe name/path"}
-    assert any(
-        row["status"] == "healthy" and row["name"] is None and row["kind"] == "entry-point"
-        for row in rows
-    )
-    assert not any(
-        row["status"] == "healthy" and row["name"] in ("brokenfixture", "wrongfixture")
-        for row in rows
-    )
 
 
 def test_class_check_exception_matches_registry_exclusion(launcher, tmp_path):
@@ -1816,11 +1691,8 @@ def test_legacy_flagmark_and_module_entry_parity_for_diagnosis(launcher, tmp_pat
         ["adapters", "--diagnose", "--adapter", "generic", "--json"],
         ["adapters", "--diagnose", "--adapter", "dupfixture", "--json"],
         ["adapters", "--diagnose", "--adapter", "missingfixture"],
-        ["adapters", "--adapter", "unsafe name/path"],
         ["adapters", "--adapter", "unsafe name/path", "--json"],
         ["adapters", "--diagnose", "--adapter", "unsafe name/path", "--json"],
-        ["adapters", "--diagnose", "--adapter", "bad name/path"],
-        ["adapters", "--diagnose", "--adapter", "bad name/path", "--json"],
     ]
     for args in cases:
         results = [

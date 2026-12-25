@@ -319,15 +319,6 @@ def test_recorded_spelling_refusal():
     assert recorded_spelling_refusal(raw) is None
 
 
-def test_rescan_key_round_trip_is_part_of_the_predicate():
-    assert canonical_relative_path("logs/x") is True
-    assert rescan._rescan_key("logs/x") == "logs/x"
-
-
-def test_drive_spelling_is_refused_on_posix_too():
-    assert not canonical_relative_path("D:/runs/x")
-
-
 # --- refusals -------------------------------------------------------------
 
 

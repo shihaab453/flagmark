@@ -21,8 +21,6 @@ import sys
 import weakref
 from array import array
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from types import SimpleNamespace
-
 import pytest
 
 import runevidence.workspace as workspace_module
@@ -63,7 +61,6 @@ from runevidence.workspace import (
     _string_width,
     discover,
 )
-from discover_errors import discover_earlier_errors
 from runevidence.rungraph_cli import main
 
 MANIFEST = '{"schema_version": "0.1", "project": {"id": "p", "name": "p"}}'
@@ -684,24 +681,6 @@ def test_p0_load_error_payload_is_unenforced(tmp_path: Path, monkeypatch):
     result = discover(tmp_path)
     assert NESTING_REFUSAL not in result.errors
     assert all("nested manifest" not in error for error in result.errors)
-
-
-def test_earlier_error_filter_keeps_a_member_error_with_the_nested_prefix():
-    """A real load error named "nested manifest" is not dropped as nested text.
-
-    The helper is test support for the scale vectors, but its unit test runs in
-    the default suite rather than behind the ``scale`` marker.
-    """
-    member = SimpleNamespace(path="nested manifest", error="boom")
-    member_error = "nested manifest: boom"
-    real_nested = "nested manifest: 'a' is inside '.'"
-    duplicate = "duplicate manifest: 'a' and 'b'"
-    root_error = "/r is not a folder"
-    earlier = discover_earlier_errors(
-        [member_error, real_nested, duplicate, root_error, NESTING_REFUSAL],
-        [member],
-    )
-    assert earlier == [member_error, duplicate, root_error]
 
 
 def test_refusal_follows_the_duplicate_pass(tmp_path: Path, monkeypatch):

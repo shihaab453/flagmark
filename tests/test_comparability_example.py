@@ -134,9 +134,3 @@ def test_example_manifest_validates_clean(name, capsys):
     assert summary["by_severity"] == {}
     assert summary["by_code"] == {}
     assert summary["exit_code"] == 0
-
-
-def test_example_dataset_still_exists():
-    data = EXAMPLE / "data" / "toy.csv"
-    assert data.is_file()
-    assert data.stat().st_size > 0

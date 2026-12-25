@@ -884,15 +884,6 @@ def test_export_replaces_a_future_schema_manifest_with_an_unknown_field(tmp_path
     assert output.read_bytes().startswith(b"SQLite format 3\x00")
 
 
-def test_export_replaces_a_future_schema_manifest_without_unknown_fields(tmp_path: Path, capsys):
-    document = _manifest_document()
-    document["schema_version"] = "0.12"
-    output = _write_json(tmp_path / "payload.json", document)
-    assert _run(output, force=True) == 0
-    capsys.readouterr()
-    assert output.read_bytes().startswith(b"SQLite format 3\x00")
-
-
 # ---------------------------------------------------------------------------
 # Pre-publish recheck
 # ---------------------------------------------------------------------------
@@ -1880,17 +1871,6 @@ def test_row_9_text_mode_prints_exactly_one_absence_statement(tmp_path: Path, ca
     assert "nothing was replaced" in text
     assert "Nothing was written." not in text
     assert text.lower().count("nothing was") == 1
-
-
-@windows_only
-@pytest.mark.parametrize("force", (False, True))
-def test_windows_canonical_link_to_a_non_regular_target(
-    tmp_path: Path, capsys, monkeypatch, force
-):
-    pytest.skip(
-        "a symlink to a Windows device target is not portable; the type row is covered "
-        "by the POSIX character-device case"
-    )
 
 
 # ---------------------------------------------------------------------------

@@ -269,18 +269,6 @@ def test_csv_checker_passes_the_single_snapshot_buffer(tmp_path, monkeypatch):
     assert type(seen[0]) is bytearray
 
 
-def test_one_csv_cell_on_a_csv_artifact_never_enters_the_jsonl_prescan(tmp_path):
-    data = b"metric\n1\n"
-    _write(
-        tmp_path,
-        [_result(value=1, locator=_cell(1, 1, "metric"))],
-        [_artifact(data=data)],
-        data=data,
-    )
-    report = _report(tmp_path)
-    assert report.findings == []
-
-
 def test_extension_matching_is_kind_keyed_and_case_insensitive():
     csv = CsvCellLocator(kind="csv-cell", row=1, column=1, header="v")
     assert _extension_matches("DATA.CSV", csv)

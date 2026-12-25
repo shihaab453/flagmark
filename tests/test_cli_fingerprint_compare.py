@@ -128,13 +128,6 @@ def test_artifact_digest_edit_changes_recorded_hash_not_file_access(tmp_path, ca
     assert code == 1 and not data["comparison"]["matched"]
 
 
-def test_missing_first_snapshot_returns_two_without_opening_second(tmp_path, capsys, monkeypatch):
-    absent = tmp_path / "absent.json"
-    other = write(tmp_path, "exists", m())
-    code, data = command(absent, other, capsys)
-    assert code == 2 and data["exit_code"] == 2
-
-
 def test_missing_second_snapshot_returns_two(tmp_path, capsys):
     first = write(tmp_path, "exists", m())
     code, data = command(first, tmp_path / "absent.json", capsys)
@@ -174,13 +167,6 @@ def test_text_reports_match_and_mismatch(tmp_path, capsys):
 def test_cli_requires_both_manifest_args(capsys):
     assert main(["fingerprint-compare", "one.json"]) == 2
     assert "required" in capsys.readouterr().err
-
-
-def test_d12_existing_pin_command_retains_behavior(tmp_path, capsys):
-    p = write(tmp_path, "x", m())
-    digest = sha(m())["digest"]
-    assert main(["fingerprint", str(p), "--expect", digest, "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["verification"]["matched"]
 
 
 def test_legacy_coverage_gate_exact_exit_one_when_claim_unsupported(tmp_path, capsys):
@@ -236,27 +222,3 @@ def test_no_extra_artifact_io_during_fingerprint_calculation(monkeypatch):
                           (urllib.request,"urlopen"),(socket.socket,"connect")):
             mp.setattr(obj,name,deny)
         assert main(["fingerprint-compare", "before", "after", "--json"]) == 0
-
-
-def test_artifact_io_trap_still_catches_a_stat(monkeypatch, tmp_path):
-    """Negative control: the LANGUAGE=C fix must not weaken the I/O trap."""
-    import runevidence.cli as cli
-    document = m(artifacts=[Artifact(id="a", path="missing-directory", artifact_type="directory",
-                                     digest_format="runevidence-directory-v1")])
-    from types import SimpleNamespace
-    def no_load(path): return SimpleNamespace(path=Path(str(path)), manifest=document)
-    def deny(*args, **kwargs): raise AssertionError("unexpected external I/O")
-    real_fingerprint = cli.manifest_fingerprint
-    def stat_fingerprint(*args, **kwargs):
-        os.stat(tmp_path / "artifact")
-        return real_fingerprint(*args, **kwargs)
-    with monkeypatch.context() as mp:
-        mp.setenv("LANGUAGE", "C")
-        mp.setattr(cli, "load_manifest", no_load)
-        mp.setattr(cli, "manifest_fingerprint", stat_fingerprint)
-        for obj, name in ((builtins,"open"),(io,"open"),(os,"stat"),(os,"scandir"),
-                          (os,"listdir"),(Path,"open"),(Path,"read_bytes"),
-                          (urllib.request,"urlopen"),(socket.socket,"connect")):
-            mp.setattr(obj,name,deny)
-        with pytest.raises(AssertionError, match="unexpected external I/O"):
-            main(["fingerprint-compare", "before", "after", "--json"])

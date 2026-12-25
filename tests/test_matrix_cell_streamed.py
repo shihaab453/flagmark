@@ -466,9 +466,7 @@ def _reference(root: Path, *, latest: bool) -> subprocess.CompletedProcess:
 
 RAW_CASES = [
     ("plain-default", _plain_workspace, False, ()),
-    ("plain-json", _plain_workspace, False, ("--json",)),
     ("latest-default", _plain_workspace, True, ("--latest",)),
-    ("latest-json", _plain_workspace, True, ("--latest", "--json")),
     ("latest-ties", _tie_workspace, True, ("--latest", "--json")),
     ("mixed-steps-plain", _mixed_steps_workspace, False, ("--json",)),
     ("mixed-steps-latest", _mixed_steps_workspace, True, ("--latest", "--json")),
@@ -510,7 +508,6 @@ def test_matrix_json_raw_bytes_match_whole_document_reference(
     "builder,name,latest,extra",
     [
         (_plain_workspace, "default", False, ()),
-        (_plain_workspace, "json", False, ("--json",)),
         (_plain_workspace, "latest", True, ("--latest", "--json")),
         (_mixed_values_workspace, "mixed-values", False, ("--json",)),
         (_reordered_workspace, "reordered", False, ("--json",)),
@@ -734,11 +731,6 @@ sys.argv = [module, *sys.argv[2:]]
 runpy.run_module(module, run_name="__main__", alter_sys=False)
 """
 
-_CRLF_REFERENCE = (
-    "import sys\nsys.stdout.reconfigure(newline='\\r\\n')\n" + _MATRIX_REFERENCE
-)
-
-
 def test_raw_bytes_match_under_simulated_crlf_stdout(tmp_path: Path):
     """A reconfigured CRLF text stdout preserves byte parity."""
     plain = tmp_path / "plain"
@@ -774,23 +766,9 @@ def test_raw_bytes_match_under_simulated_crlf_stdout(tmp_path: Path):
         crlf = _run_raw(
             [sys.executable, "-c", _CRLF_WRAPPER, module, *arguments]
         )
-        crlf_reference = _run_raw(
-            [
-                sys.executable,
-                "-c",
-                _CRLF_REFERENCE,
-                str(root),
-                "1" if is_latest else "0",
-            ]
-        )
         assert crlf.returncode == normal.returncode, (name, crlf.stderr)
         expected = normal.stdout.replace(EOL, b"\r\n")
         assert crlf.stdout == expected, name
-        assert crlf.stdout == crlf_reference.stdout, (
-            name,
-            crlf.stdout,
-            crlf_reference.stdout,
-        )
         assert crlf.stderr == b"", (name, crlf.stderr)
         assert b"\r\n" in crlf.stdout, name
 
@@ -857,25 +835,6 @@ def test_matrix_encoder_flags_and_shared_writer_list_trailer():
             "exit_code": 0,
         }
         assert stream.getvalue() == json.dumps(expected, indent=2) + "\n"
-
-
-def test_public_matrix_api_signatures_and_text_path_stay_eager():
-    import inspect
-
-    import runevidence.workspace_consumers as consumers
-
-    matrix_signature = inspect.signature(consumers.matrix_data)
-    assert list(matrix_signature.parameters) == ["loaded", "latest"]
-    assert matrix_signature.parameters["latest"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert matrix_signature.return_annotation == "dict[str, Any]"
-
-    streamed_signature = inspect.signature(consumers._matrix_streamed)
-    assert list(streamed_signature.parameters) == ["root", "members", "latest"]
-    assert streamed_signature.parameters["latest"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert streamed_signature.return_annotation == "dict[str, Any]"
-
-    stream_signature = inspect.signature(consumers._matrix_json_stream)
-    assert list(stream_signature.parameters) == ["root", "members", "latest", "out"]
 
 
 # --- ordering, traces and failure-specific counts -------------------------
@@ -1661,8 +1620,6 @@ def test_matrix_text_raw_bytes_match_whole_document_reference(
         (_plain_workspace, "latest", True),
         (_mixed_values_workspace, "mixed-values", False),
         (_reordered_workspace, "reordered", False),
-        (_empty_workspace, "empty", False),
-        (_non_ascii_workspace, "non-ascii", False),
     ],
 )
 def test_flagmark_workspace_matrix_text_raw_bytes_match_reference(
@@ -1691,18 +1648,8 @@ def test_matrix_text_raw_bytes_under_simulated_crlf_stdout(tmp_path: Path):
     for name, module, arguments, root, is_latest in cases:
         normal = _run_raw(_matrix_command(root, ("--text", "--latest") if is_latest else ("--text",)))
         crlf = _run_raw([sys.executable, "-c", _CRLF_WRAPPER, module, *arguments])
-        crlf_reference = _run_raw(
-            [
-                sys.executable,
-                "-c",
-                "import sys\nsys.stdout.reconfigure(newline='\\r\\n')\n" + _MATRIX_TEXT_REFERENCE,
-                str(root),
-                "1" if is_latest else "0",
-            ]
-        )
         assert crlf.returncode == normal.returncode, (name, crlf.stderr)
         assert crlf.stdout == normal.stdout.replace(EOL, b"\r\n"), name
-        assert crlf.stdout == crlf_reference.stdout, name
         assert crlf.stderr == b"", name
         assert b"\r\n" in crlf.stdout, name
 

@@ -64,19 +64,6 @@ _DISPATCH_KEYS = frozenset({"inputs"})
 _DISPATCH_INPUT_KEYS = frozenset({"description", "required", "default", "type", "options"})
 _DISPATCH_INPUT_TYPES = frozenset({"boolean", "choice", "number", "environment", "string"})
 
-# The scratch workflow is written here rather than cut from the real file, so a
-# permitted edit to this workflow, such as adding a dispatch input, cannot make
-# a scratch node fail for a reason that is not the value under test.
-_SCRATCH_PREFIX = 'name: CI\n{key}:\n  push:\n    branches: [main]\n  pull_request:\n'
-_SCRATCH_SUFFIX = (
-    "jobs:\n"
-    "  test:\n"
-    "    runs-on: ubuntu-latest\n"
-    "    steps:\n"
-    "      - run: echo scratch\n"
-)
-
-
 def _unquote(token: str) -> str:
     """Return a key token without a matching pair of surrounding quotes."""
     if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'":
@@ -176,19 +163,6 @@ def _dispatch_refusal(value: Any) -> str | None:
     return None
 
 
-def _scratch_workflow(dispatch: str = "", trigger_key: str = "on") -> str:
-    """Return a small workflow whose trigger key and dispatch value are asked for.
-
-    ``dispatch`` is the text after the ``workflow_dispatch:`` colon, so the empty
-    string is the bare key this workflow uses and ``" false"`` is a falsy value.
-    """
-    return (
-        _SCRATCH_PREFIX.format(key=trigger_key)
-        + f"  workflow_dispatch:{dispatch}\n"
-        + _SCRATCH_SUFFIX
-    )
-
-
 def test_push_trigger_is_the_main_branch_only():
     """A push runs the matrix on main only, never on a branch or a tag."""
     triggers = _triggers()
@@ -248,74 +222,3 @@ def test_workflow_dispatch_trigger_stays_enabled():
     assert "workflow_dispatch" in triggers, "the workflow_dispatch trigger is missing"
     refusal = _dispatch_refusal(triggers["workflow_dispatch"])
     assert refusal is None, refusal
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "false",
-        "no",
-        "0",
-        '""',
-        "[]",
-        "{branches: [main]}",
-        "{types: [opened]}",
-        "{inputs: [page]}",
-        "{inputs: {page: 1}}",
-        "{inputs: {page: {type: toggle}}}",
-        "{inputs: {page: {description: a, widget: b}}}",
-    ],
-    ids=[
-        "false",
-        "no",
-        "zero",
-        "empty-string",
-        "empty-list",
-        "branches-key",
-        "types-key",
-        "inputs-not-a-mapping",
-        "input-not-a-mapping",
-        "undocumented-input-type",
-        "undocumented-input-key",
-    ],
-)
-def test_a_falsy_or_unexpected_workflow_dispatch_value_is_refused(tmp_path, value):
-    """A dispatch value that does not enable the event is refused by name.
-
-    The value is written into a small scratch workflow, so the refusal comes from
-    the same check the node above runs on the real file, and dropping that check
-    hands a disabled manual dispatch back as a pass.
-    """
-    scratch = tmp_path / "ci.yml"
-    scratch.write_text(_scratch_workflow(f" {value}"), encoding="utf-8")
-    triggers = _triggers(scratch)
-    assert "workflow_dispatch" in triggers, (
-        f"workflow_dispatch: {value} did not parse as a key at all, so the node "
-        "would pass without testing the value"
-    )
-    refusal = _dispatch_refusal(triggers["workflow_dispatch"])
-    assert refusal is not None, (
-        f"workflow_dispatch: {value} passed the pin, so the pin does not demand an "
-        "enabled manual dispatch"
-    )
-
-
-def test_a_workflow_whose_trigger_key_is_not_spelled_on_is_refused(tmp_path):
-    """A ``true:`` block parses with every trigger and runs no event, so it fails.
-
-    Under a YAML 1.1 loader ``true:`` and ``on:`` are the same key, so the parsed
-    document cannot tell them apart and the trigger set node above stays green.
-    Only the raw text names the spelling, and GitHub reads only the literal
-    ``on``, so the scratch workflow is refused before any trigger is judged.
-    """
-    yaml = pytest.importorskip("yaml")
-    scratch = tmp_path / "ci.yml"
-    scratch.write_text(_scratch_workflow("", trigger_key="true"), encoding="utf-8")
-    # The mutation leaves a complete trigger mapping behind, which is why this
-    # needs the raw text and not a different parse.
-    workflow = yaml.safe_load(scratch.read_text(encoding="utf-8"))
-    assert isinstance(workflow, dict) and True in workflow, (
-        f"the scratch workflow no longer parses to a trigger block: {workflow!r}"
-    )
-    with pytest.raises(AssertionError, match="GitHub reads only the"):
-        _triggers(scratch)

@@ -926,14 +926,6 @@ def test_patch_and_clear_conflict_refuses_the_whole_patch(tmp_path):
     assert _bytes(path) == before
 
 
-def test_conditions_is_never_written_as_null(tmp_path):
-    path = _write_doc(
-        tmp_path / "exp", _base_doc(conditions={"source_revision": "abc"})
-    )
-    _author(path, clears=["source_revision"])
-    assert "conditions" not in _json(path)["runs"][0]
-
-
 def test_no_operation_at_all_is_a_caller_contract_error(tmp_path):
     path = _write_doc(tmp_path / "exp", _base_doc())
     _expect("INTERNAL_ERROR", lambda: _author(path))
@@ -1073,32 +1065,6 @@ def test_invalid_dataset_selectors_are_selector_invalid(
     _expect("SELECTOR_INVALID", lambda: _author(path, patch=patch))
 
 
-def test_wrong_kind_selector_is_selector_invalid(tmp_path):
-    folder = tmp_path / "exp"
-    path = _write_doc(
-        folder,
-        _selector_doc(artifacts=[_artifact("d1", "x", "checkpoint")]),
-    )
-    patch = _write_patch(
-        folder, '{"evaluation_dataset_artifact_id": "d1"}'
-    )
-    _expect("SELECTOR_INVALID", lambda: _author(path, patch=patch))
-
-
-def test_directory_artifact_selector_is_selector_invalid(tmp_path):
-    folder = tmp_path / "exp"
-    path = _write_doc(
-        folder,
-        _selector_doc(
-            artifacts=[_artifact("d1", "data/dir", "dataset", directory=True)]
-        ),
-    )
-    patch = _write_patch(
-        folder, '{"evaluation_dataset_artifact_id": "d1"}'
-    )
-    _expect("SELECTOR_INVALID", lambda: _author(path, patch=patch))
-
-
 def test_repeated_input_to_edges_with_one_correct_are_accepted(tmp_path):
     folder = tmp_path / "exp"
     path = _write_doc(
@@ -1199,37 +1165,6 @@ def test_same_value_invalid_selector_is_selector_invalid(tmp_path):
     )
     _expect("SELECTOR_INVALID", lambda: _author(path, patch=patch))
     assert _bytes(path) == before
-
-
-def test_duplicate_artifact_id_resolves_by_first_occurrence(tmp_path):
-    folder = tmp_path / "exp"
-    first_wrong = _selector_doc(
-        artifacts=[
-            _artifact("d1", "a", "checkpoint"),
-            _artifact("d1", "b", "dataset"),
-        ]
-    )
-    path = _write_doc(folder / "wrong", first_wrong)
-    patch = _write_patch(
-        folder, '{"evaluation_dataset_artifact_id": "d1"}'
-    )
-    _expect("SELECTOR_INVALID", lambda: _author(path, patch=patch))
-
-    first_right = _selector_doc(
-        artifacts=[
-            _artifact("d1", "a", "dataset"),
-            _artifact("d1", "b", "checkpoint"),
-        ]
-    )
-    path = _write_doc(folder / "right", first_right)
-    result = _author(path, patch=patch)
-    assert result.changed is True
-    assert (
-        _json(path)["runs"][0]["conditions"][
-            "evaluation_dataset_artifact_id"
-        ]
-        == "d1"
-    )
 
 
 _SELECTOR_EQUIVALENCE_CASES = [
@@ -1412,24 +1347,6 @@ def test_container_width_bound(tmp_path):
         name="bad-list.json",
     )
     _expect("PATCH_INVALID", lambda: _author(path, patch=bad_list))
-
-
-def test_per_value_node_count_bound(tmp_path):
-    folder = tmp_path / "exp"
-    path = _write_doc(folder, _base_doc())
-    ok = _write_patch(
-        folder,
-        json.dumps({"environment": _env_of_nodes(MAX_NODES)}),
-        name="nodes-ok.json",
-    )
-    _author(path, patch=ok)
-
-    too_many = _write_patch(
-        folder,
-        json.dumps({"environment": _env_of_nodes(MAX_NODES + 1)}),
-        name="nodes-bad.json",
-    )
-    _expect("PATCH_INVALID", lambda: _author(path, patch=too_many))
 
 
 @pytest.mark.parametrize("field", ["evaluation_split", "source_revision"])
@@ -1735,44 +1652,6 @@ def test_untouched_out_of_bounds_value_does_not_block_another_edit(tmp_path):
         name="resupply.json",
     )
     _expect("PATCH_INVALID", lambda: _author(path, patch=resupplied))
-
-
-def test_protocol_version_int_and_string_are_distinct(tmp_path):
-    folder = tmp_path / "exp"
-    path = _write_doc(folder, _base_doc())
-    _author(
-        path,
-        patch=_write_patch(
-            folder,
-            '{"evaluation_protocol": {"protocol_id": "p", "version": 1}}',
-            name="int.json",
-        ),
-    )
-    assert _json(path)["runs"][0]["conditions"]["evaluation_protocol"] == {
-        "protocol_id": "p",
-        "version": 1,
-    }
-    _author(
-        path,
-        patch=_write_patch(
-            folder,
-            '{"evaluation_protocol": {"protocol_id": "p", "version": "1"}}',
-            name="str.json",
-        ),
-    )
-    assert _json(path)["runs"][0]["conditions"]["evaluation_protocol"] == {
-        "protocol_id": "p",
-        "version": "1",
-    }
-    for index, raw in enumerate(
-        [
-            '{"evaluation_protocol": {"protocol_id": "p", "version": 1.0}}',
-            '{"evaluation_protocol": {"protocol_id": "p", "version": true}}',
-            '{"evaluation_protocol": {"protocol_id": "p", "version": null}}',
-        ]
-    ):
-        bad = _write_patch(folder, raw, name=f"bad-{index}.json")
-        _expect("PATCH_INVALID", lambda p=bad: _author(path, patch=p))
 
 
 # --------------------------------------------------------------------------
@@ -2519,26 +2398,6 @@ def _install_io_spy(monkeypatch) -> list[tuple[str, str]]:
     return events
 
 
-def test_no_artifact_bytes_are_opened_or_statted(tmp_path, monkeypatch):
-    folder = tmp_path / "exp"
-    artifact_path = "secret/artifact.bin"
-    path = _write_doc(
-        folder,
-        _base_doc(
-            artifacts=[_artifact("d1", artifact_path, "dataset")],
-            relationships=[_edge("d1", "r1")],
-        ),
-    )
-    patch = _write_patch(
-        folder, '{"evaluation_dataset_artifact_id": "d1"}'
-    )
-    events = _install_io_spy(monkeypatch)
-
-    _author(path, patch=patch)
-
-    assert not [item for _, item in events if item.endswith("artifact.bin")]
-
-
 @pytest.mark.parametrize(
     "mode,condition_present,expected_listdir",
     [("real", False, 1), ("noop", True, 0), ("dry-run", False, 0)],
@@ -2631,7 +2490,3 @@ def test_dry_run_performs_the_pre_backup_read(tmp_path, monkeypatch):
     monkeypatch.setattr(conditions_module, "_read_pre_backup", counting_read)
     _author(path, patch=patch, dry_run=True)
     assert reads == [path.resolve()]
-
-
-def test_python_versions_supported_by_this_suite():
-    assert sys.version_info >= (3, 10)

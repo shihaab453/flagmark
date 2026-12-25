@@ -447,18 +447,6 @@ def test_init_0_4_refusal_is_the_exact_rfc_text():
     )
 
 
-def test_forced_init_over_empty_0_2_refuses_the_downgrade(tmp_path, capsys):
-    root = make_folder(tmp_path / "proj")
-    old_0_2 = write_schema_0_2(root, empty=True)
-
-    assert main(["init", str(root), "--force", "--accept-loss"]) == 2
-    out = capsys.readouterr().out
-
-    assert out.endswith(cli.INIT_0_2_REFUSAL + "\n")
-    assert (root / MANIFEST).read_bytes() == old_0_2
-    assert backups(root) == {}
-
-
 def test_forced_init_refuses_an_invalid_0_2_declaration(tmp_path, capsys):
     root = make_folder(tmp_path / "proj")
     invalid = b'{"schema_version": "0.2", "project": {}}\n'

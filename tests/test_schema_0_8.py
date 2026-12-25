@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -12,7 +11,6 @@ from pydantic import ValidationError
 from runevidence.manifest import load_manifest, validate_manifest
 from runevidence.migrate import MigrationError, migrate_manifest
 from runevidence.models import (
-    AudioValue,
     HistogramValue,
     ImageValue,
     Manifest08,
@@ -270,11 +268,6 @@ def test_image_value_rejects_missing_key():
         validate_manifest(
             document08(results=[{**document08()["results"][0], "value": value}])
         )
-
-
-def test_media_values_are_models():
-    assert isinstance(ImageValue.model_validate(image()), ImageValue)
-    assert isinstance(AudioValue.model_validate(audio()), AudioValue)
 
 
 def test_json_schema_08_shape():

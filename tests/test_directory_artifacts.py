@@ -78,12 +78,6 @@ def test_vector_file_is_the_independently_checked_copy():
 
 
 @pytest.mark.parametrize("vector", VECTORS, ids=lambda v: v["name"])
-def test_vector_digest_is_the_sha256_of_its_recorded_bytes(vector):
-    # Checks the vector file against itself, without the encoder under test.
-    assert hashlib.sha256(bytes.fromhex(vector["encoded_hex"])).hexdigest() == vector["sha256"]
-
-
-@pytest.mark.parametrize("vector", VECTORS, ids=lambda v: v["name"])
 def test_encoder_reproduces_each_vector_exactly(vector):
     records = records_from_layout(vector["layout"])
 

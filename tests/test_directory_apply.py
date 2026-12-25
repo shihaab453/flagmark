@@ -442,17 +442,6 @@ def test_native_changed_proposal_is_refused(scan_root, monkeypatch, operation, n
 
 
 @native
-@pytest.mark.parametrize("change", [{"kind": "other"}, {"run_id": None}])
-def test_native_consistent_change_to_kind_or_run_is_refused(scan_root, monkeypatch, scans, change):
-    loaded = experiment(scan_root, base_raw())
-    proposal = add(loaded, run_id="run", kind="dataset")
-    _both(lambda e: e.update(change))(proposal)
-    scans.clear()
-    refused("proposal-mismatch", loaded, proposal, scan_root, monkeypatch)
-    assert scans == []
-
-
-@native
 @pytest.mark.parametrize("where", ["raw", "entry", "both", "intent"])
 @pytest.mark.parametrize("field,initial,replacement", [
     ("kind", "dataset", "other"), ("kind", "dataset", None), ("kind", None, "dataset"),

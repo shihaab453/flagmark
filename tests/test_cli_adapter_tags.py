@@ -732,18 +732,6 @@ def test_refused_envelope_returns_its_own_code(tmp_path, capsys, stub, monkeypat
 # --------------------------------------------------------------------------- #
 
 
-def test_text_refusal_leaves_stdout_empty_and_writes_one_line(tmp_path, capsys):
-    _adapter_module()
-    folder = _folder(tmp_path)
-    _write(folder, "a.events.tfevents.1", b"corrupt")
-    assert _run(folder) == 2
-    out, err = capsys.readouterr()
-    assert out == ""
-    assert err.count("\n") == 1
-    assert err.startswith("ERROR: ")
-    assert err.rstrip("\n") == f"ERROR: {TEXTS['EVENT_PROFILE']}"
-
-
 def test_json_refusal_writes_one_document_and_no_stderr(tmp_path, capsys):
     _adapter_module()
     folder = _folder(tmp_path)

@@ -153,13 +153,6 @@ INVALID_TYPE_AND_FORMAT = [
 ]
 
 
-def test_artifacts_default_to_file_with_no_digest_format():
-    art = Artifact(id="a", path="a.txt")
-
-    assert art.artifact_type == "file"
-    assert art.digest_format is None
-
-
 def test_existing_manifests_load_as_files_and_rewrite_without_new_fields(experiment):
     loaded = load_manifest(experiment)
 

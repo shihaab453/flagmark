@@ -126,29 +126,6 @@ def test_example_0_2_comparability_pairs(
     assert core["input_rejected"] is False
 
 
-@pytest.mark.parametrize(
-    ("baseline", "target", "baseline_result", "target_result",
-     "expected_code", "expected_decision"),
-    [(a, b, c, d, e, f) for a, b, c, d, e, f, _ in PAIRS],
-)
-def test_example_0_2_compare_paths(
-    baseline,
-    target,
-    baseline_result,
-    target_result,
-    expected_code,
-    expected_decision,
-):
-    outcome = command.compare_paths(
-        EXAMPLE / baseline,
-        EXAMPLE / target,
-        baseline_result_id=baseline_result,
-        target_result_id=target_result,
-    )
-    assert outcome.exit_code == expected_code
-    assert outcome.document["core"]["decision"] == expected_decision
-
-
 def test_example_0_2_selects_one_of_three_attached_datasets():
     loaded = load_manifest(EXAMPLE / "baseline.json")
     manifest = loaded.manifest

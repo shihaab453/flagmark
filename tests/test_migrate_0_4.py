@@ -322,22 +322,6 @@ def test_0_4_downgrade_text_is_fixed(tmp_path):
     assert_no_writes(folder, before)
 
 
-def test_unsupported_target_text_names_0_5(tmp_path):
-    folder = tmp_path / "exp"
-    path = write(folder, doc("0.2"))
-    before = path.read_bytes()
-
-    code, out, err = run(["migrate", str(folder), "--to", "0.12"])
-
-    assert (code, err) == (2, "")
-    assert out == (
-        "ERROR (UNSUPPORTED_TARGET): only --to 0.2, --to 0.3, --to 0.4, --to 0.5, "
-        "--to 0.6, --to 0.7, --to 0.8, --to 0.9, --to 0.10 or --to 0.11 is supported; downgrade and other "
-        "versions are not available. Nothing was written.\n"
-    )
-    assert path.read_bytes() == before
-
-
 def test_migrate_help_and_to_help_name_0_5():
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

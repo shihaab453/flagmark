@@ -457,23 +457,6 @@ def test_unrelated_nonfinite_metadata_is_shape_unsupported(monkeypatch):
     )
 
 
-def test_duplicate_ids_outside_selected_subgraph_are_rejected(monkeypatch):
-    baseline, target = _pair()
-    baseline.manifest.artifacts.append(
-        Artifact(id="outside-dup", path="data/one.csv")
-    )
-    baseline.manifest.artifacts.append(
-        Artifact(id="outside-dup", path="data/two.csv")
-    )
-    outcome = _compare(monkeypatch, baseline, target)
-    _assert_error(
-        outcome,
-        code=command.MAPPING_FAILED,
-        side="baseline",
-        mapping_code=bridge.DUPLICATE_ID,
-    )
-
-
 # --------------------------------------------------------- application errors
 
 

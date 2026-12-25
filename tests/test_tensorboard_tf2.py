@@ -7,6 +7,7 @@ import zlib
 
 import pytest
 
+from runevidence import tensorboard_events
 from runevidence.tensorboard_events import (
     EventFileError,
     ScalarOutcome,
@@ -168,8 +169,11 @@ def test_tf2_shaped_entries_keep_lower_kind_outcomes():
     assert out[5][(b"samples", 0, 0)].outcome is ScalarOutcome.unsupported_scalar
 
 
-def test_summary_cap_still_refuses_the_file():
+def test_summary_cap_still_refuses_the_file(monkeypatch):
     tensor = image_tensor(payloads=(png(),))
-    payload = tb.bytes_field(1, tb.value(tag=b"s", tensor_bytes=tensor)) * (16 * 1024 * 1024 // 20)
+    payload = tb.bytes_field(1, tb.value(tag=b"s", tensor_bytes=tensor)) * 20
+    data = tb.records(tb.event(summary_bytes=payload))
+    list(iter_supported_summaries_10(data))  # accepted under the real 16 MiB cap
+    monkeypatch.setattr(tensorboard_events, "MAX_SUMMARY_BYTES", len(payload) - 1)
     with pytest.raises(EventFileError):
-        list(iter_supported_summaries_10(tb.records(tb.event(summary_bytes=payload))))
+        list(iter_supported_summaries_10(data))

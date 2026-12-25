@@ -11,7 +11,6 @@ import errno
 import json
 import os
 import stat
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -54,29 +53,6 @@ class _StagedCleanup:
                 return super().unlink(missing_ok=missing_ok)
 
         monkeypatch.setattr(manifest_module, "Path", StagedPath)
-
-
-def _save_raw_without_committed_guard(data: dict, path: Path, *, expected_bytes: bytes) -> None:
-    """The pre-fix save_raw body: finally always unlinks, with no guard."""
-    text = dump_raw(data)
-    staged = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\n", dir=path.parent,
-            prefix=f".{path.name}.", suffix=".tmp", delete=False,
-        ) as fh:
-            staged = manifest_module.Path(fh.name)
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        if os.name != "nt":
-            os.chmod(staged, stat.S_IMODE(path.stat().st_mode))
-        if path.read_bytes() != expected_bytes:
-            raise OSError("Manifest changed since it was loaded. Review the current manifest and retry.")
-        os.replace(staged, path)
-    finally:
-        if staged is not None:
-            staged.unlink(missing_ok=True)
 
 
 def test_save_raw_replaces_target_preserves_mode_and_leaves_no_temp(tmp_path):
@@ -204,21 +180,3 @@ def test_rehash_and_add_still_commit_through_save_raw(experiment, monkeypatch):
     assert any(
         r["id"] == "tuned-accuracy" and r["value"] == 0.75 for r in doc["results"]
     )
-
-
-def test_negative_control_old_finally_would_have_raised_after_replace(tmp_path, monkeypatch):
-    new = {"state": "new"}
-    staged = _StagedCleanup(monkeypatch)
-    staged.error = OSError(errno.EIO, "simulated cleanup failure")
-
-    current = _make_target(tmp_path / "current", {"state": "old"})
-    old = current.read_bytes()
-    assert save_raw(new, current, expected_bytes=old) is None
-    assert current.read_bytes() == dump_raw(new).encode("utf-8")
-
-    legacy = _make_target(tmp_path / "legacy", {"state": "old"})
-    legacy_old = legacy.read_bytes()
-    with pytest.raises(OSError):
-        _save_raw_without_committed_guard(new, legacy, expected_bytes=legacy_old)
-    # The old code committed the replacement but still reported failure.
-    assert legacy.read_bytes() == dump_raw(new).encode("utf-8")

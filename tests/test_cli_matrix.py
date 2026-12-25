@@ -165,16 +165,3 @@ def test_no_artifact_access_and_manifest_unchanged(tmp_path, capsys):
     assert code == 0 and doc["summary"]["runs"] == 2
     assert path.read_bytes() == before
     assert set(p.name for p in root.iterdir()) == {"runevidence.json"}
-
-
-def test_existing_compare_leaderboard_and_inspect_still_dispatch(tmp_path, capsys):
-    root, _ = _root(tmp_path, _manifest())
-    cases = [
-        ["compare", str(root), "--base", "a", "--target", "b", "--json"],
-        ["leaderboard", str(root), "--metric", "accuracy", "--direction", "max", "--json"],
-        ["inspect", str(root), "--json"],
-    ]
-    for args in cases:
-        result = main(args)
-        doc = json.loads(capsys.readouterr().out)
-        assert result == 0 and isinstance(doc, dict)

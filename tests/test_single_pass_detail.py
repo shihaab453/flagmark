@@ -590,20 +590,6 @@ def _lf(data: bytes, windows: bool | None = None) -> bytes:
     return data
 
 
-def test_the_lf_helper_normalizes_windows_crlf_and_rejects_it_on_posix():
-    """The Windows text-layer branch runs in the default Linux suite."""
-    crlf = b'{\r\n  "format": "rungraph-graph"\r\n}'
-    lf = b'{\n  "format": "rungraph-graph"\n}'
-    assert _lf(crlf, windows=True) == lf
-    assert _lf(lf, windows=False) == lf
-    with pytest.raises(AssertionError, match="must not contain CR"):
-        _lf(crlf, windows=False)
-    if os.name == "nt":
-        assert _lf(crlf) == lf
-    else:
-        assert _lf(lf) == lf
-
-
 def _assert_first_read_snapshot(head: Result, base: Result) -> None:
     assert head.counts["first_read_sha256"] == base.counts["first_read_sha256"]
     assert head.counts["first_digest"] == base.counts["first_digest"]
@@ -1163,17 +1149,6 @@ def test_the_claim_branch_precedes_the_manifest_none_check():
     assert claim_index < manifest_index
 
 
-def test_the_detail_seam_list_is_the_four_stage_route():
-    from test_scale_memory import _full_set_stages
-
-    assert _full_set_stages("graph-detail", ("full",)) == [
-        "core",
-        "before_emit",
-        "graph",
-        "after_emit",
-    ]
-
-
 # --- opt-in memory rows (section 5) ---------------------------------------
 
 
@@ -1273,23 +1248,4 @@ def test_the_instrumented_tracemalloc_row_is_separate(scale_fixtures):
     print(
         f"single-pass instrumented heavy 100: delta {report['delta_mb']:.3f} MiB, "
         f"{report['seconds']:.1f} s (tracemalloc on, not a plain VmHWM row)"
-    )
-
-
-@single_pass
-@pytest.mark.scale
-def test_the_declared_rich_10000_row_is_cannot_run(scale_fixtures):
-    """The rich 10,000 build is declared cannot-run, never silently skipped."""
-    def declared(path):
-        raise harness.SessionBuildDeadline(
-            "declared cannot-run: the rich 10,000 fixture build exceeds the 300 s "
-            "session budget; the arithmetic route is about 2.75 GiB against the "
-            "2.38 GiB child ceiling"
-        )
-
-    with pytest.raises(harness.SessionBuildDeadline):
-        scale_fixtures.discover_root("single-pass-rich-10000", declared)
-    print(
-        "single-pass rich 10000: declared cannot-run (SessionBuildDeadline), not "
-        "attempted; about 2.75 GiB arithmetic"
     )

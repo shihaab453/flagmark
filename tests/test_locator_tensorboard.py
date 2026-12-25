@@ -761,9 +761,16 @@ def _padded_event(total: int) -> bytes:
     return tb.records(payload)
 
 
-def test_100_mib_tensorboard_artifact_uses_128_for_tb_and_50_for_csv(tmp_path):
-    data = _padded_event(100 * MIB)
-    assert 50 * MIB < len(data) <= 128 * MIB
+def test_an_artifact_between_the_two_caps_is_read_for_tb_and_refused_for_csv(
+    tmp_path, monkeypatch
+):
+    # The real caps are 50 and 128 MiB. Lowering the smaller one puts a small
+    # file between them.
+    assert result_checks.MAX_JSON_BYTES == 50 * MIB
+    assert result_checks.TENSORBOARD_MAX_FILE_BYTES == 128 * MIB
+    monkeypatch.setattr(result_checks, "MAX_JSON_BYTES", 4096)
+    data = _padded_event(8192)
+    assert 4096 < len(data) <= 128 * MIB
     _write(
         tmp_path,
         [

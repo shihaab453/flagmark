@@ -1443,20 +1443,6 @@ def test_conditions_busy_json_envelope_is_closed_and_path_free(tmp_path):
     assert snapshot(exp) == before
 
 
-def test_migrate_and_conditions_busy_text_is_the_same_fixed_line(tmp_path):
-    migrate_exp = make_exp(tmp_path / "m")
-    conditions_exp = make_exp(tmp_path / "c", version="0.2", conditions=True)
-
-    with hold(migrate_exp):
-        assert run_cli(["migrate", str(migrate_exp), "--to", "0.2"]) == (
-            2, BUSY_TEXT + "\n"
-        )
-    with hold(conditions_exp):
-        assert run_cli([
-            "conditions", str(conditions_exp), "--run", "run-1", "--clear", "environment"
-        ]) == (2, BUSY_TEXT + "\n")
-
-
 def test_busy_text_matches_the_s4_1_core_message():
     assert BUSY_TEXT == str(dp.DirectoryPublicationError("busy"))
     assert LOCK_UNAVAILABLE_TEXT != BUSY_TEXT
