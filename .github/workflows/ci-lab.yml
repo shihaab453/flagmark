@@ -1,0 +1,58 @@
+name: CI lab
+on:
+  push:
+    branches: ["ci-lab/**"]
+permissions:
+  contents: read
+jobs:
+  suite:
+    name: ${{ matrix.mode.name }} ${{ matrix.os }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        mode: [{name: serial, args: "-p no:xdist"}]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        include:
+          - {os: ubuntu-latest, mode: {name: xdist-file, args: "-n 4 --dist loadfile"}, n: 1}
+          - {os: ubuntu-latest, mode: {name: xdist-steal, args: "-n 4 --dist worksteal"}, n: 1}
+          - {os: windows-latest, mode: {name: xdist-file, args: "-n 4 --dist loadfile"}, n: 1}
+          - {os: windows-latest, mode: {name: xdist-steal, args: "-n 4 --dist worksteal"}, n: 1}
+          - {os: macos-latest, mode: {name: serial, args: "-p no:xdist"}, n: 1}
+          - {os: macos-latest, mode: {name: xdist-steal, args: "-n 3 --dist worksteal"}, n: 1}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[dev]" pytest-xdist
+          python -m pip install ./packages/runevidence-hydra ./packages/runevidence-mlflow ./packages/runevidence-tensorboard ./packages/runevidence-sacred ./packages/runevidence-keras ./packages/runevidence-lightning ./packages/runevidence-wandb
+      - name: Materialize the pinned bases
+        shell: bash
+        run: |
+          set -euo pipefail
+          while read -r name sha; do
+            git fetch -q --no-tags --depth=1 origin "$sha"
+            git worktree add --detach "${{ runner.temp }}/$name" "$sha"
+          done <<'EOF'
+          rungraph-base 11432aae12882ccb180493e77601bd75a656127b
+          rungraph-base-db 194ebf470ef9d3a1489338d6f57b1f3581746661
+          rungraph-base-full-set c699c1277def97aa15eba313b0901631b5f376f8
+          EOF
+      - name: Run tests
+        env:
+          RUNEVIDENCE_DIFF_BASE: ${{ runner.temp }}/rungraph-base
+          RUNEVIDENCE_DIFF_BASE_DB: ${{ runner.temp }}/rungraph-base-db
+          RUNEVIDENCE_DIFF_BASE_FULL_SET: ${{ runner.temp }}/rungraph-base-full-set
+        run: python -m pytest -q ${{ matrix.mode.args }} --junitxml=junit.xml
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-${{ matrix.mode.name }}-${{ matrix.os }}-${{ matrix.n }}
+          path: junit.xml
